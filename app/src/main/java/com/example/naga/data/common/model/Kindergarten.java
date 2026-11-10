@@ -11,7 +11,7 @@ public class Kindergarten {
 
     public String name;
     public String address;
-    public GeoPoint location;
+    public GeoPoint geo;
     public String invite_code;
     public Timestamp invite_code_expires_at;
 

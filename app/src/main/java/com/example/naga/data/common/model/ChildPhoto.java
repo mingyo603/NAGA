@@ -8,7 +8,6 @@ public class ChildPhoto {
     @DocumentId
     public String photo_id;
 
-    public String child_id;
     public String image_ref;
     public Timestamp registered_at;
 
