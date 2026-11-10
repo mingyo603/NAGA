@@ -1,7 +1,6 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.google.gms.google.services)
-    id("com.google.gms.google-services")     // ← 추가 (버전, apply false 없이)
 }
 
 android {
