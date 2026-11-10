@@ -7,7 +7,6 @@ public class KindergartenClass {
     @DocumentId
     public String class_id;
 
-    public String kg_id;
     public String name;
     public String teacher_id;
 
