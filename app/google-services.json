@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "856647490284",
+    "project_id": "naga-e328c",
+    "storage_bucket": "naga-e328c.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:856647490284:android:5801d41ef52b1d0055e3c9",
+        "android_client_info": {
+          "package_name": "com.example.naga"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAMJQIoGASs9LUH1YTobuzOX4_3IYilLSk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:856647490284:android:19bb0b46b561d93255e3c9",
+        "android_client_info": {
+          "package_name": "com.naga"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAMJQIoGASs9LUH1YTobuzOX4_3IYilLSk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
