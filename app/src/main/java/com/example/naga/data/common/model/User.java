@@ -1,16 +1,19 @@
+package com.example.naga.data.common.model;
 
-package com.example.naga.data.user;
+import com.google.firebase.firestore.DocumentId;
+import com.google.firebase.firestore.GeoPoint;
 
 public class User {
 
+    @DocumentId
     public String user_id;
+
     public String role;
     public String name;
-    public String phone;
-    public String email;
+    public String kg_id;
+    public boolean accepts_requests;
+    public GeoPoint home_geo;
     public String profile_img;
-    public String created_at;
-    public String updated_at;
 
     public User() {
     }
