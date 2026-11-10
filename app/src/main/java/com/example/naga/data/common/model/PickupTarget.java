@@ -1,4 +1,4 @@
-package com.example.naga.data.pickup;
+package com.example.naga.data.common.model;
 
 import com.google.firebase.Timestamp;
 
