@@ -1,4 +1,4 @@
-package com.example.naga.data.pickup;
+package com.example.naga.data.common.model;
 
 public final class PickupStatus {
 

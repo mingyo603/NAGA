@@ -1,4 +1,4 @@
-package com.example.naga.data.location;
+package com.example.naga.data.common.model;
 
 import com.google.firebase.Timestamp;
 import com.google.firebase.firestore.DocumentId;
