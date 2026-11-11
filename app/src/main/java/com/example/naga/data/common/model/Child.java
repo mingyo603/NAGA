@@ -2,6 +2,7 @@ package com.example.naga.data.common.model;
 
 import com.google.firebase.Timestamp;
 import com.google.firebase.firestore.DocumentId;
+import com.google.firebase.firestore.ServerTimestamp;
 
 import java.util.List;
 import java.util.Map;
@@ -20,6 +21,7 @@ public class Child {
     public int status;
     public Timestamp decided_at;
     public String decided_by;
+    @ServerTimestamp
     public Timestamp created_at;
 
     public Map<String, ChildGuardian> guardians;
