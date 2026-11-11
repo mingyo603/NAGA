@@ -4,12 +4,9 @@ import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.Child;
 import com.example.naga.data.common.model.ChildGuardian;
 import com.example.naga.data.common.model.DailyPickup;
-import com.example.naga.data.common.model.NotiType;
 import com.example.naga.data.common.model.PickupStatus;
-import com.example.naga.data.common.model.RefType;
 import com.example.naga.data.common.repository.NotificationSender;
 import com.google.android.gms.tasks.Task;
-import com.google.android.gms.tasks.Tasks;
 import com.google.firebase.Timestamp;
 import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.DocumentSnapshot;
@@ -18,20 +15,20 @@ import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.FirebaseFirestoreException;
 import com.google.firebase.firestore.ListenerRegistration;
 import com.google.firebase.firestore.QueryDocumentSnapshot;
+import com.google.firebase.firestore.Transaction;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.TimeZone;
 
 /**
  * daily_pickups 읽기·쓰기 (파트 B).
  * 화면에서는 이 클래스의 함수만 호출한다.
+ * 캘린더 일정도 daily_pickups/{childId}_{yyyyMMdd} 문서로 저장한다 (미래 날짜 포함).
  */
 public class PickupRepository {
 
@@ -44,7 +41,7 @@ public class PickupRepository {
     private static final TimeZone KST = TimeZone.getTimeZone("Asia/Seoul");
 
     private final FirebaseFirestore db;
-    private final NotificationSender notificationSender;
+    private final NotificationSender notificationSender;  // 하원 요청 기능(3단계)에서 사용
 
     public PickupRepository(FirebaseFirestore db, NotificationSender notificationSender) {
         this.db = db;
@@ -55,18 +52,18 @@ public class PickupRepository {
 
     /** 오늘 날짜 "2026-11-11" (pickup_date 필드용) */
     public static String today() {
-        return format("yyyy-MM-dd");
+        return format("yyyy-MM-dd", new Date());
     }
 
     /** 오늘 날짜 "20261111" (문서 ID용) */
     public static String todayCompact() {
-        return format("yyyyMMdd");
+        return format("yyyyMMdd", new Date());
     }
 
-    private static String format(String pattern) {
+    private static String format(String pattern, Date date) {
         SimpleDateFormat f = new SimpleDateFormat(pattern, Locale.KOREA);
         f.setTimeZone(KST);
-        return f.format(new Date());
+        return f.format(date);
     }
 
     private DocumentReference pickupRef(String pickupId) {
@@ -81,13 +78,12 @@ public class PickupRepository {
 
     /**
      * 오늘 하원 문서가 없으면 만들고, 있으면 그대로 돌려준다.
-     * 앱을 열 때 호출한다. 문서 ID가 고정이라 여러 번 불러도 하나만 생긴다.
-     *
-     * @param childId       아이 ID
-     * @param scheduledTime 오늘 예정 하원 시각
+     * 앱을 열 때 호출한다. 캘린더에 미리 등록한 일정이 있으면 그 문서를 그대로 쓴다.
+     * 등록하지 않은 날은 scheduled_time을 비워 두고, 데려갈 사람은 주 보호자로 한다.
      */
-    public Task<DailyPickup> ensureTodayPickup(String childId, Timestamp scheduledTime) {
-        String pickupId = FirestorePaths.pickupId(childId, todayCompact());
+    public Task<DailyPickup> ensureTodayPickup(String childId) {
+        Date now = new Date();
+        String pickupId = FirestorePaths.pickupId(childId, format("yyyyMMdd", now));
         DocumentReference ref = pickupRef(pickupId);
 
         return db.runTransaction(tx -> {
@@ -96,42 +92,15 @@ public class PickupRepository {
                 return existing.toObject(DailyPickup.class);
             }
 
-            Child child = tx.get(childRef(childId)).toObject(Child.class);
-            if (child == null) {
-                throw new FirebaseFirestoreException("아이 문서가 없어요: " + childId,
-                        FirebaseFirestoreException.Code.NOT_FOUND);
-            }
-            String primaryGuardian = findPrimaryGuardian(child);
-            if (primaryGuardian == null) {
-                throw new FirebaseFirestoreException("주 보호자가 없어요: " + childId,
-                        FirebaseFirestoreException.Code.FAILED_PRECONDITION);
-            }
-
-            DailyPickup p = new DailyPickup();
-            p.child_id = childId;
-            p.kg_id = child.kg_id;
-            p.class_id = child.class_id;
-            p.pickup_date = today();
-            p.scheduled_time = scheduledTime;
-            p.status = PickupStatus.WAITING;
-            p.guardian_id = primaryGuardian;
-            p.request_status = null;    // 근처 보호자 조회(request_status == null)를 위해 null로 저장
+            Child child = readChild(tx, childId);
+            DailyPickup p = newPickup(childId, child, now);
+            p.scheduled_time = null;    // 보호자가 캘린더·홈에서 입력
+            p.guardian_id = requirePrimaryGuardian(child, childId);
 
             tx.set(ref, p);
             p.pickup_id = pickupId;
             return p;
         });
-    }
-
-    /** guardians 중 is_primary = true 인 보호자 UID */
-    private static String findPrimaryGuardian(Child child) {
-        if (child.guardians == null) return null;
-        for (Map.Entry<String, ChildGuardian> e : child.guardians.entrySet()) {
-            if (e.getValue() != null && e.getValue().is_primary) {
-                return e.getKey();
-            }
-        }
-        return null;
     }
 
     // ── 2. 오늘 하원 현황 (학부모 홈) ──────────────────
@@ -160,59 +129,133 @@ public class PickupRepository {
                         listener.onError(e);
                         return;
                     }
-                    List<DailyPickup> list = new ArrayList<>();
-                    if (snap != null) {
-                        for (QueryDocumentSnapshot doc : snap) {
-                            list.add(doc.toObject(DailyPickup.class));
-                        }
-                    }
-                    listener.onChanged(list);
+                    listener.onChanged(toPickups(snap));
                 });
     }
 
-    // ── 4. 결석 처리 ────────────────────────────────
+    // ── 4. 캘린더 월별 조회 (학부모 하원 일정 탭) ────────
+
+    /**
+     * 아이의 한 달치 하원 일정을 날짜순으로 실시간 구독한다.
+     * (복합 인덱스: child_id + pickup_date)
+     *
+     * @param month 1~12
+     */
+    public ListenerRegistration listenMonthPickups(String childId, int year, int month,
+                                                   Listener<List<DailyPickup>> listener) {
+        String ym = String.format(Locale.KOREA, "%04d-%02d", year, month);
+        return db.collection(FirestorePaths.DAILY_PICKUPS)
+                .whereEqualTo("child_id", childId)
+                .whereGreaterThanOrEqualTo("pickup_date", ym + "-01")
+                .whereLessThanOrEqualTo("pickup_date", ym + "-31")
+                .orderBy("pickup_date")
+                .addSnapshotListener((snap, e) -> {
+                    if (e != null) {
+                        listener.onError(e);
+                        return;
+                    }
+                    listener.onChanged(toPickups(snap));
+                });
+    }
+
+    // ── 5. 캘린더 일정 추가·수정 (학부모) ───────────────
+
+    /**
+     * 하원 일정을 등록하거나 수정한다. 날짜는 scheduledTime에서 정해진다.
+     * 그 날짜 문서가 없으면 새로 만들고, 있으면 scheduled_time과 guardian_id만 바꾼다.
+     *
+     * @param scheduledTime 하원 예정 날짜·시각
+     * @param guardianId    데려갈 사람 UID. null이면 새 문서는 주 보호자, 기존 문서는 그대로 둔다
+     */
+    public Task<DailyPickup> saveSchedule(String childId, Timestamp scheduledTime, String guardianId) {
+        Date date = scheduledTime.toDate();
+        String pickupId = FirestorePaths.pickupId(childId, format("yyyyMMdd", date));
+        DocumentReference ref = pickupRef(pickupId);
+
+        return db.runTransaction(tx -> {
+            DocumentSnapshot existing = tx.get(ref);
+            if (existing.exists()) {
+                DailyPickup p = existing.toObject(DailyPickup.class);
+                String newGuardian = guardianId != null ? guardianId : p.guardian_id;
+                tx.update(ref,
+                        "scheduled_time", scheduledTime,
+                        "guardian_id", newGuardian);
+                p.scheduled_time = scheduledTime;
+                p.guardian_id = newGuardian;
+                return p;
+            }
+
+            Child child = readChild(tx, childId);
+            DailyPickup p = newPickup(childId, child, date);
+            p.scheduled_time = scheduledTime;
+            p.guardian_id = guardianId != null ? guardianId : requirePrimaryGuardian(child, childId);
+
+            tx.set(ref, p);
+            p.pickup_id = pickupId;
+            return p;
+        });
+    }
+
+    // ── 6. 결석 처리 ────────────────────────────────
 
     public Task<Void> markAbsent(String pickupId) {
         return pickupRef(pickupId).update("status", PickupStatus.ABSENT);
     }
 
-    // ── 5. 인계 완료 (교사) ──────────────────────────
+    // ── 7. 인계 완료 (교사) ──────────────────────────
 
-    /**
-     * status 30, teacher_id, handed_at 을 저장하고
-     * 아이의 보호자들과 인계받은 사람(guardian_id)에게 알림을 보낸다.
-     */
+    /** status 30, teacher_id, handed_at 을 저장한다. */
     public Task<Void> completeHandover(String pickupId, String teacherUid) {
-        DocumentReference ref = pickupRef(pickupId);
-        return ref.update(
-                        "status", PickupStatus.HANDED_OVER,
-                        "teacher_id", teacherUid,
-                        "handed_at", FieldValue.serverTimestamp())
-                .onSuccessTask(v -> ref.get())
-                .onSuccessTask(pickupSnap -> {
-                    DailyPickup pickup = pickupSnap.toObject(DailyPickup.class);
-                    return childRef(pickup.child_id).get()
-                            .onSuccessTask(childSnap -> notifyHandover(
-                                    pickup, childSnap.toObject(Child.class)));
-                });
+        return pickupRef(pickupId).update(
+                "status", PickupStatus.HANDED_OVER,
+                "teacher_id", teacherUid,
+                "handed_at", FieldValue.serverTimestamp());
     }
 
-    private Task<Void> notifyHandover(DailyPickup pickup, Child child) {
-        Set<String> receivers = new LinkedHashSet<>();
-        if (child != null && child.guardian_ids != null) {
-            receivers.addAll(child.guardian_ids);
-        }
-        if (pickup.guardian_id != null) {
-            receivers.add(pickup.guardian_id);  // 도우미가 데려가는 경우도 포함
-        }
+    // ── 내부 공용 ────────────────────────────────────
 
-        String name = child != null ? child.name : "아이";
-        List<Task<Void>> sends = new ArrayList<>();
-        for (String uid : receivers) {
-            sends.add(notificationSender.send(uid, NotiType.HANDOVER,
-                    "하원 인계 완료", name + " 하원 인계가 완료됐어요",
-                    RefType.PICKUP, pickup.pickup_id));
+    /** 새 하원 문서의 기본값. scheduled_time, guardian_id는 부르는 쪽에서 채운다. */
+    private static DailyPickup newPickup(String childId, Child child, Date date) {
+        DailyPickup p = new DailyPickup();
+        p.child_id = childId;
+        p.kg_id = child.kg_id;
+        p.class_id = child.class_id;
+        p.pickup_date = format("yyyy-MM-dd", date);
+        p.status = PickupStatus.WAITING;
+        p.request_status = null;    // 근처 보호자 조회(request_status == null)를 위해 null로 저장
+        return p;
+    }
+
+    private Child readChild(Transaction tx, String childId) throws FirebaseFirestoreException {
+        Child child = tx.get(childRef(childId)).toObject(Child.class);
+        if (child == null) {
+            throw new FirebaseFirestoreException("아이 문서가 없어요: " + childId,
+                    FirebaseFirestoreException.Code.NOT_FOUND);
         }
-        return Tasks.whenAll(sends);
+        return child;
+    }
+
+    /** guardians 중 is_primary = true 인 보호자 UID. 없으면 예외 */
+    private static String requirePrimaryGuardian(Child child, String childId)
+            throws FirebaseFirestoreException {
+        if (child.guardians != null) {
+            for (Map.Entry<String, ChildGuardian> e : child.guardians.entrySet()) {
+                if (e.getValue() != null && e.getValue().is_primary) {
+                    return e.getKey();
+                }
+            }
+        }
+        throw new FirebaseFirestoreException("주 보호자가 없어요: " + childId,
+                FirebaseFirestoreException.Code.FAILED_PRECONDITION);
+    }
+
+    private static List<DailyPickup> toPickups(Iterable<QueryDocumentSnapshot> snap) {
+        List<DailyPickup> list = new ArrayList<>();
+        if (snap != null) {
+            for (QueryDocumentSnapshot doc : snap) {
+                list.add(doc.toObject(DailyPickup.class));
+            }
+        }
+        return list;
     }
 }
