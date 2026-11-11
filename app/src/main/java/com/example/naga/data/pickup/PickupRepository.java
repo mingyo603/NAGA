@@ -225,7 +225,7 @@ public class PickupRepository {
 
     /**
      * status 30, teacher_id, handed_at 을 저장하고
-     * 아이의 보호자들과 인계받은 사람(guardian_id)에게 알림을 보낸다.
+     * 아이에 등록된 보호자 전원(guardian_ids)에게 알림을 보낸다.
      */
     public Task<Void> completeHandover(String pickupId, String teacherUid) {
         DocumentReference ref = pickupRef(pickupId);
@@ -247,9 +247,7 @@ public class PickupRepository {
         if (child != null && child.guardian_ids != null) {
             receivers.addAll(child.guardian_ids);
         }
-        if (pickup.guardian_id != null) {
-            receivers.add(pickup.guardian_id);  // 도우미가 데려가는 경우도 포함
-        }
+
 
         String name = child != null ? child.name : "아이";
         List<Task<Void>> sends = new ArrayList<>();
