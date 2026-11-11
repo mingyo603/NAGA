@@ -1,6 +1,8 @@
 package com.example.naga.data.pickup;
 
 import com.example.naga.data.common.FirestorePaths;
+import com.example.naga.data.common.model.Child;
+import com.example.naga.data.common.model.ChildGuardian;
 import com.example.naga.data.common.model.DailyPickup;
 import com.example.naga.data.common.model.NotiType;
 import com.example.naga.data.common.model.PickupStatus;
@@ -71,6 +73,10 @@ public class PickupRepository {
         return db.collection(FirestorePaths.DAILY_PICKUPS).document(pickupId);
     }
 
+    private DocumentReference childRef(String childId) {
+        return db.collection(FirestorePaths.CHILDREN).document(childId);
+    }
+
     // ── 1. 오늘 하원 일정 생성 ─────────────────────────
 
     /**
@@ -83,7 +89,6 @@ public class PickupRepository {
     public Task<DailyPickup> ensureTodayPickup(String childId, Timestamp scheduledTime) {
         String pickupId = FirestorePaths.pickupId(childId, todayCompact());
         DocumentReference ref = pickupRef(pickupId);
-        DocumentReference childRef = db.collection(FirestorePaths.CHILDREN).document(childId);
 
         return db.runTransaction(tx -> {
             DocumentSnapshot existing = tx.get(ref);
@@ -91,8 +96,8 @@ public class PickupRepository {
                 return existing.toObject(DailyPickup.class);
             }
 
-            DocumentSnapshot child = tx.get(childRef);
-            if (!child.exists()) {
+            Child child = tx.get(childRef(childId)).toObject(Child.class);
+            if (child == null) {
                 throw new FirebaseFirestoreException("아이 문서가 없어요: " + childId,
                         FirebaseFirestoreException.Code.NOT_FOUND);
             }
@@ -104,8 +109,8 @@ public class PickupRepository {
 
             DailyPickup p = new DailyPickup();
             p.child_id = childId;
-            p.kg_id = child.getString("kg_id");
-            p.class_id = child.getString("class_id");
+            p.kg_id = child.kg_id;
+            p.class_id = child.class_id;
             p.pickup_date = today();
             p.scheduled_time = scheduledTime;
             p.status = PickupStatus.WAITING;
@@ -118,14 +123,11 @@ public class PickupRepository {
         });
     }
 
-    /** children.guardians 에서 is_primary = true 인 보호자 UID */
-    @SuppressWarnings("unchecked")
-    private static String findPrimaryGuardian(DocumentSnapshot child) {
-        Object raw = child.get("guardians");
-        if (!(raw instanceof Map)) return null;
-        for (Map.Entry<String, Object> e : ((Map<String, Object>) raw).entrySet()) {
-            Object info = e.getValue();
-            if (info instanceof Map && Boolean.TRUE.equals(((Map<String, Object>) info).get("is_primary"))) {
+    /** guardians 중 is_primary = true 인 보호자 UID */
+    private static String findPrimaryGuardian(Child child) {
+        if (child.guardians == null) return null;
+        for (Map.Entry<String, ChildGuardian> e : child.guardians.entrySet()) {
+            if (e.getValue() != null && e.getValue().is_primary) {
                 return e.getKey();
             }
         }
@@ -188,30 +190,28 @@ public class PickupRepository {
                         "handed_at", FieldValue.serverTimestamp())
                 .onSuccessTask(v -> ref.get())
                 .onSuccessTask(pickupSnap -> {
-                    String childId = pickupSnap.getString("child_id");
-                    String guardianId = pickupSnap.getString("guardian_id");
-                    return db.collection(FirestorePaths.CHILDREN).document(childId).get()
-                            .onSuccessTask(childSnap -> notifyHandover(pickupId, guardianId, childSnap));
+                    DailyPickup pickup = pickupSnap.toObject(DailyPickup.class);
+                    return childRef(pickup.child_id).get()
+                            .onSuccessTask(childSnap -> notifyHandover(
+                                    pickup, childSnap.toObject(Child.class)));
                 });
     }
 
-    @SuppressWarnings("unchecked")
-    private Task<Void> notifyHandover(String pickupId, String guardianId, DocumentSnapshot child) {
+    private Task<Void> notifyHandover(DailyPickup pickup, Child child) {
         Set<String> receivers = new LinkedHashSet<>();
-        Object ids = child.get("guardian_ids");
-        if (ids instanceof List) {
-            receivers.addAll((List<String>) ids);
+        if (child != null && child.guardian_ids != null) {
+            receivers.addAll(child.guardian_ids);
         }
-        if (guardianId != null) {
-            receivers.add(guardianId);  // 도우미가 데려가는 경우도 포함
+        if (pickup.guardian_id != null) {
+            receivers.add(pickup.guardian_id);  // 도우미가 데려가는 경우도 포함
         }
 
-        String name = child.getString("name");
+        String name = child != null ? child.name : "아이";
         List<Task<Void>> sends = new ArrayList<>();
         for (String uid : receivers) {
             sends.add(notificationSender.send(uid, NotiType.HANDOVER,
                     "하원 인계 완료", name + " 하원 인계가 완료됐어요",
-                    RefType.PICKUP, pickupId));
+                    RefType.PICKUP, pickup.pickup_id));
         }
         return Tasks.whenAll(sends);
     }
