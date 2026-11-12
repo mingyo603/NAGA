@@ -1,5 +1,7 @@
 package com.example.naga.data.pickup;
 
+import android.util.Log;
+
 import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.Child;
 import com.example.naga.data.common.model.ChildGuardian;
@@ -28,7 +30,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.TimeZone;
 
 /**
@@ -44,6 +45,7 @@ public class PickupRepository {
         void onError(Exception e);
     }
 
+    private static final String TAG = "PickupRepository";
     private static final TimeZone KST = TimeZone.getTimeZone("Asia/Seoul");
 
     private final FirebaseFirestore db;
@@ -165,32 +167,71 @@ public class PickupRepository {
                 });
     }
 
+    // ── 4-2. 내가 맡은 하원 일정 (캘린더, 남의 아이 도움 포함) ──
+
+    /**
+     * 내가 데려가기로 된(guardian_id = 나) 한 달치 하원 일정을 날짜순으로 실시간 구독한다.
+     * 요청을 수락하면 guardian_id 가 도우미로 바뀌므로, 남의 아이를 도와주는 건도 여기 나온다.
+     * 이 중 child_id 가 내 아이가 아닌 것이 "남의 아이 하원"이다.
+     * listenMonthPickups 결과와 겹칠 수 있으니 화면에서 pickup_id 로 중복을 빼고 합친다.
+     * (복합 인덱스: guardian_id + pickup_date)
+     *
+     * @param month 1~12
+     */
+    public ListenerRegistration listenMyAssignedPickups(String myUid, int year, int month,
+                                                        Listener<List<DailyPickup>> listener) {
+        String ym = String.format(Locale.KOREA, "%04d-%02d", year, month);
+        return db.collection(FirestorePaths.DAILY_PICKUPS)
+                .whereEqualTo("guardian_id", myUid)
+                .whereGreaterThanOrEqualTo("pickup_date", ym + "-01")
+                .whereLessThanOrEqualTo("pickup_date", ym + "-31")
+                .orderBy("pickup_date")
+                .addSnapshotListener((snap, e) -> {
+                    if (e != null) {
+                        listener.onError(e);
+                        return;
+                    }
+                    listener.onChanged(toPickups(snap));
+                });
+    }
+
     // ── 5. 캘린더 일정 추가·수정 (학부모) ───────────────
 
     /**
      * 하원 일정을 등록하거나 수정한다. 날짜는 scheduledTime에서 정해진다.
      * 그 날짜 문서가 없으면 새로 만들고, 있으면 scheduled_time과 guardian_id만 바꾼다.
-     * 이미 진행됐거나(status 10이 아님) 하원 요청 중·수락된 일정은 수정할 수 없다.
+     * - 오늘 이후 날짜만 가능
+     * - guardianId는 아이에 등록된 보호자(guardian_ids)만 가능
+     * - 이미 진행됐거나(status 10이 아님) 하원 요청 중·수락된 일정은 수정 불가
      *
      * @param scheduledTime 하원 예정 날짜·시각
      * @param guardianId    데려갈 사람 UID. null이면 새 문서는 주 보호자, 기존 문서는 그대로 둔다
      */
     public Task<DailyPickup> saveSchedule(String childId, Timestamp scheduledTime, String guardianId) {
         Date date = scheduledTime.toDate();
-        String pickupId = FirestorePaths.pickupId(childId, format("yyyyMMdd", date));
+        String dateCompact = format("yyyyMMdd", date);
+        if (dateCompact.compareTo(todayCompact()) < 0) {
+            return Tasks.forException(new IllegalArgumentException("지난 날짜에는 일정을 등록할 수 없어요"));
+        }
+        String pickupId = FirestorePaths.pickupId(childId, dateCompact);
         DocumentReference ref = pickupRef(pickupId);
 
         return db.runTransaction(tx -> {
             DocumentSnapshot existing = tx.get(ref);
+            Child child = readApprovedChild(tx, childId);
+            if (guardianId != null
+                    && (child.guardian_ids == null || !child.guardian_ids.contains(guardianId))) {
+                throw new FirebaseFirestoreException("아이에 등록된 보호자만 데려갈 사람으로 정할 수 있어요",
+                        FirebaseFirestoreException.Code.FAILED_PRECONDITION);
+            }
+
             if (existing.exists()) {
                 DailyPickup p = existing.toObject(DailyPickup.class);
                 if (p.status != PickupStatus.WAITING) {
                     throw new FirebaseFirestoreException("이미 진행됐거나 결석 처리된 하원은 수정할 수 없어요",
                             FirebaseFirestoreException.Code.FAILED_PRECONDITION);
                 }
-                if (p.request_status != null
-                        && (p.request_status == PickupStatus.REQUEST_PENDING
-                        || p.request_status == PickupStatus.REQUEST_ACCEPTED)) {
+                if (isRequestActive(p)) {
                     throw new FirebaseFirestoreException("하원 요청 중이거나 수락된 일정은 요청을 먼저 취소해 주세요",
                             FirebaseFirestoreException.Code.FAILED_PRECONDITION);
                 }
@@ -204,7 +245,6 @@ public class PickupRepository {
                 return p;
             }
 
-            Child child = readApprovedChild(tx, childId);
             DailyPickup p = newPickup(childId, child, date);
             p.scheduled_time = scheduledTime;
             p.guardian_id = guardianId != null ? guardianId : requirePrimaryGuardian(child, childId);
@@ -217,44 +257,69 @@ public class PickupRepository {
 
     // ── 6. 결석 처리 ────────────────────────────────
 
+    /**
+     * status 90 으로 바꾼다.
+     * 대기(status 10)이고 하원 요청 중·수락 상태가 아닐 때만 가능하다.
+     * (수락된 상태에서 결석 처리되면 도우미가 모르고 데리러 갈 수 있음)
+     */
     public Task<Void> markAbsent(String pickupId) {
-        return pickupRef(pickupId).update("status", PickupStatus.ABSENT);
+        DocumentReference ref = pickupRef(pickupId);
+        return db.<Void>runTransaction(tx -> {
+            DailyPickup p = readPickup(tx, ref);
+            if (p.status != PickupStatus.WAITING) {
+                throw new FirebaseFirestoreException("이미 진행됐거나 끝난 하원은 결석 처리할 수 없어요",
+                        FirebaseFirestoreException.Code.FAILED_PRECONDITION);
+            }
+            if (isRequestActive(p)) {
+                throw new FirebaseFirestoreException("하원 요청 중이거나 수락된 하원은 요청을 먼저 취소해 주세요",
+                        FirebaseFirestoreException.Code.FAILED_PRECONDITION);
+            }
+            tx.update(ref, "status", PickupStatus.ABSENT);
+            return null;
+        });
     }
 
     // ── 7. 인계 완료 (교사) ──────────────────────────
 
     /**
-     * status 30, teacher_id, handed_at 을 저장하고
+     * 대기(10)·이동 중(20)일 때만 status 30, teacher_id, handed_at 을 저장하고
      * 아이에 등록된 보호자 전원(guardian_ids)에게 알림을 보낸다.
+     * 알림이 일부 실패해도 인계 완료는 성공으로 본다.
      */
     public Task<Void> completeHandover(String pickupId, String teacherUid) {
         DocumentReference ref = pickupRef(pickupId);
-        return ref.update(
-                        "status", PickupStatus.HANDED_OVER,
-                        "teacher_id", teacherUid,
-                        "handed_at", FieldValue.serverTimestamp())
-                .onSuccessTask(v -> ref.get())
-                .onSuccessTask(pickupSnap -> {
-                    DailyPickup pickup = pickupSnap.toObject(DailyPickup.class);
-                    return childRef(pickup.child_id).get()
-                            .onSuccessTask(childSnap -> notifyHandover(
-                                    pickup, childSnap.toObject(Child.class)));
-                });
+        return db.<Child>runTransaction(tx -> {
+            DailyPickup p = readPickup(tx, ref);
+            if (p.status != PickupStatus.WAITING && p.status != PickupStatus.MOVING) {
+                throw new FirebaseFirestoreException("결석이거나 이미 인계된 하원이에요",
+                        FirebaseFirestoreException.Code.FAILED_PRECONDITION);
+            }
+            Child child = tx.get(childRef(p.child_id)).toObject(Child.class);
+
+            tx.update(ref,
+                    "status", PickupStatus.HANDED_OVER,
+                    "teacher_id", teacherUid,
+                    "handed_at", FieldValue.serverTimestamp());
+            return child;
+        }).onSuccessTask(child -> notifyHandover(pickupId, child));
     }
 
-    private Task<Void> notifyHandover(DailyPickup pickup, Child child) {
-        Set<String> receivers = new LinkedHashSet<>();
-        if (child != null && child.guardian_ids != null) {
-            receivers.addAll(child.guardian_ids);
+    /** 보호자마다 알림을 보낸다. 실패한 알림은 로그만 남기고 전체는 성공으로 끝낸다. */
+    private Task<Void> notifyHandover(String pickupId, Child child) {
+        if (child == null || child.guardian_ids == null) {
+            return Tasks.forResult(null);
         }
-
-
-        String name = child != null ? child.name : "아이";
-        List<Task<Void>> sends = new ArrayList<>();
-        for (String uid : receivers) {
+        List<Task<?>> sends = new ArrayList<>();
+        for (String uid : new LinkedHashSet<>(child.guardian_ids)) {
             sends.add(notificationSender.send(uid, NotiType.HANDOVER,
-                    "하원 인계 완료", name + " 하원 인계가 완료됐어요",
-                    RefType.PICKUP, pickup.pickup_id));
+                            "하원 인계 완료", child.name + " 하원 인계가 완료됐어요",
+                            RefType.PICKUP, pickupId)
+                    .continueWith(t -> {
+                        if (!t.isSuccessful()) {
+                            Log.w(TAG, "인계 알림 실패: " + uid, t.getException());
+                        }
+                        return null;
+                    }));
         }
         return Tasks.whenAll(sends);
     }
@@ -270,6 +335,24 @@ public class PickupRepository {
         p.pickup_date = format("yyyy-MM-dd", date);
         p.status = PickupStatus.WAITING;
         p.request_status = null;    // 근처 보호자 조회(request_status == null)를 위해 null로 저장
+        return p;
+    }
+
+    /** 요청 중(10) 또는 수락(20) 상태인지 */
+    private static boolean isRequestActive(DailyPickup p) {
+        return p.request_status != null
+                && (p.request_status == PickupStatus.REQUEST_PENDING
+                || p.request_status == PickupStatus.REQUEST_ACCEPTED);
+    }
+
+    /** 하원 문서를 읽는다. 없으면 예외 */
+    private static DailyPickup readPickup(Transaction tx, DocumentReference ref)
+            throws FirebaseFirestoreException {
+        DailyPickup p = tx.get(ref).toObject(DailyPickup.class);
+        if (p == null) {
+            throw new FirebaseFirestoreException("하원 문서가 없어요",
+                    FirebaseFirestoreException.Code.NOT_FOUND);
+        }
         return p;
     }
 
