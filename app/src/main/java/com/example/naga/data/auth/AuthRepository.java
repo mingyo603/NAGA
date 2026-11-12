@@ -56,6 +56,122 @@ public class AuthRepository {
         );
     }
 
+    // 전화번호를 Firestore 저장 형식으로 정규화
+    // 한국 번호: 01012345678
+    // 해외 번호: 국가번호를 포함한 숫자만 저장
+    // 예: +16505553434 -> 16505553434
+    public static String normalizePhoneForStorage(
+            String phoneNumber) {
+
+        if (phoneNumber == null
+                || phoneNumber.trim().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "전화번호를 입력해주세요."
+            );
+        }
+
+        String cleaned = phoneNumber.trim()
+                .replaceAll("[\\s()\\-]", "");
+
+        // 한국 국제번호
+        if (cleaned.startsWith("+82")) {
+            String nationalNumber = cleaned.substring(3);
+
+            if (!nationalNumber.matches("10\\d{8}")) {
+                throw new IllegalArgumentException(
+                        "올바른 한국 휴대폰 번호를 입력해주세요."
+                );
+            }
+
+            return "0" + nationalNumber;
+        }
+
+        // + 기호 없는 한국 국제번호
+        if (cleaned.startsWith("82")
+                && cleaned.length() == 12) {
+
+            String nationalNumber = cleaned.substring(2);
+
+            if (!nationalNumber.matches("10\\d{8}")) {
+                throw new IllegalArgumentException(
+                        "올바른 한국 휴대폰 번호를 입력해주세요."
+                );
+            }
+
+            return "0" + nationalNumber;
+        }
+
+        // 한국 국내번호
+        if (cleaned.startsWith("010")) {
+
+            if (!cleaned.matches("010\\d{8}")) {
+                throw new IllegalArgumentException(
+                        "올바른 한국 휴대폰 번호를 입력해주세요."
+                );
+            }
+
+            return cleaned;
+        }
+
+        // 기타 국가의 국제번호
+        if (cleaned.startsWith("+")) {
+
+            String digits = cleaned.substring(1);
+
+            if (!digits.matches("[1-9]\\d{7,14}")) {
+                throw new IllegalArgumentException(
+                        "국가번호를 포함한 전화번호를 입력해주세요."
+                );
+            }
+
+            return digits;
+        }
+
+        // 미국 테스트 번호 등 국제번호 숫자만 전달된 경우
+        if (cleaned.matches("1\\d{10}")) {
+            return cleaned;
+        }
+
+        throw new IllegalArgumentException(
+                "지원하지 않는 전화번호 형식입니다. " +
+                        "한국 번호는 010으로, " +
+                        "해외 번호는 +국가번호 형식으로 입력해주세요."
+        );
+    }
+
+    // Firebase 인증용 국제번호(E.164)로 변환
+    public static String toFirebasePhoneNumber(
+            String phoneNumber) {
+
+        String normalized =
+                normalizePhoneForStorage(phoneNumber);
+
+        if (normalized.matches("010\\d{8}")) {
+            return "+82" + normalized.substring(1);
+        }
+
+        return "+" + normalized;
+    }
+
+    // Firebase 번호와 입력 번호를 동일한 기준으로 비교
+    public static boolean isSamePhoneNumber(
+            String first,
+            String second) {
+
+        try {
+            String normalizedFirst =
+                    normalizePhoneForStorage(first);
+
+            String normalizedSecond =
+                    normalizePhoneForStorage(second);
+
+            return normalizedFirst.equals(normalizedSecond);
+
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     // 사용자 기본 정보 및 개인정보 일괄 저장
     // users/{uid}
     // users/{uid}/private/info
@@ -75,7 +191,9 @@ public class AuthRepository {
         }
 
         if (!uid.equals(currentUser.getUid())) {
-            return error("로그인된 사용자와 UID가 일치하지 않습니다.");
+            return error(
+                    "로그인된 사용자와 UID가 일치하지 않습니다."
+            );
         }
 
         if (user == null || userPrivate == null) {
@@ -84,11 +202,15 @@ public class AuthRepository {
 
         if (user.user_id != null
                 && !uid.equals(user.user_id)) {
-            return error("회원정보의 UID가 일치하지 않습니다.");
+            return error(
+                    "회원정보의 UID가 일치하지 않습니다."
+            );
         }
 
         if (!isMatchingEmail(currentUser, userPrivate)) {
-            return error("계정 이메일과 회원정보 이메일이 다릅니다.");
+            return error(
+                    "계정 이메일과 회원정보 이메일이 다릅니다."
+            );
         }
 
         if (userPrivate.consents == null
@@ -100,17 +222,38 @@ public class AuthRepository {
         String linkedPhone = currentUser.getPhoneNumber();
 
         if (isBlank(linkedPhone)) {
-            return error("휴대폰 인증 연결이 완료되지 않았습니다.");
+            return error(
+                    "휴대폰 인증 연결이 완료되지 않았습니다."
+            );
         }
 
-        if (!linkedPhone.equals(userPrivate.phone)) {
-            return error("인증된 전화번호와 회원정보가 다릅니다.");
+        // 국제번호와 국내번호를 정규화하여 비교
+        if (!isSamePhoneNumber(
+                linkedPhone,
+                userPrivate.phone)) {
+
+            return error(
+                    "인증된 전화번호와 회원정보가 다릅니다."
+            );
+        }
+
+        // Firestore에는 숫자만 저장
+        // 한국 번호는 01012345678 형식
+        try {
+            userPrivate.phone =
+                    normalizePhoneForStorage(
+                            linkedPhone
+                    );
+
+        } catch (IllegalArgumentException e) {
+            return Tasks.forException(e);
         }
 
         WriteBatch batch = db.batch();
 
         batch.set(
-                db.collection(FirestorePaths.USERS).document(uid),
+                db.collection(FirestorePaths.USERS)
+                        .document(uid),
                 user
         );
 
@@ -123,7 +266,7 @@ public class AuthRepository {
     }
 
     // 기존 메서드 시그니처 유지
-    // 휴대폰 인증 없이 가입을 완료하는 기존 방식은 차단
+    // 휴대폰 인증 없이 가입을 완료하는 방식은 차단
     @Deprecated
     public Task<Void> registerAndSaveUserInfo(
             String email,
@@ -158,7 +301,9 @@ public class AuthRepository {
         }
 
         if (password == null || password.length() < 6) {
-            return error("비밀번호는 6자 이상이어야 합니다.");
+            return error(
+                    "비밀번호는 6자 이상이어야 합니다."
+            );
         }
 
         if (phoneCredential == null) {
@@ -170,29 +315,50 @@ public class AuthRepository {
         }
 
         if (isBlank(user.name) || isBlank(user.role)) {
-            return error("이름과 사용자 역할이 필요합니다.");
+            return error(
+                    "이름과 사용자 역할이 필요합니다."
+            );
         }
 
         if (userPrivate.consents == null
                 || userPrivate.consents.isEmpty()) {
-            return error("약관 동의 정보가 필요합니다.");
+            return error(
+                    "약관 동의 정보가 필요합니다."
+            );
         }
 
-        if (!email.trim().equalsIgnoreCase(userPrivate.email)) {
-            return error("이메일과 회원정보의 이메일이 다릅니다.");
+        if (isBlank(userPrivate.email)
+                || !email.trim().equalsIgnoreCase(
+                userPrivate.email.trim())) {
+
+            return error(
+                    "이메일과 회원정보의 이메일이 다릅니다."
+            );
+        }
+
+        // 계정 생성 전에 입력 전화번호 형식 확인
+        // 잘못된 형식 때문에 불필요한 계정이 생기지 않게 함
+        try {
+            normalizePhoneForStorage(userPrivate.phone);
+
+        } catch (IllegalArgumentException e) {
+            return Tasks.forException(e);
         }
 
         // 1. 이메일 계정 생성
         return register(email.trim(), password)
                 .onSuccessTask(authResult -> {
 
-                    FirebaseUser createdUser = authResult.getUser();
+                    FirebaseUser createdUser =
+                            authResult.getUser();
 
                     if (createdUser == null) {
-                        return error("생성된 계정을 확인할 수 없습니다.");
+                        return error(
+                                "생성된 계정을 확인할 수 없습니다."
+                        );
                     }
 
-                    // 2. 휴대폰 인증 연결
+                    // 2. 휴대폰 인증 정보 연결
                     return createdUser
                             .linkWithCredential(phoneCredential)
                             .continueWithTask(linkTask -> {
@@ -202,41 +368,16 @@ public class AuthRepository {
                                     Exception linkError =
                                             linkTask.getException();
 
-                                    // 연결 실패 시 방금 만든 계정 삭제
-                                    return createdUser.delete()
-                                            .continueWithTask(deleteTask -> {
-
-                                                if (!deleteTask.isSuccessful()) {
-
-                                                    IllegalStateException failure =
-                                                            new IllegalStateException(
-                                                                    "휴대폰 인증 연결에 실패했고 " +
-                                                                            "생성된 계정 삭제도 실패했습니다. " +
-                                                                            "계정 복구가 필요합니다.",
-                                                                    linkError
-                                                            );
-
-                                                    if (deleteTask.getException() != null) {
-                                                        failure.addSuppressed(
-                                                                deleteTask.getException()
-                                                        );
-                                                    }
-
-                                                    return Tasks.forException(failure);
-                                                }
-
-                                                return Tasks.forException(
-                                                        new IllegalStateException(
-                                                                "휴대폰 인증 연결에 실패했습니다. " +
-                                                                        "생성된 계정은 삭제했습니다.",
-                                                                linkError
-                                                        )
-                                                );
-                                            });
+                                    return deleteNewAccountAfterFailure(
+                                            createdUser,
+                                            "휴대폰 인증 연결에 실패했습니다.",
+                                            linkError
+                                    );
                                 }
 
-                                // 3. 연결된 계정의 전화번호 확인
-                                AuthResult linkedResult = linkTask.getResult();
+                                // 3. 연결된 전화번호 확인
+                                AuthResult linkedResult =
+                                        linkTask.getResult();
 
                                 FirebaseUser linkedUser =
                                         linkedResult == null
@@ -245,7 +386,8 @@ public class AuthRepository {
 
                                 if (linkedUser == null) {
                                     return error(
-                                            "휴대폰 인증 연결 결과를 확인할 수 없습니다. " +
+                                            "휴대폰 인증 연결 결과를 " +
+                                                    "확인할 수 없습니다. " +
                                                     "계정 상태를 확인해주세요."
                                     );
                                 }
@@ -260,14 +402,22 @@ public class AuthRepository {
                                     );
                                 }
 
-                                if (!verifiedPhone.equals(userPrivate.phone)) {
-                                    return error(
-                                            "인증된 전화번호와 입력한 번호가 다릅니다. " +
-                                                    "회원정보를 확인해주세요."
+                                // 정규화된 전화번호끼리 비교
+                                if (!isSamePhoneNumber(
+                                        verifiedPhone,
+                                        userPrivate.phone)) {
+
+                                    // 불일치 시 방금 만든 계정 정리
+                                    // Firestore 회원정보는 아직 저장 전
+                                    return deleteNewAccountAfterFailure(
+                                            createdUser,
+                                            "인증된 전화번호와 입력한 번호가 다릅니다.",
+                                            null
                                     );
                                 }
 
                                 // 4. Firestore 저장
+                                // saveUserInfo 내부에서 저장 형식을 통일
                                 return saveUserInfo(
                                         createdUser.getUid(),
                                         user,
@@ -275,6 +425,7 @@ public class AuthRepository {
                                 ).continueWithTask(saveTask -> {
 
                                     if (!saveTask.isSuccessful()) {
+
                                         return Tasks.forException(
                                                 new IllegalStateException(
                                                         "Firebase 계정과 휴대폰 연결은 " +
@@ -291,13 +442,53 @@ public class AuthRepository {
                 });
     }
 
+    // 가입 과정에서 인증 연결 또는 번호 불일치 발생 시
+    // 새로 생성한 계정만 삭제 시도
+    private Task<Void> deleteNewAccountAfterFailure(
+            FirebaseUser createdUser,
+            String message,
+            Exception originalError) {
+
+        return createdUser.delete()
+                .continueWithTask(deleteTask -> {
+
+                    if (!deleteTask.isSuccessful()) {
+
+                        IllegalStateException failure =
+                                new IllegalStateException(
+                                        message + " " +
+                                                "생성된 계정 삭제도 실패했습니다. " +
+                                                "계정 복구가 필요합니다.",
+                                        originalError
+                                );
+
+                        if (deleteTask.getException() != null) {
+                            failure.addSuppressed(
+                                    deleteTask.getException()
+                            );
+                        }
+
+                        return Tasks.forException(failure);
+                    }
+
+                    return Tasks.forException(
+                            new IllegalStateException(
+                                    message + " " +
+                                            "생성된 계정은 삭제했습니다.",
+                                    originalError
+                            )
+                    );
+                });
+    }
+
     // Firestore 저장 실패 시 기존 계정의 정보 다시 저장
     // 이메일 계정을 새로 만들지 않음
     public Task<Void> retrySaveCurrentUserInfo(
             User user,
             UserPrivate userPrivate) {
 
-        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
+        FirebaseUser currentUser =
+                firebaseAuth.getCurrentUser();
 
         if (currentUser == null) {
             return error("로그인이 필요합니다.");
@@ -308,12 +499,18 @@ public class AuthRepository {
         }
 
         if (!isMatchingEmail(currentUser, userPrivate)) {
-            return error("로그인 계정과 회원정보의 이메일이 다릅니다.");
+            return error(
+                    "로그인 계정과 회원정보의 이메일이 다릅니다."
+            );
         }
 
         if (user.user_id != null
-                && !user.user_id.equals(currentUser.getUid())) {
-            return error("회원정보 UID가 로그인 사용자와 다릅니다.");
+                && !user.user_id.equals(
+                currentUser.getUid())) {
+
+            return error(
+                    "회원정보 UID가 로그인 사용자와 다릅니다."
+            );
         }
 
         return saveUserInfo(
@@ -347,9 +544,13 @@ public class AuthRepository {
             );
         }
 
+        // 010 번호를 +82 국제번호로 변환
+        String firebasePhoneNumber =
+                toFirebasePhoneNumber(phoneNumber);
+
         PhoneAuthOptions options =
                 PhoneAuthOptions.newBuilder(firebaseAuth)
-                        .setPhoneNumber(phoneNumber.trim())
+                        .setPhoneNumber(firebasePhoneNumber)
                         .setTimeout(60L, TimeUnit.SECONDS)
                         .setActivity(activity)
                         .setCallbacks(callbacks)
@@ -371,6 +572,7 @@ public class AuthRepository {
 
         if (verificationCode == null
                 || !verificationCode.matches("\\d{6}")) {
+
             throw new IllegalArgumentException(
                     "6자리 인증번호를 입력해주세요."
             );
@@ -386,14 +588,19 @@ public class AuthRepository {
     public Task<AuthResult> linkPhoneCredential(
             PhoneAuthCredential credential) {
 
-        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
+        FirebaseUser currentUser =
+                firebaseAuth.getCurrentUser();
 
         if (currentUser == null) {
-            return error("로그인된 사용자가 없습니다.");
+            return error(
+                    "로그인된 사용자가 없습니다."
+            );
         }
 
         if (credential == null) {
-            return error("휴대폰 인증 정보가 없습니다.");
+            return error(
+                    "휴대폰 인증 정보가 없습니다."
+            );
         }
 
         return currentUser.linkWithCredential(credential);
@@ -404,10 +611,13 @@ public class AuthRepository {
             String verificationId,
             String verificationCode) {
 
-        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
+        FirebaseUser currentUser =
+                firebaseAuth.getCurrentUser();
 
         if (currentUser == null) {
-            return error("로그인된 사용자가 없습니다.");
+            return error(
+                    "로그인된 사용자가 없습니다."
+            );
         }
 
         try {
@@ -425,10 +635,13 @@ public class AuthRepository {
     }
 
     // 비밀번호 재설정 이메일 발송
-    public Task<Void> sendPasswordResetEmail(String email) {
+    public Task<Void> sendPasswordResetEmail(
+            String email) {
 
         if (isBlank(email)) {
-            return error("이메일을 입력해주세요.");
+            return error(
+                    "이메일을 입력해주세요."
+            );
         }
 
         return firebaseAuth.sendPasswordResetEmail(
@@ -441,7 +654,8 @@ public class AuthRepository {
             String currentPassword,
             String newPassword) {
 
-        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
+        FirebaseUser currentUser =
+                firebaseAuth.getCurrentUser();
 
         if (currentUser == null) {
             return error("로그인이 필요합니다.");
@@ -450,15 +664,23 @@ public class AuthRepository {
         String email = currentUser.getEmail();
 
         if (isBlank(email)) {
-            return error("이메일 계정 정보를 확인할 수 없습니다.");
+            return error(
+                    "이메일 계정 정보를 확인할 수 없습니다."
+            );
         }
 
         if (isBlank(currentPassword)) {
-            return error("현재 비밀번호를 입력해주세요.");
+            return error(
+                    "현재 비밀번호를 입력해주세요."
+            );
         }
 
-        if (newPassword == null || newPassword.length() < 6) {
-            return error("새 비밀번호는 6자 이상이어야 합니다.");
+        if (newPassword == null
+                || newPassword.length() < 6) {
+
+            return error(
+                    "새 비밀번호는 6자 이상이어야 합니다."
+            );
         }
 
         AuthCredential credential =
@@ -469,7 +691,9 @@ public class AuthRepository {
 
         return currentUser.reauthenticate(credential)
                 .onSuccessTask(unused ->
-                        currentUser.updatePassword(newPassword)
+                        currentUser.updatePassword(
+                                newPassword
+                        )
                 );
     }
 
@@ -489,7 +713,8 @@ public class AuthRepository {
 
     // 빈 문자열 검사
     private boolean isBlank(String value) {
-        return value == null || value.trim().isEmpty();
+        return value == null
+                || value.trim().isEmpty();
     }
 
     // 오류 반환

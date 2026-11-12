@@ -278,7 +278,7 @@ public class AuthRepositoryInstrumentedTest {
                 );
 
                 assertEquals(
-                        TEST_PHONE,
+                        AuthRepository.normalizePhoneForStorage(TEST_PHONE),
                         privateSnapshot.getString("phone")
                 );
 

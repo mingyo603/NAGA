@@ -1,5 +1,6 @@
 package com.example.naga.data.user;
 
+import com.example.naga.data.auth.AuthRepository;
 import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.User;
 import com.example.naga.data.common.model.UserPrivate;
@@ -366,16 +367,26 @@ public class UserRepository {
         }
 
         String verifiedPhone = currentUser.getPhoneNumber();
-        String requestedPhone = phoneNumber.trim();
 
-        if (verifiedPhone == null ||
-                !verifiedPhone.equals(requestedPhone)) {
+        // Firebase의 국제번호와 사용자 입력번호를 같은 형식으로 비교
+        if (!AuthRepository.isSamePhoneNumber(
+                verifiedPhone, phoneNumber)) {
 
             return Tasks.forException(
                     new IllegalStateException(
                             "전화번호 인증을 먼저 완료해주세요."
                     )
             );
+        }
+
+        // Firestore에는 숫자만 저장 (한국 번호는 010으로 시작)
+        final String normalizedPhone;
+        try {
+            normalizedPhone = AuthRepository.normalizePhoneForStorage(
+                    verifiedPhone
+            );
+        } catch (IllegalArgumentException e) {
+            return Tasks.forException(e);
         }
 
         String uid = currentUser.getUid();
@@ -394,7 +405,7 @@ public class UserRepository {
         userUpdates.put("profile_img", profileImage.trim());
 
         Map<String, Object> privateUpdates = new HashMap<>();
-        privateUpdates.put("phone", requestedPhone);
+        privateUpdates.put("phone", normalizedPhone);
 
         batch.update(userRef, userUpdates);
         batch.update(privateRef, privateUpdates);

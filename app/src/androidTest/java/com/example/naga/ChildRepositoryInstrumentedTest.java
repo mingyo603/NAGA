@@ -66,10 +66,14 @@ public class ChildRepositoryInstrumentedTest {
         String teacherEmail =
                 "naga-teacher-" + testId + "@example.com";
 
+        String secondGuardianEmail =
+                "naga-guardian2-" + testId + "@example.com";
+
         String kgId = "part_a_test_kg_" + testId;
         String classId = "part_a_test_class_" + testId;
 
         String guardianUid = null;
+        String secondGuardianUid = null;
         String teacherUid = null;
 
         String approvedChildId = null;
@@ -115,7 +119,29 @@ public class ChildRepositoryInstrumentedTest {
 
             await(guardianRef.set(guardianData));
 
-            // 2. 가상 교사 계정 생성
+            // 2. 두 번째 보호자 계정과 회원 문서 생성
+            auth.signOut();
+
+            AuthResult secondGuardianResult = await(
+                    auth.createUserWithEmailAndPassword(
+                            secondGuardianEmail,
+                            PASSWORD
+                    )
+            );
+            assertNotNull(secondGuardianResult.getUser());
+            secondGuardianUid = secondGuardianResult.getUser().getUid();
+
+            DocumentReference secondGuardianRef =
+                    db.collection(FirestorePaths.USERS)
+                            .document(secondGuardianUid);
+
+            Map<String, Object> secondGuardianData = new HashMap<>();
+            secondGuardianData.put("name", "테스트보호자2");
+            secondGuardianData.put("role", "parent");
+            secondGuardianData.put("accepts_requests", false);
+            await(secondGuardianRef.set(secondGuardianData));
+
+            // 3. 가상 교사 계정 생성
             auth.signOut();
 
             AuthResult teacherResult = await(
@@ -141,7 +167,7 @@ public class ChildRepositoryInstrumentedTest {
 
             await(teacherRef.set(teacherData));
 
-            // 3. 테스트 유치원과 반 생성
+            // 4. 테스트 유치원과 반 생성
             Map<String, Object> kgData = new HashMap<>();
             kgData.put("name", "Part A 테스트 유치원");
             kgData.put("invite_code", "test-" + testId);
@@ -156,7 +182,7 @@ public class ChildRepositoryInstrumentedTest {
 
             await(classRef.set(classData));
 
-            // 4. 보호자로 다시 로그인
+            // 5. 보호자로 다시 로그인
             auth.signOut();
 
             await(auth.signInWithEmailAndPassword(
@@ -169,7 +195,8 @@ public class ChildRepositoryInstrumentedTest {
                     kgId,
                     classId,
                     guardianUid,
-                    "승인테스트아이"
+                    "승인테스트아이",
+                    secondGuardianUid
             );
 
             approvedChildId = await(
@@ -229,10 +256,7 @@ public class ChildRepositoryInstrumentedTest {
             );
 
             // 9. 첫 번째 아이 승인
-            await(repository.approveChildEnrollment(
-                    approvedChildId,
-                    guardianUid
-            ));
+            await(repository.approveChildEnrollment(approvedChildId));
 
             DocumentSnapshot approvedSnapshot =
                     read(approvedRef);
@@ -251,10 +275,14 @@ public class ChildRepositoryInstrumentedTest {
                     approvedSnapshot.getTimestamp("decided_at")
             );
 
-            // 승인된 보호자의 기관 ID 변경 확인
+            // 승인된 아이의 두 보호자 모두 기관 ID가 갱신돼야 함
             assertEquals(
                     kgId,
                     read(guardianRef).getString("kg_id")
+            );
+            assertEquals(
+                    kgId,
+                    read(secondGuardianRef).getString("kg_id")
             );
 
             // 10. 두 번째 아이 거절
@@ -326,6 +354,14 @@ public class ChildRepositoryInstrumentedTest {
                 );
             }
 
+            if (secondGuardianUid != null) {
+                safeDelete(
+                        db.collection(FirestorePaths.USERS)
+                                .document(secondGuardianUid),
+                        cleanupErrors
+                );
+            }
+
             if (teacherUid != null) {
                 safeDelete(
                         db.collection(FirestorePaths.USERS)
@@ -339,6 +375,14 @@ public class ChildRepositoryInstrumentedTest {
                 safeDeleteAuthAccount(
                         teacherEmail,
                         teacherUid,
+                        cleanupErrors
+                );
+            }
+
+            if (secondGuardianUid != null) {
+                safeDeleteAuthAccount(
+                        secondGuardianEmail,
+                        secondGuardianUid,
                         cleanupErrors
                 );
             }
@@ -368,6 +412,15 @@ public class ChildRepositoryInstrumentedTest {
             String classId,
             String guardianUid,
             String name) {
+        return createTestChild(kgId, classId, guardianUid, name, null);
+    }
+
+    private Child createTestChild(
+            String kgId,
+            String classId,
+            String guardianUid,
+            String name,
+            String secondGuardianUid) {
 
         Child child = new Child();
 
@@ -377,8 +430,9 @@ public class ChildRepositoryInstrumentedTest {
         child.birth_date = "2020-01-01";
         child.gender = "F";
 
-        child.guardian_ids =
-                Arrays.asList(guardianUid);
+        child.guardian_ids = secondGuardianUid == null
+                ? Arrays.asList(guardianUid)
+                : Arrays.asList(guardianUid, secondGuardianUid);
 
         ChildGuardian guardian = new ChildGuardian();
         guardian.relation = "mother";
@@ -386,6 +440,13 @@ public class ChildRepositoryInstrumentedTest {
 
         child.guardians = new HashMap<>();
         child.guardians.put(guardianUid, guardian);
+
+        if (secondGuardianUid != null) {
+            ChildGuardian secondGuardian = new ChildGuardian();
+            secondGuardian.relation = "father";
+            secondGuardian.is_primary = false;
+            child.guardians.put(secondGuardianUid, secondGuardian);
+        }
 
         return child;
     }

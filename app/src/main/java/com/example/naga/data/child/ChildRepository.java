@@ -14,10 +14,13 @@ import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.FieldValue;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.QuerySnapshot;
-import com.google.firebase.firestore.Transaction;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class ChildRepository {
 
@@ -39,9 +42,9 @@ public class ChildRepository {
         return db.collection(FirestorePaths.CHILDREN);
     }
 
-    // 아이 등록
+    // 가입 요청 내부에서만 아이 생성 (외부 직접 호출 금지)
     // Firestore: children/{childId}
-    public Task<String> createChild(Child child) {
+    private Task<String> createChild(Child child) {
 
         if (!isLoggedIn()) {
             return error("로그인이 필요합니다.");
@@ -74,9 +77,9 @@ public class ChildRepository {
         data.put("birth_date", child.birth_date);
         data.put("gender", child.gender);
         data.put("main_photo_id", child.main_photo_id);
-        data.put("status", child.status);
-        data.put("decided_at", child.decided_at);
-        data.put("decided_by", child.decided_by);
+        data.put("status", ChildStatus.PENDING);
+        data.put("decided_at", null);
+        data.put("decided_by", null);
         data.put("created_at", FieldValue.serverTimestamp());
         data.put("guardians", child.guardians);
         data.put("guardian_ids", child.guardian_ids);
@@ -286,37 +289,20 @@ public class ChildRepository {
     }
 
     // 교사: 아이 가입 승인
-    public Task<Void> approveChildEnrollment(
-            String childId,
-            String guardianUid) {
-
-        if (isBlank(guardianUid)) {
-            return error("보호자 UID가 필요합니다.");
-        }
-
-        return decideChildEnrollment(
-                childId,
-                guardianUid,
-                ChildStatus.APPROVED
-        );
+    // 승인 대상은 아이 문서의 guardian_ids 전체
+    public Task<Void> approveChildEnrollment(String childId) {
+        return decideChildEnrollment(childId, ChildStatus.APPROVED);
     }
 
     // 교사: 아이 가입 거절
-    public Task<Void> rejectChildEnrollment(
-            String childId) {
-
-        return decideChildEnrollment(
-                childId,
-                null,
-                ChildStatus.REJECTED
-        );
+    public Task<Void> rejectChildEnrollment(String childId) {
+        return decideChildEnrollment(childId, ChildStatus.REJECTED);
     }
 
     // 교사: 가입 승인 및 거절 처리
-    // Firestore Transaction으로 상태 확인과 갱신을 일관되게 처리
+    // 모든 문서를 먼저 읽은 뒤 하나의 트랜잭션에서 수정
     private Task<Void> decideChildEnrollment(
             String childId,
-            String guardianUid,
             int decisionStatus) {
 
         FirebaseUser currentUser = firebaseAuth.getCurrentUser();
@@ -334,19 +320,13 @@ public class ChildRepository {
             return error("올바르지 않은 승인 상태입니다.");
         }
 
-        if (decisionStatus == ChildStatus.APPROVED
-                && isBlank(guardianUid)) {
-            return error("보호자 UID가 필요합니다.");
-        }
-
         String teacherUid = currentUser.getUid();
-
         DocumentReference childRef =
                 childrenCollection().document(childId);
 
         return db.runTransaction(transaction -> {
 
-            // 1. 현재 아이 정보 조회
+            // 1. 아이 정보와 현재 상태 확인
             Child child = transaction.get(childRef)
                     .toObject(Child.class);
 
@@ -356,33 +336,19 @@ public class ChildRepository {
                 );
             }
 
-            // 2. 현재 승인 대기 상태인지 확인
             if (child.status != ChildStatus.PENDING) {
                 throw new IllegalStateException(
                         "승인 대기 중인 아이만 처리할 수 있습니다."
                 );
             }
 
-            if (isBlank(child.kg_id)
-                    || isBlank(child.class_id)) {
+            if (isBlank(child.kg_id) || isBlank(child.class_id)) {
                 throw new IllegalStateException(
                         "아이의 기관 또는 반 정보가 없습니다."
                 );
             }
 
-            // 3. 승인 대상 보호자 연결 확인
-            if (decisionStatus == ChildStatus.APPROVED) {
-                if (child.guardian_ids == null
-                        || !child.guardian_ids.contains(
-                        guardianUid
-                )) {
-                    throw new IllegalStateException(
-                            "아이와 연결되지 않은 보호자입니다."
-                    );
-                }
-            }
-
-            // 4. 담당 반 조회
+            // 2. 해당 반을 담당하는 교사인지 확인
             DocumentReference classRef = db
                     .collection(FirestorePaths.KINDERGARTENS)
                     .document(child.kg_id)
@@ -399,7 +365,6 @@ public class ChildRepository {
                 );
             }
 
-            // 5. 담당 교사 UID 확인
             if (!teacherUid.equals(
                     kindergartenClass.teacher_id)) {
                 throw new IllegalStateException(
@@ -407,47 +372,66 @@ public class ChildRepository {
                 );
             }
 
-            // 6. 승인 시 보호자 문서 존재 확인
-            DocumentReference guardianRef = null;
+            // 3. 승인 시 guardian_ids 전원의 회원 문서 조회
+            // 중복 UID는 한 번만 처리
+            List<DocumentReference> guardianRefs =
+                    new ArrayList<>();
 
             if (decisionStatus == ChildStatus.APPROVED) {
 
-                guardianRef = db
-                        .collection(FirestorePaths.USERS)
-                        .document(guardianUid);
-
-                if (!transaction.get(guardianRef).exists()) {
+                if (child.guardian_ids == null
+                        || child.guardian_ids.isEmpty()) {
                     throw new IllegalStateException(
-                            "보호자 회원 정보를 찾을 수 없습니다."
+                            "아이의 보호자 목록이 비어 있습니다."
                     );
+                }
+
+                Set<String> uniqueGuardianIds =
+                        new LinkedHashSet<>();
+
+                for (String guardianUid : child.guardian_ids) {
+
+                    if (isBlank(guardianUid)) {
+                        throw new IllegalStateException(
+                                "보호자 목록에 잘못된 UID가 포함되어 있습니다."
+                        );
+                    }
+
+                    uniqueGuardianIds.add(guardianUid);
+                }
+
+                for (String guardianUid : uniqueGuardianIds) {
+
+                    DocumentReference guardianRef = db
+                            .collection(FirestorePaths.USERS)
+                            .document(guardianUid);
+
+                    if (!transaction.get(guardianRef).exists()) {
+                        throw new IllegalStateException(
+                                "보호자 회원 정보를 찾을 수 없습니다: "
+                                        + guardianUid
+                        );
+                    }
+
+                    guardianRefs.add(guardianRef);
                 }
             }
 
-            // 모든 읽기 작업을 마친 후 쓰기 실행
+            // 4. 모든 읽기 이후 아이 상태 변경
             Map<String, Object> childUpdates =
                     new HashMap<>();
 
-            childUpdates.put(
-                    "status",
-                    decisionStatus
-            );
+            childUpdates.put("status", decisionStatus);
             childUpdates.put(
                     "decided_at",
                     FieldValue.serverTimestamp()
             );
-            childUpdates.put(
-                    "decided_by",
-                    teacherUid
-            );
+            childUpdates.put("decided_by", teacherUid);
 
-            // 7. 아이의 승인·거절 상태 변경
-            transaction.update(
-                    childRef,
-                    childUpdates
-            );
+            transaction.update(childRef, childUpdates);
 
-            // 8. 승인 시 보호자의 기관 ID도 함께 변경
-            if (decisionStatus == ChildStatus.APPROVED) {
+            // 5. 승인 시 보호자 전원에게 같은 kg_id 저장
+            for (DocumentReference guardianRef : guardianRefs) {
                 transaction.update(
                         guardianRef,
                         "kg_id",
