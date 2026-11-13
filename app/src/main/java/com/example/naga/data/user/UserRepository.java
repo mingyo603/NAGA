@@ -16,9 +16,11 @@ import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.GeoPoint;
+import com.google.firebase.firestore.FieldValue;
 import com.google.firebase.firestore.WriteBatch;
 
 import java.util.HashMap;
+import java.util.UUID;
 import java.util.Map;
 
 public class UserRepository {
@@ -194,137 +196,336 @@ public class UserRepository {
                 .update("profile_img", profileImage);
     }
 
-    // 기존 주소 수정 메서드 유지
-    // Firestore: users/{uid}/private/info
-    public Task<Void> updateAddress(
+    // 주소 목록은 users/{uid}/private/info 의 addresses Map에 저장한다.
+    // Firestore의 필드 경로 문제가 없도록 addressId는 UUID로 생성한다.
+    // 사용자 문서의 home_geo는 항상 대표 주소의 좌표와 동기화한다.
+
+    // 주소 추가: 첫 번째 주소만 대표 주소로 자동 설정
+    // 반환값: 새 주소 ID
+    public Task<String> addAddress(
             String uid,
+            String nickname,
             String roadAddress,
-            String detail) {
+            String detail,
+            GeoPoint geo) {
 
         if (isInvalidUid(uid)) {
             return invalidUidTask();
         }
-
         if (!isCurrentUser(uid)) {
             return accessDeniedTask();
         }
-
-        if (roadAddress == null ||
-                roadAddress.trim().isEmpty()) {
-
-            return Tasks.forException(
-                    new IllegalArgumentException(
-                            "도로명 주소를 입력해주세요."
-                    )
-            );
+        if (isBlank(nickname) || isBlank(roadAddress) || geo == null) {
+            return error("주소 별칭, 도로명 주소, 좌표가 필요합니다.");
+        }
+        if (nickname.trim().length() > 20) {
+            return error("주소 별칭은 20자 이내로 입력해주세요.");
         }
 
-        Map<String, Object> updates = new HashMap<>();
+        String addressId = UUID.randomUUID().toString();
+        DocumentReference userRef = userDocument(uid);
+        DocumentReference privateRef = FirestorePaths.privateInfo(db, uid);
 
-        updates.put(
-                "address.road_address",
-                roadAddress.trim()
-        );
+        return db.runTransaction(transaction -> {
+            DocumentSnapshot userSnapshot = transaction.get(userRef);
+            DocumentSnapshot privateSnapshot = transaction.get(privateRef);
+            requireExistingDocuments(userSnapshot, privateSnapshot);
+            UserPrivate userPrivate = privateSnapshot.toObject(UserPrivate.class);
+            Map<String, UserPrivate.Address> addresses = copyAddresses(userPrivate);
+            String currentPrimary = findPrimaryAddressId(addresses);
+            boolean isFirst = addresses.isEmpty();
+            if (!isFirst && currentPrimary == null) {
+                throw new IllegalStateException("대표 주소가 지정되어 있지 않습니다.");
+            }
 
-        updates.put(
-                "address.detail",
-                detail == null ? "" : detail.trim()
-        );
-
-        return FirestorePaths.privateInfo(db, uid)
-                .update(updates);
+            UserPrivate.Address address = newAddress(
+                    nickname, roadAddress, detail, geo, isFirst);
+            addresses.put(addressId, address);
+            updateAddressMap(transaction, privateRef, addresses);
+            if (isFirst) {
+                transaction.update(userRef, "home_geo", geo);
+            }
+            return addressId;
+        });
     }
 
-    // 집주소와 위치 좌표 일괄 수정
-    // users/{uid}, users/{uid}/private/info
+    // 주소 ID를 지정해 주소 수정; 대표 주소의 좌표 변경 시 home_geo도 변경
+    public Task<Void> updateAddress(
+            String uid,
+            String addressId,
+            String nickname,
+            String roadAddress,
+            String detail,
+            GeoPoint geo) {
+
+        if (isInvalidUid(uid)) {
+            return invalidUidTask();
+        }
+        if (!isCurrentUser(uid)) {
+            return accessDeniedTask();
+        }
+        if (isBlank(addressId) || isBlank(nickname)
+                || isBlank(roadAddress) || geo == null) {
+            return error("주소 ID, 별칭, 도로명 주소, 좌표가 필요합니다.");
+        }
+        if (nickname.trim().length() > 20) {
+            return error("주소 별칭은 20자 이내로 입력해주세요.");
+        }
+
+        DocumentReference userRef = userDocument(uid);
+        DocumentReference privateRef = FirestorePaths.privateInfo(db, uid);
+
+        return db.<Void>runTransaction(transaction -> {
+            DocumentSnapshot userSnapshot = transaction.get(userRef);
+            DocumentSnapshot privateSnapshot = transaction.get(privateRef);
+            requireExistingDocuments(userSnapshot, privateSnapshot);
+            Map<String, UserPrivate.Address> addresses =
+                    copyAddresses(privateSnapshot.toObject(UserPrivate.class));
+            UserPrivate.Address oldAddress = addresses.get(addressId);
+            if (oldAddress == null) {
+                throw new IllegalStateException("수정할 주소를 찾을 수 없습니다.");
+            }
+            // 변경 전 대표 주소 상태를 검증한다.
+            String primaryId = findPrimaryAddressId(addresses);
+            if (primaryId == null) {
+                throw new IllegalStateException("대표 주소가 지정되어 있지 않습니다.");
+            }
+            boolean isPrimary = addressId.equals(primaryId);
+            addresses.put(addressId, newAddress(
+                    nickname, roadAddress, detail, geo, isPrimary));
+            updateAddressMap(transaction, privateRef, addresses);
+            if (isPrimary) {
+                transaction.update(userRef, "home_geo", geo);
+            }
+            return null;
+        });
+    }
+
+    // 대표 주소 변경: 변경 전 대표 주소를 false, 새 대표 주소를 true로 설정
+    public Task<Void> setPrimaryAddress(String uid, String addressId) {
+        if (isInvalidUid(uid)) {
+            return invalidUidTask();
+        }
+        if (!isCurrentUser(uid)) {
+            return accessDeniedTask();
+        }
+        if (isBlank(addressId)) {
+            return error("대표 주소로 설정할 주소 ID가 필요합니다.");
+        }
+
+        DocumentReference userRef = userDocument(uid);
+        DocumentReference privateRef = FirestorePaths.privateInfo(db, uid);
+
+        return db.<Void>runTransaction(transaction -> {
+            DocumentSnapshot userSnapshot = transaction.get(userRef);
+            DocumentSnapshot privateSnapshot = transaction.get(privateRef);
+            requireExistingDocuments(userSnapshot, privateSnapshot);
+            Map<String, UserPrivate.Address> addresses =
+                    copyAddresses(privateSnapshot.toObject(UserPrivate.class));
+            UserPrivate.Address nextPrimary = addresses.get(addressId);
+            if (nextPrimary == null || nextPrimary.geo == null) {
+                throw new IllegalStateException("대표 주소로 설정할 주소가 없습니다.");
+            }
+            // 손상된 다중 대표 상태는 조용히 덮어쓰지 않고 오류로 알린다.
+            findPrimaryAddressId(addresses);
+            for (Map.Entry<String, UserPrivate.Address> entry : addresses.entrySet()) {
+                entry.getValue().is_primary = addressId.equals(entry.getKey());
+            }
+            updateAddressMap(transaction, privateRef, addresses);
+            transaction.update(userRef, "home_geo", nextPrimary.geo);
+            return null;
+        });
+    }
+
+    // 주소 삭제: 대표 주소 또는 마지막 주소는 삭제 불가
+    public Task<Void> deleteAddress(String uid, String addressId) {
+        if (isInvalidUid(uid)) {
+            return invalidUidTask();
+        }
+        if (!isCurrentUser(uid)) {
+            return accessDeniedTask();
+        }
+        if (isBlank(addressId)) {
+            return error("삭제할 주소 ID가 필요합니다.");
+        }
+
+        DocumentReference userRef = userDocument(uid);
+        DocumentReference privateRef = FirestorePaths.privateInfo(db, uid);
+        return db.<Void>runTransaction(transaction -> {
+            DocumentSnapshot userSnapshot = transaction.get(userRef);
+            DocumentSnapshot privateSnapshot = transaction.get(privateRef);
+            requireExistingDocuments(userSnapshot, privateSnapshot);
+            Map<String, UserPrivate.Address> addresses =
+                    copyAddresses(privateSnapshot.toObject(UserPrivate.class));
+            UserPrivate.Address address = addresses.get(addressId);
+            if (address == null) {
+                throw new IllegalStateException("삭제할 주소를 찾을 수 없습니다.");
+            }
+            if (addresses.size() <= 1) {
+                throw new IllegalStateException("마지막 남은 주소는 삭제할 수 없습니다.");
+            }
+            String primaryId = findPrimaryAddressId(addresses);
+            if (primaryId == null) {
+                throw new IllegalStateException("대표 주소가 지정되어 있지 않습니다.");
+            }
+            if (addressId.equals(primaryId)) {
+                throw new IllegalStateException("대표 주소는 삭제할 수 없습니다.");
+            }
+            addresses.remove(addressId);
+            updateAddressMap(transaction, privateRef, addresses);
+            return null;
+        });
+    }
+
+    // 이전 3인자 API 호환: 기존 대표 주소의 별칭과 좌표는 유지
+    // 신규 화면에서는 6인자 updateAddress()를 사용한다.
+    @Deprecated
+    public Task<Void> updateAddress(
+            String uid,
+            String roadAddress,
+            String detail) {
+        if (isInvalidUid(uid)) {
+            return invalidUidTask();
+        }
+        if (!isCurrentUser(uid)) {
+            return accessDeniedTask();
+        }
+        if (isBlank(roadAddress)) {
+            return error("도로명 주소를 입력해주세요.");
+        }
+
+        DocumentReference userRef = userDocument(uid);
+        DocumentReference privateRef = FirestorePaths.privateInfo(db, uid);
+        return db.<Void>runTransaction(transaction -> {
+            DocumentSnapshot userSnapshot = transaction.get(userRef);
+            DocumentSnapshot privateSnapshot = transaction.get(privateRef);
+            requireExistingDocuments(userSnapshot, privateSnapshot);
+            Map<String, UserPrivate.Address> addresses =
+                    copyAddresses(privateSnapshot.toObject(UserPrivate.class));
+            String primaryId = findPrimaryAddressId(addresses);
+            if (primaryId == null) {
+                throw new IllegalStateException("수정할 대표 주소가 없습니다.");
+            }
+            UserPrivate.Address primary = addresses.get(primaryId);
+            primary.road_address = roadAddress.trim();
+            primary.detail = normalizeDetail(detail);
+            updateAddressMap(transaction, privateRef, addresses);
+            return null;
+        });
+    }
+
+    // 기존 홈 주소 API 호환: 대표 주소를 수정하거나 첫 주소를 생성
     public Task<Void> updateHomeAddress(
             String roadAddress,
             String detail,
             GeoPoint homeGeo) {
-
-        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
-
-        if (currentUser == null) {
+        String uid = getCurrentUserId();
+        if (uid == null) {
             return notLoggedInTask();
         }
-
-        if (roadAddress == null ||
-                roadAddress.trim().isEmpty()) {
-
-            return Tasks.forException(
-                    new IllegalArgumentException(
-                            "도로명 주소를 입력해주세요."
-                    )
-            );
+        if (isBlank(roadAddress) || homeGeo == null) {
+            return error("도로명 주소와 위치 좌표가 필요합니다.");
         }
 
-        if (homeGeo == null) {
-            return Tasks.forException(
-                    new IllegalArgumentException(
-                            "집 위치 좌표가 필요합니다."
-                    )
-            );
-        }
-
-        String uid = currentUser.getUid();
-
-        DocumentReference userRef =
-                db.collection(FirestorePaths.USERS)
-                        .document(uid);
-
-        DocumentReference privateRef =
-                FirestorePaths.privateInfo(db, uid);
-
-        return userRef.get().onSuccessTask(userSnapshot -> {
-
-            if (!userSnapshot.exists()) {
-                return Tasks.forException(
-                        new IllegalStateException(
-                                "회원 정보를 찾을 수 없습니다."
-                        )
-                );
+        DocumentReference userRef = userDocument(uid);
+        DocumentReference privateRef = FirestorePaths.privateInfo(db, uid);
+        return db.<Void>runTransaction(transaction -> {
+            DocumentSnapshot userSnapshot = transaction.get(userRef);
+            DocumentSnapshot privateSnapshot = transaction.get(privateRef);
+            requireExistingDocuments(userSnapshot, privateSnapshot);
+            Map<String, UserPrivate.Address> addresses =
+                    copyAddresses(privateSnapshot.toObject(UserPrivate.class));
+            String primaryId = findPrimaryAddressId(addresses);
+            if (primaryId == null && !addresses.isEmpty()) {
+                throw new IllegalStateException("대표 주소가 지정되어 있지 않습니다.");
             }
-
-            return privateRef.get()
-                    .onSuccessTask(privateSnapshot -> {
-
-                        if (!privateSnapshot.exists()) {
-                            return Tasks.forException(
-                                    new IllegalStateException(
-                                            "회원 개인정보를 찾을 수 없습니다."
-                                    )
-                            );
-                        }
-
-                        WriteBatch batch = db.batch();
-
-                        batch.update(
-                                userRef,
-                                "home_geo",
-                                homeGeo
-                        );
-
-                        Map<String, Object> addressUpdates =
-                                new HashMap<>();
-
-                        addressUpdates.put(
-                                "address.road_address",
-                                roadAddress.trim()
-                        );
-
-                        addressUpdates.put(
-                                "address.detail",
-                                detail == null ? "" : detail.trim()
-                        );
-
-                        batch.update(
-                                privateRef,
-                                addressUpdates
-                        );
-
-                        return batch.commit();
-                    });
+            if (primaryId == null) {
+                primaryId = UUID.randomUUID().toString();
+                addresses.put(primaryId, newAddress(
+                        "집", roadAddress, detail, homeGeo, true));
+            } else {
+                UserPrivate.Address primary = addresses.get(primaryId);
+                primary.road_address = roadAddress.trim();
+                primary.detail = normalizeDetail(detail);
+                primary.geo = homeGeo;
+            }
+            updateAddressMap(transaction, privateRef, addresses);
+            transaction.update(userRef, "home_geo", homeGeo);
+            return null;
         });
+    }
+
+    // 주소 데이터 공통 처리
+    private DocumentReference userDocument(String uid) {
+        return db.collection(FirestorePaths.USERS).document(uid);
+    }
+
+    private UserPrivate.Address newAddress(
+            String nickname, String roadAddress, String detail,
+            GeoPoint geo, boolean isPrimary) {
+        UserPrivate.Address address = new UserPrivate.Address();
+        address.nickname = nickname.trim();
+        address.road_address = roadAddress.trim();
+        address.detail = normalizeDetail(detail);
+        address.geo = geo;
+        address.is_primary = isPrimary;
+        return address;
+    }
+
+    private String normalizeDetail(String detail) {
+        return detail == null ? null : detail.trim();
+    }
+
+    private boolean isBlank(String text) {
+        return text == null || text.trim().isEmpty();
+    }
+
+    private void requireExistingDocuments(
+            DocumentSnapshot userSnapshot, DocumentSnapshot privateSnapshot) {
+        if (!userSnapshot.exists()) {
+            throw new IllegalStateException("회원 정보를 찾을 수 없습니다.");
+        }
+        if (!privateSnapshot.exists()) {
+            throw new IllegalStateException("회원 개인정보를 찾을 수 없습니다.");
+        }
+    }
+
+    private Map<String, UserPrivate.Address> copyAddresses(UserPrivate userPrivate) {
+        Map<String, UserPrivate.Address> addresses = new HashMap<>();
+        if (userPrivate != null && userPrivate.addresses != null) {
+            addresses.putAll(userPrivate.addresses);
+        }
+        for (UserPrivate.Address address : addresses.values()) {
+            if (address == null) {
+                throw new IllegalStateException("잘못된 주소 데이터가 포함되어 있습니다.");
+            }
+        }
+        return addresses;
+    }
+
+    // 대표 주소가 둘 이상이면 데이터 손상으로 취급
+    private String findPrimaryAddressId(Map<String, UserPrivate.Address> addresses) {
+        String primaryId = null;
+        for (Map.Entry<String, UserPrivate.Address> entry : addresses.entrySet()) {
+            if (entry.getValue().is_primary) {
+                if (primaryId != null) {
+                    throw new IllegalStateException("대표 주소가 중복되어 있습니다.");
+                }
+                primaryId = entry.getKey();
+            }
+        }
+        return primaryId;
+    }
+
+    private void updateAddressMap(
+            com.google.firebase.firestore.Transaction transaction,
+            DocumentReference privateRef,
+            Map<String, UserPrivate.Address> addresses) {
+        Map<String, Object> updates = new HashMap<>();
+        updates.put("addresses", addresses);
+        // 더 이상 사용하지 않는 단일 주소 필드 정리
+        updates.put("address", FieldValue.delete());
+        transaction.update(privateRef, updates);
     }
 
     // 내 정보 수정
@@ -606,6 +807,10 @@ public class UserRepository {
                                     )
                             );
                 });
+    }
+
+    private <T> Task<T> error(String message) {
+        return Tasks.forException(new IllegalArgumentException(message));
     }
 
     // 로그인한 사용자와 요청 UID가 일치하는지 확인
