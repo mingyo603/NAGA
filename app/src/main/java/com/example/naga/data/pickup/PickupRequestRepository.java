@@ -36,6 +36,7 @@ import java.util.Set;
 /**
  * 하원 요청 (파트 B, 3단계).
  * daily_pickups/{pickupId} 의 request_status 와 targets/{uid} 문서를 읽고 쓴다.
+ * 요청은 같은 반 보호자에게 거리순 목록에서 한 명씩 보낸다.
  */
 public class PickupRequestRepository {
 
@@ -122,54 +123,101 @@ public class PickupRequestRepository {
         return Math.round(result[0]);
     }
 
-    // ── 2. 하원 요청 보내기 ───────────────────────────
+    // ── 2. 하원 요청 보내기 (한 명씩) ──────────────────
 
     /**
-     * request_status 10, request_message 를 저장하고 후보마다 targets 문서를 만든 뒤
-     * 후보들에게 PICKUP_REQUEST 알림을 보낸다.
-     * 대기(status 10) 중이고 요청 중·수락 상태가 아닐 때만 보낼 수 있다.
+     * 근처 보호자 목록에서 고른 한 명에게 요청을 보낸다.
+     * - 첫 요청이면 request_status 10, request_message 를 저장한다.
+     *   (취소·만료된 지난 요청이 있으면 그 targets 를 지우고 새로 시작한다)
+     * - 이미 요청 중(10)이면 그 사람의 targets 만 추가한다. 메시지는 첫 요청 것을 쓴다.
+     * - 같은 사람에게 두 번 보낼 수 없고, 수락된 요청이 있으면 더 보낼 수 없다.
+     * 보낸 뒤 그 사람에게 PICKUP_REQUEST 알림을 보낸다.
      */
-    public Task<Void> sendRequest(String pickupId, String message, List<NearbyGuardian> candidates) {
-        if (candidates == null || candidates.isEmpty()) {
+    public Task<Void> sendRequest(String pickupId, String message, NearbyGuardian candidate) {
+        if (candidate == null || candidate.user == null || candidate.user.user_id == null) {
             return Tasks.forException(new IllegalArgumentException("요청을 보낼 보호자를 골라 주세요"));
         }
+        String toUid = candidate.user.user_id;
         DocumentReference ref = pickupRef(pickupId);
+        DocumentReference targetRef = targetsRef(pickupId).document(toUid);
 
-        return db.<Void>runTransaction(tx -> {
-            DailyPickup p = tx.get(ref).toObject(DailyPickup.class);
-            if (p == null) {
-                throw new FirebaseFirestoreException("하원 문서가 없어요",
-                        FirebaseFirestoreException.Code.NOT_FOUND);
-            }
-            if (p.status != PickupStatus.WAITING || isRequestActive(p)) {
-                throw new FirebaseFirestoreException("이미 진행 중이거나 요청 중인 하원이에요",
-                        FirebaseFirestoreException.Code.FAILED_PRECONDITION);
-            }
+        return targetsRef(pickupId).get()
+                .onSuccessTask(oldTargets -> db.<String>runTransaction(tx -> {
+                    DailyPickup p = tx.get(ref).toObject(DailyPickup.class);
+                    DocumentSnapshot existingTarget = tx.get(targetRef);
 
-            tx.update(ref,
-                    "request_status", PickupStatus.REQUEST_PENDING,
-                    "request_message", message);
-            for (NearbyGuardian c : candidates) {
-                PickupTarget t = new PickupTarget();
-                t.user_id = c.user.user_id;
-                t.pickup_date = p.pickup_date;
-                t.distance_m = c.distance_m;
-                t.walk_min = c.walk_min;
-                t.drive_min = c.drive_min;
-                t.response = PickupStatus.RESPONSE_WAITING;
-                t.responded_at = null;
-                tx.set(targetsRef(pickupId).document(t.user_id), t);
-            }
-            return null;
-        }).onSuccessTask(v -> {
-            List<Task<Void>> sends = new ArrayList<>();
-            for (NearbyGuardian c : candidates) {
-                sends.add(notificationSender.send(c.user.user_id, NotiType.PICKUP_REQUEST,
+                    if (p == null) {
+                        throw new FirebaseFirestoreException("하원 문서가 없어요",
+                                FirebaseFirestoreException.Code.NOT_FOUND);
+                    }
+                    if (p.status != PickupStatus.WAITING) {
+                        throw new FirebaseFirestoreException("이미 진행 중이거나 끝난 하원이에요",
+                                FirebaseFirestoreException.Code.FAILED_PRECONDITION);
+                    }
+                    if (p.request_status != null && p.request_status == PickupStatus.REQUEST_ACCEPTED) {
+                        throw new FirebaseFirestoreException("이미 수락된 요청이 있어요",
+                                FirebaseFirestoreException.Code.FAILED_PRECONDITION);
+                    }
+
+                    boolean pending = p.request_status != null
+                            && p.request_status == PickupStatus.REQUEST_PENDING;
+                    if (pending && existingTarget.exists()) {
+                        throw new FirebaseFirestoreException("이미 요청을 보낸 보호자예요",
+                                FirebaseFirestoreException.Code.ALREADY_EXISTS);
+                    }
+
+                    String usedMessage = message;
+                    if (pending) {
+                        usedMessage = p.request_message;    // 진행 중인 요청의 메시지를 그대로 사용
+                    } else {
+                        // 새 요청 시작: 지난 요청의 targets 를 지운다
+                        for (QueryDocumentSnapshot doc : oldTargets) {
+                            if (!doc.getId().equals(toUid)) {
+                                tx.delete(doc.getReference());
+                            }
+                        }
+                        tx.update(ref,
+                                "request_status", PickupStatus.REQUEST_PENDING,
+                                "request_message", message);
+                    }
+
+                    PickupTarget t = new PickupTarget();
+                    t.user_id = toUid;
+                    t.pickup_date = p.pickup_date;
+                    t.distance_m = candidate.distance_m;
+                    t.walk_min = candidate.walk_min;
+                    t.drive_min = candidate.drive_min;
+                    t.response = PickupStatus.RESPONSE_WAITING;
+                    t.responded_at = null;
+                    tx.set(targetRef, t);
+                    return usedMessage;
+                }))
+                .onSuccessTask(usedMessage -> notificationSender.send(toUid, NotiType.PICKUP_REQUEST,
                         "하원 요청이 도착했어요",
-                        message != null ? message : "하원을 도와줄 수 있는지 확인해 주세요",
+                        usedMessage != null ? usedMessage : "하원을 도와줄 수 있는지 확인해 주세요",
                         RefType.PICKUP, pickupId));
+    }
+
+    // ── 2-2. 보낸 요청 상태 (요청한 보호자 화면) ─────────
+
+    /**
+     * 이 하원 건에서 요청을 보낸 사람들의 targets 를 실시간 구독한다.
+     * 근처 보호자 목록에서 "요청 보냄 · 수락 대기 중" 표시, 수락·거절 확인에 쓴다.
+     */
+    public ListenerRegistration listenSentTargets(String pickupId,
+                                                  PickupRepository.Listener<List<PickupTarget>> listener) {
+        return targetsRef(pickupId).addSnapshotListener((snap, e) -> {
+            if (e != null) {
+                listener.onError(e);
+                return;
             }
-            return Tasks.whenAll(sends);
+            List<PickupTarget> list = new ArrayList<>();
+            if (snap != null) {
+                for (QueryDocumentSnapshot doc : snap) {
+                    list.add(doc.toObject(PickupTarget.class));
+                }
+            }
+            listener.onChanged(list);
         });
     }
 
