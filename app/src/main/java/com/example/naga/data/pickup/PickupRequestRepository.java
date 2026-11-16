@@ -68,10 +68,23 @@ public class PickupRequestRepository {
         public DailyPickup pickup;
     }
 
-    /** 취소 후 알림을 보낼 사람 */
-    private static class CancelResult {
-        String notifyUid;       // null 이면 알림 없음
-        boolean byHelper;       // true: 도우미가 취소, false: 보호자가 취소
+    /** 트랜잭션이 끝난 뒤 보낼 알림 한 건 */
+    private static class Noti {
+        final String toUid;
+        final String title;
+        final String body;
+
+        Noti(String toUid, String title, String body) {
+            this.toUid = toUid;
+            this.title = title;
+            this.body = body;
+        }
+    }
+
+    /** 수락 결과: 채팅 상대(요청한 보호자)와 보낼 알림들 */
+    private static class AcceptResult {
+        String requester;
+        final List<Noti> notis = new ArrayList<>();
     }
 
     private final FirebaseFirestore db;
@@ -114,10 +127,13 @@ public class PickupRequestRepository {
     // ── 1. 근처 보호자 조회 ───────────────────────────
 
     /**
-     * 같은 반, 같은 날짜 하원 중 요청이 없는 건의 guardian_id 를 모아,
+     * 같은 반, 같은 날짜 하원의 담당자(guardian_id) 중
      * accepts_requests = true 이고 집 좌표가 있는 사람만 거리순으로 돌려준다.
-     * 나와 이 아이의 보호자들(guardian_ids)은 뺀다.
-     * (복합 인덱스: class_id + pickup_date + request_status)
+     * - 요청 중(10)·수락(20)인 하원의 담당자는 뺀다 (그 집은 다른 사람이 데려가거나 정해지는 중)
+     * - 요청 없음(null)·취소(80)·만료(90)인 하원의 담당자는 직접 데리러 가니 후보에 넣는다
+     * - 결석(status 90)인 하원의 담당자는 오지 않으니 뺀다
+     * - 나와 이 아이의 보호자들(guardian_ids)은 뺀다
+     * (복합 인덱스: class_id + pickup_date)
      *
      * @param myPickup 요청할 하원 문서
      * @param myUid    요청하는 보호자 UID
@@ -143,12 +159,22 @@ public class PickupRequestRepository {
                     return db.collection(FirestorePaths.DAILY_PICKUPS)
                             .whereEqualTo("class_id", myPickup.class_id)
                             .whereEqualTo("pickup_date", myPickup.pickup_date)
-                            .whereEqualTo("request_status", null)
                             .get();
                 })
                 .onSuccessTask(snap -> {
                     Set<String> uids = new LinkedHashSet<>();
                     for (QueryDocumentSnapshot doc : snap) {
+                        // 요청 중(10)·수락(20)인 하원은 빼고, 요청 없음·취소·만료만 후보로
+                        Long rs = doc.getLong("request_status");
+                        if (rs != null && (rs.intValue() == PickupStatus.REQUEST_PENDING
+                                || rs.intValue() == PickupStatus.REQUEST_ACCEPTED)) {
+                            continue;
+                        }
+                        // 결석인 하원의 담당자는 오지 않는다
+                        Long st = doc.getLong("status");
+                        if (st != null && st.intValue() == PickupStatus.ABSENT) {
+                            continue;
+                        }
                         String gid = doc.getString("guardian_id");
                         if (gid != null && !exclude.contains(gid)) {
                             uids.add(gid);
@@ -272,14 +298,10 @@ public class PickupRequestRepository {
                     tx.set(targetRef, t);
                     return usedMessage;
                 }))
-                .onSuccessTask(usedMessage -> notificationSender.send(toUid, NotiType.PICKUP_REQUEST,
+                .onSuccessTask(usedMessage -> sendQuietly(new Noti(toUid,
                                 "하원 요청이 도착했어요",
-                                usedMessage != null ? usedMessage : "하원을 도와줄 수 있는지 확인해 주세요",
-                                RefType.PICKUP, pickupId)
-                        .continueWith(t -> {
-                            if (!t.isSuccessful()) Log.w(TAG, "요청 알림 실패: " + toUid, t.getException());
-                            return (Void) null;
-                        }));
+                                usedMessage != null ? usedMessage : "하원을 도와줄 수 있는지 확인해 주세요"),
+                        NotiType.PICKUP_REQUEST, pickupId));
     }
 
     // ── 2-2. 보낸 요청 상태 (요청한 보호자 화면) ─────────
@@ -310,6 +332,7 @@ public class PickupRequestRepository {
     /**
      * 나에게 온 요청 중 오늘 ~ 7일 뒤 하원 건을 날짜순으로 실시간 구독하고, 각 하원 문서를 같이 읽어 넘긴다.
      * 취소·만료된 건도 같이 오니 화면에서 pickup.request_status, target.response 로 걸러 쓴다.
+     * 날짜 범위는 구독을 시작할 때 정해진다. 화면에 들어올 때마다 새로 구독하고 나갈 때 remove() 한다.
      * (컬렉션 그룹 인덱스: targets 의 user_id + pickup_date)
      */
     public ListenerRegistration listenReceivedRequests(String myUid,
@@ -353,14 +376,17 @@ public class PickupRequestRepository {
      * 하원이 대기(10)이고 요청 중(10)이며 내 응답이 대기(0)일 때만 수락한다.
      * original_guardian_id 에 원래 데려갈 사람을 저장하고, guardian_id = 나, request_status 20,
      * 내 response 1, 나머지 대기 중 후보 response 3. 여러 명이 동시에 눌러도 한 명만 수락된다.
-     * 수락 뒤 요청한 보호자(requested_by)에게 PICKUP_ACCEPTED 알림을 보내고,
-     * 두 사람 채팅방에 "하원 요청이 수락됐어요" 안내 메시지를 남긴다. (둘 다 실패해도 수락은 성공)
+     * 수락 뒤 알림 (PICKUP_ACCEPTED):
+     * - 요청한 보호자(requested_by)
+     * - 원래 담당자가 요청한 사람과 다르면 그 사람에게도 ("안 가도 돼요")
+     * 그리고 요청한 보호자와의 채팅방에 "하원 요청이 수락됐어요" 안내 메시지를 남긴다.
+     * (알림·채팅이 실패해도 수락은 성공)
      */
     public Task<Void> acceptRequest(String pickupId, String myUid) {
         DocumentReference ref = pickupRef(pickupId);
 
         return targetsRef(pickupId).get()
-                .onSuccessTask(targetsSnap -> db.<String>runTransaction(tx -> {
+                .onSuccessTask(targetsSnap -> db.<AcceptResult>runTransaction(tx -> {
                     DailyPickup p = tx.get(ref).toObject(DailyPickup.class);
                     Map<String, PickupTarget> targets = readTargets(tx, targetsSnap);
 
@@ -380,11 +406,12 @@ public class PickupRequestRepository {
                                 FirebaseFirestoreException.Code.FAILED_PRECONDITION);
                     }
 
-                    // 알림·채팅 상대: 요청을 보낸 보호자 (예전 문서처럼 비어 있으면 원래 담당자)
-                    String requester = p.requested_by != null ? p.requested_by : p.guardian_id;
+                    String original = p.guardian_id;
+                    // 요청한 보호자 (예전 문서처럼 비어 있으면 원래 담당자)
+                    String requester = p.requested_by != null ? p.requested_by : original;
 
                     tx.update(ref,
-                            "original_guardian_id", p.guardian_id,
+                            "original_guardian_id", original,
                             "guardian_id", myUid,
                             "request_status", PickupStatus.REQUEST_ACCEPTED);
                     for (Map.Entry<String, PickupTarget> e : targets.entrySet()) {
@@ -398,23 +425,26 @@ public class PickupRequestRepository {
                                     "responded_at", FieldValue.serverTimestamp());
                         }
                     }
-                    return requester;
+
+                    AcceptResult result = new AcceptResult();
+                    result.requester = requester;
+                    result.notis.add(new Noti(requester,
+                            "하원 요청이 수락됐어요", "도우미가 아이를 데리러 가요"));
+                    if (original != null && !original.equals(requester) && !original.equals(myUid)) {
+                        result.notis.add(new Noti(original,
+                                "하원 담당이 바뀌었어요", "도우미가 대신 데리러 가요. 데리러 가지 않아도 돼요"));
+                    }
+                    return result;
                 }))
-                .onSuccessTask(requester -> {
-                    Task<Void> noti = notificationSender.send(requester, NotiType.PICKUP_ACCEPTED,
-                                    "하원 요청이 수락됐어요", "도우미가 아이를 데리러 가요",
-                                    RefType.PICKUP, pickupId)
-                            .continueWith(t -> {
-                                if (!t.isSuccessful()) Log.w(TAG, "수락 알림 실패: " + requester, t.getException());
-                                return (Void) null;
-                            });
-                    Task<Void> chat = chatRepository.openRoom(myUid, requester)
+                .onSuccessTask(result -> {
+                    Task<Void> notis = sendAllQuietly(result.notis, NotiType.PICKUP_ACCEPTED, pickupId);
+                    Task<Void> chat = chatRepository.openRoom(myUid, result.requester)
                             .onSuccessTask(roomId -> chatRepository.sendSystem(roomId, myUid, "하원 요청이 수락됐어요"))
                             .continueWith(t -> {
                                 if (!t.isSuccessful()) Log.w(TAG, "수락 안내 메시지 실패", t.getException());
                                 return (Void) null;
                             });
-                    return Tasks.whenAll(noti, chat);
+                    return Tasks.whenAll(notis, chat);
                 });
     }
 
@@ -451,8 +481,11 @@ public class PickupRequestRepository {
      * 하원이 대기(10)일 때 요청을 취소한다. request_status 80, 대기 중 후보 response 3.
      * - 아이 보호자: 요청 중(10)·수락(20) 모두 취소 가능
      * - 수락한 도우미: 수락(20)된 요청을 취소 가능
-     * 수락된 요청을 취소하면 guardian_id 를 원래 사람(original_guardian_id)으로 되돌리고,
-     * 상대에게 PICKUP_CANCELED 알림을 보낸다. (보호자가 취소 → 도우미에게, 도우미가 취소 → 요청한 보호자에게)
+     * 수락된 요청을 취소하면 guardian_id 를 원래 담당자(original_guardian_id)로 되돌리고
+     * PICKUP_CANCELED 알림을 보낸다 (취소한 본인은 빼고):
+     * - 도우미에게: "데리러 가지 않아도 돼요"
+     * - 요청한 보호자에게: 도우미가 취소했을 때
+     * - 원래 담당자에게: "다시 데리러 가 주세요"
      *
      * @param myUid 취소하는 사람 UID
      */
@@ -463,7 +496,7 @@ public class PickupRequestRepository {
         DocumentReference ref = pickupRef(pickupId);
 
         return targetsRef(pickupId).get()
-                .onSuccessTask(targetsSnap -> db.<CancelResult>runTransaction(tx -> {
+                .onSuccessTask(targetsSnap -> db.<List<Noti>>runTransaction(tx -> {
                     DailyPickup p = tx.get(ref).toObject(DailyPickup.class);
                     Map<String, PickupTarget> targets = readTargets(tx, targetsSnap);
 
@@ -487,19 +520,27 @@ public class PickupRequestRepository {
                                 FirebaseFirestoreException.Code.PERMISSION_DENIED);
                     }
 
-                    CancelResult result = new CancelResult();
+                    List<Noti> notis = new ArrayList<>();
                     if (accepted) {
-                        String restore = p.original_guardian_id != null
-                                ? p.original_guardian_id : primaryGuardian(child);
+                        String helper = p.guardian_id;
+                        String restore = restoreGuardian(p, child);
                         tx.update(ref,
                                 "request_status", PickupStatus.REQUEST_CANCELED,
                                 "guardian_id", restore);
-                        if (isHelper) {
-                            result.byHelper = true;
-                            result.notifyUid = p.requested_by != null ? p.requested_by : restore;
-                        } else {
-                            result.byHelper = false;
-                            result.notifyUid = p.guardian_id;   // 수락한 도우미
+
+                        Set<String> notified = new HashSet<>();
+                        notified.add(myUid);    // 취소한 본인에게는 보내지 않음
+                        if (notified.add(helper)) {
+                            notis.add(new Noti(helper,
+                                    "하원 요청이 취소됐어요", "보호자가 요청을 취소했어요. 데리러 가지 않아도 돼요"));
+                        }
+                        if (p.requested_by != null && notified.add(p.requested_by)) {
+                            notis.add(new Noti(p.requested_by,
+                                    "도우미가 하원을 취소했어요", "다른 보호자에게 다시 요청하거나 직접 데리러 가 주세요"));
+                        }
+                        if (notified.add(restore)) {
+                            notis.add(new Noti(restore,
+                                    "하원 요청이 취소됐어요", "도우미 대신 다시 데리러 가 주세요"));
                         }
                     } else {
                         tx.update(ref, "request_status", PickupStatus.REQUEST_CANCELED);
@@ -512,23 +553,9 @@ public class PickupRequestRepository {
                                     "responded_at", FieldValue.serverTimestamp());
                         }
                     }
-                    return result;
+                    return notis;
                 }))
-                .onSuccessTask(result -> {
-                    if (result.notifyUid == null) {
-                        return Tasks.<Void>forResult(null);
-                    }
-                    String title = result.byHelper ? "도우미가 하원을 취소했어요" : "하원 요청이 취소됐어요";
-                    String body = result.byHelper
-                            ? "다른 보호자에게 다시 요청하거나 직접 데리러 가 주세요"
-                            : "보호자가 요청을 취소했어요. 데리러 가지 않아도 돼요";
-                    return notificationSender.send(result.notifyUid, NotiType.PICKUP_CANCELED,
-                                    title, body, RefType.PICKUP, pickupId)
-                            .continueWith(t -> {
-                                if (!t.isSuccessful()) Log.w(TAG, "취소 알림 실패: " + result.notifyUid, t.getException());
-                                return (Void) null;
-                            });
-                });
+                .onSuccessTask(notis -> sendAllQuietly(notis, NotiType.PICKUP_CANCELED, pickupId));
     }
 
     // ── 내부 공용 ────────────────────────────────────
@@ -553,8 +580,12 @@ public class PickupRequestRepository {
         return map;
     }
 
-    /** original_guardian_id 가 없는 예전 문서용: 주 보호자 UID */
-    private static String primaryGuardian(Child child) throws FirebaseFirestoreException {
+    /**
+     * 수락 후 취소할 때 되돌릴 담당자.
+     * original_guardian_id → (예전 문서면) 주 보호자 → 요청한 보호자 순서로 찾는다.
+     */
+    private static String restoreGuardian(DailyPickup p, Child child) throws FirebaseFirestoreException {
+        if (p.original_guardian_id != null) return p.original_guardian_id;
         if (child != null && child.guardians != null) {
             for (Map.Entry<String, ChildGuardian> e : child.guardians.entrySet()) {
                 if (e.getValue() != null && e.getValue().is_primary) {
@@ -562,7 +593,26 @@ public class PickupRequestRepository {
                 }
             }
         }
-        throw new FirebaseFirestoreException("주 보호자가 없어요",
+        if (p.requested_by != null) return p.requested_by;
+        throw new FirebaseFirestoreException("되돌릴 담당자가 없어요",
                 FirebaseFirestoreException.Code.FAILED_PRECONDITION);
+    }
+
+    /** 알림 한 건. 실패해도 로그만 남기고 성공으로 끝낸다 */
+    private Task<Void> sendQuietly(Noti n, NotiType type, String pickupId) {
+        return notificationSender.send(n.toUid, type, n.title, n.body, RefType.PICKUP, pickupId)
+                .continueWith(t -> {
+                    if (!t.isSuccessful()) Log.w(TAG, type + " 알림 실패: " + n.toUid, t.getException());
+                    return (Void) null;
+                });
+    }
+
+    /** 알림 여러 건. 하나가 실패해도 나머지는 보낸다 */
+    private Task<Void> sendAllQuietly(List<Noti> notis, NotiType type, String pickupId) {
+        List<Task<Void>> sends = new ArrayList<>();
+        for (Noti n : notis) {
+            sends.add(sendQuietly(n, type, pickupId));
+        }
+        return Tasks.whenAll(sends);
     }
 }
