@@ -17,6 +17,7 @@ public class DailyPickup {
     public String guardian_id;          // 처음엔 주 보호자, 요청 수락 시 도우미
     public Integer request_status;      // null = 요청 없음
     public String request_message;
+    public String requested_by;         // 하원 요청을 보낸 보호자 UID (요청 없으면 null)
     public String teacher_id;
     public Timestamp handed_at;
     public Timestamp arrived_home_at;
