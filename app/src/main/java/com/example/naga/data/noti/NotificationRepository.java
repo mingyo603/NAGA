@@ -10,6 +10,7 @@ import com.google.firebase.firestore.DocumentChange;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.ListenerRegistration;
+import com.google.firebase.firestore.MetadataChanges;
 import com.google.firebase.firestore.Query;
 import com.google.firebase.firestore.QueryDocumentSnapshot;
 import com.google.firebase.firestore.QuerySnapshot;
@@ -17,8 +18,10 @@ import com.google.firebase.firestore.WriteBatch;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -28,7 +31,6 @@ import java.util.concurrent.atomic.AtomicReference;
 public class NotificationRepository {
 
     private static final int LIST_LIMIT = 50;
-    private static final long POPUP_CLOCK_MARGIN_MS = 5_000;   // 기기 시계와 서버 시각 차이 여유
 
     private final FirebaseFirestore db;
 
@@ -110,10 +112,10 @@ public class NotificationRepository {
     /**
      * 구독을 시작한 뒤에 새로 들어온 알림 중, 내 설정에서 켜진 종류만 넘겨준다.
      * 앱이 켜져 있는 동안 공통 팝업(배너)을 띄울 때 쓴다. (로그인 후 한 번 등록, 로그아웃 때 remove)
-     * 구독 전에 있던 알림은 created_at으로 걸러서 팝업하지 않는다.
+     * 서버에서 처음 받은 목록을 "원래 있던 알림"으로 기억해 두고, 그 뒤에 추가된 것만 팝업한다.
+     * (캐시 결과는 서버보다 늦게 반영될 수 있어서 기준으로 쓰지 않음)
      */
     public ListenerRegistration listenNewForPopup(String uid, DataListener<Notification> listener) {
-        final long startMillis = System.currentTimeMillis() - POPUP_CLOCK_MARGIN_MS;
         final AtomicReference<Map<String, Boolean>> settings = new AtomicReference<>(null);
 
         ListenerRegistration settingsReg = FirestorePaths.privateInfo(db, uid)
@@ -125,22 +127,34 @@ public class NotificationRepository {
                     }
                 });
 
+        final Set<String> seen = new HashSet<>();
+        final boolean[] ready = {false};
+
         ListenerRegistration notiReg = FirestorePaths.notifications(db, uid)
                 .orderBy("created_at", Query.Direction.DESCENDING)
                 .limit(10)
-                .addSnapshotListener((snap, e) -> {
+                .addSnapshotListener(MetadataChanges.INCLUDE, (snap, e) -> {
                     if (e != null) {
                         listener.onError(e);
                         return;
                     }
                     if (snap == null) return;
+
+                    if (!ready[0]) {
+                        if (snap.getMetadata().isFromCache()) return;   // 서버 기준 첫 목록을 기다림
+                        for (QueryDocumentSnapshot doc : snap) {
+                            seen.add(doc.getId());                      // 원래 있던 알림
+                        }
+                        ready[0] = true;
+                        return;
+                    }
+
                     for (DocumentChange change : snap.getDocumentChanges()) {
                         if (change.getType() != DocumentChange.Type.ADDED) continue;
+                        if (!seen.add(change.getDocument().getId())) continue;   // 이미 본 알림
                         Notification n = change.getDocument().toObject(Notification.class,
                                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE);
-                        if (n == null || n.is_read || n.created_at == null) continue;
-                        if (n.created_at.toDate().getTime() < startMillis) continue;   // 원래 있던 알림
-                        if (shouldPopup(settings.get(), n.noti_type)) {
+                        if (!n.is_read && shouldPopup(settings.get(), n.noti_type)) {
                             listener.onChanged(n);
                         }
                     }
