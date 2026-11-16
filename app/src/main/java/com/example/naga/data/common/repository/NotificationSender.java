@@ -6,7 +6,8 @@ import com.google.android.gms.tasks.Task;
 
 /**
  * 파트 A·B가 호출하는 알림 생성 함수의 "약속".
- * 첫날 이 파일만 먼저 공유하면, 구현이 없어도 A·B는 호출 코드를 미리 작성할 수 있다.
+ * 구현은 파트 C의 data/noti/FirestoreNotificationSender.
+ *   NotificationSender sender = new FirestoreNotificationSender(FirebaseFirestore.getInstance());
  *
  * 사용 예 (파트 B, 하원 요청 수락 후):
  *   notificationSender.send(requesterUid, NotiType.PICKUP_ACCEPTED,
