@@ -10,7 +10,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 
 import com.example.naga.data.auth.AuthRepository;
 import com.example.naga.data.common.FirestorePaths;
+import com.example.naga.data.common.model.ConsentType;
 import com.example.naga.data.common.model.User;
+import com.example.naga.data.common.model.UserRole;
 import com.example.naga.data.common.model.UserPrivate;
 
 import com.google.android.gms.tasks.Tasks;
@@ -176,7 +178,7 @@ public class AuthRepositoryInstrumentedTest {
                 // 4. 회원정보 준비
                 User user = new User();
                 user.name = "테스트보호자";
-                user.role = "parent";
+                user.role = UserRole.PARENT.name();
                 user.accepts_requests = false;
 
                 UserPrivate userPrivate = new UserPrivate();
@@ -196,7 +198,7 @@ public class AuthRepositoryInstrumentedTest {
                 Map<String, UserPrivate.Consent> consents =
                         new HashMap<>();
 
-                consents.put("test_terms", consent);
+                consents.put(ConsentType.TERMS.name(), consent);
 
                 userPrivate.consents = consents;
 
@@ -310,7 +312,7 @@ public class AuthRepositoryInstrumentedTest {
                 );
 
                 assertNotNull(
-                        privateSnapshot.get("consents.test_terms")
+                        privateSnapshot.get("consents." + ConsentType.TERMS.name())
                 );
 
                 // Firestore private/info의 addresses Map 확인
