@@ -5,6 +5,7 @@ import android.app.Activity;
 import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.User;
 import com.example.naga.data.common.model.UserPrivate;
+import com.example.naga.data.common.model.UserRole;
 
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
@@ -202,6 +203,11 @@ public class AuthRepository {
             return error("사용자 정보가 필요합니다.");
         }
 
+        // Firestore에 저장하기 전 역할 상수와 일치하는지 확인
+        if (!isValidUserRole(user.role)) {
+            return error("올바른 사용자 역할을 선택해주세요.");
+        }
+
         if (user.user_id != null
                 && !uid.equals(user.user_id)) {
             return error(
@@ -327,6 +333,11 @@ public class AuthRepository {
             return error(
                     "이름과 사용자 역할이 필요합니다."
             );
+        }
+
+        // 계정 생성 전에 유효한 역할인지 검사
+        if (!isValidUserRole(user.role)) {
+            return error("올바른 사용자 역할을 선택해주세요.");
         }
 
         if (userPrivate.consents == null
@@ -766,6 +777,20 @@ public class AuthRepository {
 
         // users.home_geo는 대표 주소의 좌표와 항상 동일
         user.home_geo = primary.geo;
+    }
+
+    // 역할은 UserRole enum에 정의된 정확한 대문자 상수만 허용
+    private boolean isValidUserRole(String role) {
+        if (isBlank(role)) {
+            return false;
+        }
+
+        try {
+            UserRole.valueOf(role);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     // 이메일 일치 여부 확인
