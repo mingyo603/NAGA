@@ -5,6 +5,7 @@ import android.app.Activity;
 import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.User;
 import com.example.naga.data.common.model.UserPrivate;
+import com.example.naga.data.common.model.UserRole;
 
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
@@ -18,6 +19,8 @@ import com.google.firebase.auth.PhoneAuthOptions;
 import com.google.firebase.auth.PhoneAuthProvider;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.WriteBatch;
+
+import java.util.Map;
 
 import java.util.concurrent.TimeUnit;
 
@@ -200,6 +203,11 @@ public class AuthRepository {
             return error("사용자 정보가 필요합니다.");
         }
 
+        // Firestore에 저장하기 전 역할 상수와 일치하는지 확인
+        if (!isValidUserRole(user.role)) {
+            return error("올바른 사용자 역할을 선택해주세요.");
+        }
+
         if (user.user_id != null
                 && !uid.equals(user.user_id)) {
             return error(
@@ -245,6 +253,13 @@ public class AuthRepository {
                             linkedPhone
                     );
 
+        } catch (IllegalArgumentException e) {
+            return Tasks.forException(e);
+        }
+
+        // 첫 주소를 대표 주소로 지정하고 대표 좌표를 users.home_geo와 동기화
+        try {
+            syncPrimaryAddress(user, userPrivate);
         } catch (IllegalArgumentException e) {
             return Tasks.forException(e);
         }
@@ -320,6 +335,11 @@ public class AuthRepository {
             );
         }
 
+        // 계정 생성 전에 유효한 역할인지 검사
+        if (!isValidUserRole(user.role)) {
+            return error("올바른 사용자 역할을 선택해주세요.");
+        }
+
         if (userPrivate.consents == null
                 || userPrivate.consents.isEmpty()) {
             return error(
@@ -341,6 +361,13 @@ public class AuthRepository {
         try {
             normalizePhoneForStorage(userPrivate.phone);
 
+        } catch (IllegalArgumentException e) {
+            return Tasks.forException(e);
+        }
+
+        // 계정 생성 전에 주소 형식을 검증해 불완전한 계정 생성을 방지
+        try {
+            syncPrimaryAddress(user, userPrivate);
         } catch (IllegalArgumentException e) {
             return Tasks.forException(e);
         }
@@ -695,6 +722,75 @@ public class AuthRepository {
                                 newPassword
                         )
                 );
+    }
+
+    // 첫 주소 또는 지정된 대표 주소를 기준으로 사용자 좌표 동기화
+    // 이전 테스트 및 주소 미입력 회원가입과의 호환을 위해 주소가 없으면 통과
+    // 실제 화면의 신규 회원가입에서는 첫 주소를 반드시 전달해야 함
+    private void syncPrimaryAddress(User user, UserPrivate userPrivate) {
+        if (user == null || userPrivate == null) {
+            throw new IllegalArgumentException("사용자 정보가 필요합니다.");
+        }
+
+        Map<String, UserPrivate.Address> addresses = userPrivate.addresses;
+        if (addresses == null || addresses.isEmpty()) {
+            return;
+        }
+
+        UserPrivate.Address primary = null;
+        int primaryCount = 0;
+
+        for (Map.Entry<String, UserPrivate.Address> entry : addresses.entrySet()) {
+            String addressId = entry.getKey();
+            UserPrivate.Address address = entry.getValue();
+
+            if (isBlank(addressId) || addressId.contains(".")) {
+                throw new IllegalArgumentException("주소 ID가 올바르지 않습니다.");
+            }
+            if (address == null) {
+                throw new IllegalArgumentException("주소 정보가 필요합니다.");
+            }
+            if (isBlank(address.nickname) || address.nickname.length() > 20) {
+                throw new IllegalArgumentException("주소 별칭은 1~20자여야 합니다.");
+            }
+            if (isBlank(address.road_address)) {
+                throw new IllegalArgumentException("도로명 주소를 입력해주세요.");
+            }
+            if (address.geo == null) {
+                throw new IllegalArgumentException("주소 좌표가 필요합니다.");
+            }
+
+            if (addresses.size() == 1) {
+                // 회원가입 시 최초 주소는 항상 대표 주소
+                address.is_primary = true;
+            }
+
+            if (address.is_primary) {
+                primaryCount++;
+                primary = address;
+            }
+        }
+
+        if (primaryCount != 1 || primary == null) {
+            throw new IllegalArgumentException("대표 주소는 반드시 하나만 지정해야 합니다.");
+        }
+
+        // users.home_geo는 대표 주소의 좌표와 항상 동일
+        user.home_geo = primary.geo;
+    }
+
+    // 역할은 UserRole enum에 정의된 정확한 대문자 상수만 허용
+    private boolean isValidUserRole(String role) {
+        if (isBlank(role)) {
+            return false;
+        }
+
+        try {
+            UserRole.valueOf(role);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     // 이메일 일치 여부 확인

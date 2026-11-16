@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.User;
 import com.example.naga.data.common.model.UserPrivate;
+import com.example.naga.data.common.model.UserRole;
 import com.example.naga.data.user.UserRepository;
 
 import com.google.android.gms.tasks.Task;
@@ -98,7 +99,7 @@ public class UserRepositoryInstrumentedTest {
             User user = new User();
 
             user.name = "테스트보호자";
-            user.role = "parent";
+            user.role = UserRole.PARENT.name();
             user.accepts_requests = false;
 
             UserPrivate userPrivate = new UserPrivate();
@@ -109,13 +110,20 @@ public class UserRepositoryInstrumentedTest {
             userPrivate.notification_settings =
                     new HashMap<>();
 
-            UserPrivate.Address address =
-                    new UserPrivate.Address();
+            // 새 주소 모델: 주소 ID를 키로 사용하는 Map
+            String addressId = UUID.randomUUID().toString();
+            GeoPoint initialGeo = new GeoPoint(0.0, 0.0);
 
+            UserPrivate.Address address = new UserPrivate.Address();
+            address.nickname = "집";
             address.road_address = "테스트 주소";
             address.detail = "101호";
+            address.geo = initialGeo;
+            address.is_primary = true;
 
-            userPrivate.address = address;
+            userPrivate.addresses = new HashMap<>();
+            userPrivate.addresses.put(addressId, address);
+            user.home_geo = initialGeo;
 
             userPrivate.consents = new HashMap<>();
 
@@ -165,10 +173,13 @@ public class UserRepositoryInstrumentedTest {
                     repository.getCurrentUserPrivate()
             );
 
+            assertNotNull(currentPrivate.addresses);
+            assertEquals(1, currentPrivate.addresses.size());
             assertEquals(
                     "101호",
-                    currentPrivate.address.detail
+                    currentPrivate.addresses.get(addressId).detail
             );
+            assertTrue(currentPrivate.addresses.get(addressId).is_primary);
 
             // 6. 회원 이름 변경
             await(
@@ -208,22 +219,20 @@ public class UserRepositoryInstrumentedTest {
                     )
             );
 
-            DocumentSnapshot addressSnapshot =
-                    read(privateRef);
-
+            UserPrivate afterAddressUpdate = await(
+                    repository.getCurrentUserPrivate()
+            );
+            assertNotNull(afterAddressUpdate.addresses);
             assertEquals(
                     "테스트 도로명 주소",
-                    addressSnapshot.getString(
-                            "address.road_address"
-                    )
+                    afterAddressUpdate.addresses.get(addressId).road_address
             );
-
             assertEquals(
                     "202호",
-                    addressSnapshot.getString(
-                            "address.detail"
-                    )
+                    afterAddressUpdate.addresses.get(addressId).detail
             );
+            assertTrue(afterAddressUpdate.addresses.get(addressId).is_primary);
+            assertEquals(initialGeo, read(userRef).getGeoPoint("home_geo"));
 
             // 9. 집주소와 좌표 동시 변경
             // 실제 집 위치가 아닌 가상 좌표
@@ -243,19 +252,24 @@ public class UserRepositoryInstrumentedTest {
                     read(userRef).getGeoPoint("home_geo")
             );
 
+            UserPrivate afterHomeAddressUpdate = await(
+                    repository.getCurrentUserPrivate()
+            );
+            assertNotNull(afterHomeAddressUpdate.addresses);
+            assertEquals(1, afterHomeAddressUpdate.addresses.size());
             assertEquals(
                     "변경된 테스트 주소",
-                    read(privateRef).getString(
-                            "address.road_address"
-                    )
+                    afterHomeAddressUpdate.addresses.get(addressId).road_address
             );
-
             assertEquals(
                     "303호",
-                    read(privateRef).getString(
-                            "address.detail"
-                    )
+                    afterHomeAddressUpdate.addresses.get(addressId).detail
             );
+            assertEquals(
+                    testGeo,
+                    afterHomeAddressUpdate.addresses.get(addressId).geo
+            );
+            assertTrue(afterHomeAddressUpdate.addresses.get(addressId).is_primary);
 
             // 10. 알림 설정 변경
             Map<String, Boolean> settings =
@@ -329,7 +343,7 @@ public class UserRepositoryInstrumentedTest {
 
             forbiddenFields.put(
                     "role",
-                    "teacher"
+                    UserRole.TEACHER.name()
             );
 
             assertTaskFails(
@@ -342,7 +356,7 @@ public class UserRepositoryInstrumentedTest {
 
             // 실제 role이 유지됐는지 확인
             assertEquals(
-                    "parent",
+                    UserRole.PARENT.name(),
                     read(userRef).getString("role")
             );
 
