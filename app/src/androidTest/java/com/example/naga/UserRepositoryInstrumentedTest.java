@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.User;
 import com.example.naga.data.common.model.UserPrivate;
+import com.example.naga.data.common.model.UserRole;
 import com.example.naga.data.user.UserRepository;
 
 import com.google.android.gms.tasks.Task;
@@ -98,7 +99,7 @@ public class UserRepositoryInstrumentedTest {
             User user = new User();
 
             user.name = "테스트보호자";
-            user.role = "parent";
+            user.role = UserRole.PARENT.name();
             user.accepts_requests = false;
 
             UserPrivate userPrivate = new UserPrivate();
@@ -342,7 +343,7 @@ public class UserRepositoryInstrumentedTest {
 
             forbiddenFields.put(
                     "role",
-                    "teacher"
+                    UserRole.TEACHER.name()
             );
 
             assertTaskFails(
@@ -355,7 +356,7 @@ public class UserRepositoryInstrumentedTest {
 
             // 실제 role이 유지됐는지 확인
             assertEquals(
-                    "parent",
+                    UserRole.PARENT.name(),
                     read(userRef).getString("role")
             );
 

@@ -5,6 +5,7 @@ import static org.junit.Assert.*;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
 import com.example.naga.data.common.FirestorePaths;
+import com.example.naga.data.common.model.UserRole;
 import com.example.naga.data.user.UserRepository;
 
 import com.google.android.gms.tasks.Task;
@@ -123,7 +124,7 @@ public class UserDeletionInstrumentedTest {
                     new HashMap<>();
 
             userData.put("name", "탈퇴테스트회원");
-            userData.put("role", "parent");
+            userData.put("role", UserRole.PARENT.name());
             userData.put("accepts_requests", false);
 
             // 5. 회원 개인정보 생성
