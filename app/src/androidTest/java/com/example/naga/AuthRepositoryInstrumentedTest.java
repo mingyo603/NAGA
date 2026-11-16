@@ -10,7 +10,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 
 import com.example.naga.data.auth.AuthRepository;
 import com.example.naga.data.common.FirestorePaths;
+import com.example.naga.data.common.model.ConsentType;
 import com.example.naga.data.common.model.User;
+import com.example.naga.data.common.model.UserRole;
 import com.example.naga.data.common.model.UserPrivate;
 
 import com.google.android.gms.tasks.Tasks;
@@ -23,6 +25,7 @@ import com.google.firebase.auth.PhoneAuthCredential;
 import com.google.firebase.auth.PhoneAuthProvider;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.GeoPoint;
 import com.google.firebase.firestore.Source;
 
 import org.junit.Test;
@@ -46,6 +49,10 @@ public class AuthRepositoryInstrumentedTest {
 
     // 실제 개인정보가 아닌 테스트 데이터만 사용
     private static final String TEST_PASSWORD = "Test123456!";
+
+    private static final String FIRST_ADDRESS_ID = "first_home";
+    private static final GeoPoint FIRST_ADDRESS_GEO =
+            new GeoPoint(37.5665, 126.9780);
 
     private final FirebaseAuth auth = FirebaseAuth.getInstance();
     private final FirebaseFirestore db =
@@ -171,7 +178,7 @@ public class AuthRepositoryInstrumentedTest {
                 // 4. 회원정보 준비
                 User user = new User();
                 user.name = "테스트보호자";
-                user.role = "parent";
+                user.role = UserRole.PARENT.name();
                 user.accepts_requests = false;
 
                 UserPrivate userPrivate = new UserPrivate();
@@ -191,9 +198,25 @@ public class AuthRepositoryInstrumentedTest {
                 Map<String, UserPrivate.Consent> consents =
                         new HashMap<>();
 
-                consents.put("test_terms", consent);
+                consents.put(ConsentType.TERMS.name(), consent);
 
                 userPrivate.consents = consents;
+
+                // 회원가입 첫 주소: 대표 설정을 false로 전달해도
+                // AuthRepository가 자동으로 true로 변경해야 함
+                UserPrivate.Address firstAddress =
+                        new UserPrivate.Address();
+                firstAddress.nickname = "집";
+                firstAddress.road_address = "서울특별시 중구 세종대로";
+                firstAddress.detail = "101호";
+                firstAddress.geo = FIRST_ADDRESS_GEO;
+                firstAddress.is_primary = false;
+
+                userPrivate.addresses = new HashMap<>();
+                userPrivate.addresses.put(
+                        FIRST_ADDRESS_ID,
+                        firstAddress
+                );
 
                 // 5. 실제 회원가입 통합 메서드 호출
                 // 이메일 계정 생성 → 전화번호 연결 → Firestore 저장
@@ -260,6 +283,12 @@ public class AuthRepositoryInstrumentedTest {
                         userSnapshot.getString("name")
                 );
 
+                // 회원가입 첫 주소 좌표가 기본 회원정보에도 저장되는지 확인
+                assertEquals(
+                        FIRST_ADDRESS_GEO,
+                        userSnapshot.getGeoPoint("home_geo")
+                );
+
                 // 8. Firestore 개인정보 문서 조회
                 DocumentSnapshot privateSnapshot = Tasks.await(
                         FirestorePaths.privateInfo(
@@ -283,8 +312,33 @@ public class AuthRepositoryInstrumentedTest {
                 );
 
                 assertNotNull(
-                        privateSnapshot.get("consents.test_terms")
+                        privateSnapshot.get("consents." + ConsentType.TERMS.name())
                 );
+
+                // Firestore private/info의 addresses Map 확인
+                UserPrivate savedPrivate =
+                        privateSnapshot.toObject(UserPrivate.class);
+                assertNotNull(savedPrivate);
+                assertNotNull(savedPrivate.addresses);
+                assertEquals(1, savedPrivate.addresses.size());
+
+                UserPrivate.Address savedFirstAddress =
+                        savedPrivate.addresses.get(FIRST_ADDRESS_ID);
+                assertNotNull(savedFirstAddress);
+                assertEquals("집", savedFirstAddress.nickname);
+                assertEquals(
+                        "서울특별시 중구 세종대로",
+                        savedFirstAddress.road_address
+                );
+                assertEquals("101호", savedFirstAddress.detail);
+                assertEquals(FIRST_ADDRESS_GEO, savedFirstAddress.geo);
+                assertTrue(
+                        "첫 주소가 자동으로 대표 주소로 지정되어야 합니다.",
+                        savedFirstAddress.is_primary
+                );
+
+                // 이전 단일 주소 필드는 저장하지 않아야 함
+                assertFalse(privateSnapshot.contains("address"));
 
                 Log.d(TAG, "Firestore 두 문서 저장 및 조회 성공");
                 Log.d(TAG, "NAGA Part A 회원가입 통합 테스트 성공");

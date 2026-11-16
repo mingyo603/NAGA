@@ -9,6 +9,7 @@ import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.Child;
 import com.example.naga.data.common.model.ChildGuardian;
 import com.example.naga.data.common.model.ChildStatus;
+import com.example.naga.data.common.model.UserRole;
 
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
@@ -114,7 +115,7 @@ public class ChildRepositoryInstrumentedTest {
                     new HashMap<>();
 
             guardianData.put("name", "테스트보호자");
-            guardianData.put("role", "parent");
+            guardianData.put("role", UserRole.PARENT.name());
             guardianData.put("accepts_requests", false);
 
             await(guardianRef.set(guardianData));
@@ -137,7 +138,7 @@ public class ChildRepositoryInstrumentedTest {
 
             Map<String, Object> secondGuardianData = new HashMap<>();
             secondGuardianData.put("name", "테스트보호자2");
-            secondGuardianData.put("role", "parent");
+            secondGuardianData.put("role", UserRole.PARENT.name());
             secondGuardianData.put("accepts_requests", false);
             await(secondGuardianRef.set(secondGuardianData));
 
@@ -163,7 +164,7 @@ public class ChildRepositoryInstrumentedTest {
                     new HashMap<>();
 
             teacherData.put("name", "테스트교사");
-            teacherData.put("role", "teacher");
+            teacherData.put("role", UserRole.TEACHER.name());
 
             await(teacherRef.set(teacherData));
 
