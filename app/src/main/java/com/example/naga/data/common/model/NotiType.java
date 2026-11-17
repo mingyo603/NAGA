@@ -7,7 +7,7 @@ package com.example.naga.data.common.model;
 public enum NotiType {
     PICKUP_REQUEST,   // 하원 요청을 받음
     PICKUP_ACCEPTED,  // 내 요청이 수락됨
+    PICKUP_CANCELED,  // 하원 요청이 취소됨
     HANDOVER,         // 인계 완료
     CHAT,              // 새 채팅 메시지
-    PICKUP_CANCELED   // 하원 요청이 취소됨
 }
