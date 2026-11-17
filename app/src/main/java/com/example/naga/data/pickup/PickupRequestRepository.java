@@ -337,6 +337,9 @@ public class PickupRequestRepository {
      */
     public ListenerRegistration listenReceivedRequests(String myUid,
                                                        PickupRepository.Listener<List<ReceivedRequest>> listener) {
+        // 스냅샷마다 번호를 붙여, 늦게 끝난 예전 읽기 결과가 새 목록을 덮어쓰지 않게 한다
+        final int[] latest = {0};
+
         return db.collectionGroup(FirestorePaths.TARGETS)
                 .whereEqualTo("user_id", myUid)
                 .whereGreaterThanOrEqualTo("pickup_date", PickupRepository.today())
@@ -347,6 +350,7 @@ public class PickupRequestRepository {
                         listener.onError(e);
                         return;
                     }
+                    final int seq = ++latest[0];
                     List<PickupTarget> targets = new ArrayList<>();
                     List<Task<DocumentSnapshot>> parents = new ArrayList<>();
                     if (snap != null) {
@@ -357,6 +361,7 @@ public class PickupRequestRepository {
                     }
                     Tasks.whenAllSuccess(parents)
                             .addOnSuccessListener(results -> {
+                                if (seq != latest[0]) return;   // 더 새로운 스냅샷이 있으면 버림
                                 List<ReceivedRequest> list = new ArrayList<>();
                                 for (int i = 0; i < targets.size(); i++) {
                                     ReceivedRequest r = new ReceivedRequest();
@@ -366,10 +371,11 @@ public class PickupRequestRepository {
                                 }
                                 listener.onChanged(list);
                             })
-                            .addOnFailureListener(listener::onError);
+                            .addOnFailureListener(err -> {
+                                if (seq == latest[0]) listener.onError(err);
+                            });
                 });
     }
-
     // ── 4. 하원 요청 수락 ─────────────────────────────
 
     /**
@@ -483,9 +489,9 @@ public class PickupRequestRepository {
      * - 수락한 도우미: 수락(20)된 요청을 취소 가능
      * 수락된 요청을 취소하면 guardian_id 를 원래 담당자(original_guardian_id)로 되돌리고
      * PICKUP_CANCELED 알림을 보낸다 (취소한 본인은 빼고):
-     * - 도우미에게: "데리러 가지 않아도 돼요"
-     * - 요청한 보호자에게: 도우미가 취소했을 때
-     * - 원래 담당자에게: "다시 데리러 가 주세요"
+     * PICKUP_CANCELED 알림 "대리 하원이 취소됐어요" (본문에 누가 취소했는지 표시, 취소한 본인은 제외):
+     * - 원래 담당자: "다시 데리러 가 주세요" (요청자와 같은 사람이어도 이 문구)
+     * - 도우미: "데리러 가지 않아도 돼요" / 요청자(원래 담당자가 아닐 때): "원래 담당 보호자가 데리러 가요"
      *
      * @param myUid 취소하는 사람 UID
      */
@@ -528,19 +534,26 @@ public class PickupRequestRepository {
                                 "request_status", PickupStatus.REQUEST_CANCELED,
                                 "guardian_id", restore);
 
+                        // 누가 취소했는지 본문에 밝힌다. 취소한 본인에게는 보내지 않고, 한 사람에게 한 번만 보낸다.
+                        String who = isHelper ? "도우미가" : "보호자가";
+                        String title = "대리 하원이 취소됐어요";
                         Set<String> notified = new HashSet<>();
-                        notified.add(myUid);    // 취소한 본인에게는 보내지 않음
-                        if (notified.add(helper)) {
-                            notis.add(new Noti(helper,
-                                    "하원 요청이 취소됐어요", "보호자가 요청을 취소했어요. 데리러 가지 않아도 돼요"));
-                        }
-                        if (p.requested_by != null && notified.add(p.requested_by)) {
-                            notis.add(new Noti(p.requested_by,
-                                    "도우미가 하원을 취소했어요", "다른 보호자에게 다시 요청하거나 직접 데리러 가 주세요"));
-                        }
+                        notified.add(myUid);
+
+                        // 1) 원래 담당자: 다시 데리러 가야 하니 가장 먼저 (요청자와 같은 사람이어도 이 문구를 받음)
                         if (notified.add(restore)) {
-                            notis.add(new Noti(restore,
-                                    "하원 요청이 취소됐어요", "도우미 대신 다시 데리러 가 주세요"));
+                            notis.add(new Noti(restore, title,
+                                    who + " 대리 하원을 취소했어요. 다시 데리러 가 주세요"));
+                        }
+                        // 2) 도우미: 안 가도 됨 (보호자가 취소한 경우)
+                        if (notified.add(helper)) {
+                            notis.add(new Noti(helper, title,
+                                    who + " 대리 하원을 취소했어요. 데리러 가지 않아도 돼요"));
+                        }
+                        // 3) 요청한 보호자 (원래 담당자가 아닌 경우)
+                        if (p.requested_by != null && notified.add(p.requested_by)) {
+                            notis.add(new Noti(p.requested_by, title,
+                                    who + " 대리 하원을 취소했어요. 원래 담당 보호자가 데리러 가요"));
                         }
                     } else {
                         tx.update(ref, "request_status", PickupStatus.REQUEST_CANCELED);
