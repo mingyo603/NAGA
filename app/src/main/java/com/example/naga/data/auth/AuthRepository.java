@@ -1,11 +1,13 @@
 package com.example.naga.data.auth;
 
 import android.app.Activity;
+import android.util.Log;
 
 import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.User;
 import com.example.naga.data.common.model.UserPrivate;
 import com.example.naga.data.common.model.UserRole;
+import com.example.naga.data.noti.PushTokenRepository;
 
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
@@ -39,16 +41,33 @@ public class AuthRepository {
         return firebaseAuth.getCurrentUser();
     }
 
-    // 로그아웃
+    // 로그아웃: 토큰 정리 작업 완료 후 Firebase 인증 해제
+    // 기존 void 시그니처를 유지해 화면 호출 코드와 호환
     public void logout() {
-        firebaseAuth.signOut();
+        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
+        if (currentUser == null) {
+            firebaseAuth.signOut();
+            return;
+        }
+        new PushTokenRepository(db)
+                .unregisterCurrentToken(currentUser.getUid())
+                .addOnCompleteListener(task -> {
+                    if (!task.isSuccessful()) {
+                        Log.w("AuthRepository", "FCM 토큰 해제 실패", task.getException());
+                    }
+                    firebaseAuth.signOut();
+                });
     }
 
-    // 이메일과 비밀번호로 로그인
+    // 이메일과 비밀번호로 로그인: 성공 시 FCM 토큰 등록
     public Task<AuthResult> login(String email, String password) {
-        return firebaseAuth.signInWithEmailAndPassword(
-                email, password
-        );
+        return firebaseAuth.signInWithEmailAndPassword(email, password)
+                .addOnSuccessListener(result -> {
+                    FirebaseUser signedInUser = result.getUser();
+                    if (signedInUser != null) {
+                        registerPushTokenBestEffort(signedInUser.getUid());
+                    }
+                });
     }
 
     // 이메일과 비밀번호로 Firebase 계정 생성
@@ -463,6 +482,8 @@ public class AuthRepository {
                                         );
                                     }
 
+                                    // 계정 및 개인정보 저장 성공 후에만 푸시 토큰 등록
+                                    registerPushTokenBestEffort(createdUser.getUid());
                                     return Tasks.forResult(null);
                                 });
                             });
@@ -544,6 +565,8 @@ public class AuthRepository {
                 currentUser.getUid(),
                 user,
                 userPrivate
+        ).addOnSuccessListener(unused ->
+                registerPushTokenBestEffort(currentUser.getUid())
         );
     }
 
@@ -811,6 +834,15 @@ public class AuthRepository {
     private boolean isBlank(String value) {
         return value == null
                 || value.trim().isEmpty();
+    }
+
+    // 푸시 토큰 등록 오류는 인증 성공/회원가입 성공에 영향을 주지 않음
+    private void registerPushTokenBestEffort(String uid) {
+        new PushTokenRepository(db)
+                .registerCurrentToken(uid)
+                .addOnFailureListener(e ->
+                        Log.w("AuthRepository", "FCM 토큰 등록 실패", e)
+                );
     }
 
     // 오류 반환
