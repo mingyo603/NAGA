@@ -25,6 +25,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.example.naga.data.common.model.Child;
+import com.example.naga.data.common.model.KindergartenClass;
+import java.util.LinkedHashSet;
+import java.util.Set;
+
 /**
  * 이동·위치 (파트 B, 4단계).
  * 출발 → 위치 갱신 → (교사 인계) → 귀가 완료 흐름에서
@@ -64,37 +69,81 @@ public class LocationRepository {
     /**
      * 내가 맡은 오늘 하원 건 중 대기(10)인 것을 전부 이동 중(20)으로 바꾸고
      * live_locations/{나} 문서를 만든다. 하원 요청 중(request_status 10)인 건은 빼고 바꾼다.
+     * 위치를 볼 수 있는 사람(viewer_ids) = 데려가는 아이들의 보호자 전원 + 그 반 담당 교사.
+     * 이미 출발해서 위치 문서가 있으면(예: 이동 중에 새 요청을 수락) 처음 출발 시각은 그대로 두고
+     * 새 하원의 보호자·교사를 viewer_ids 에 추가한다.
      *
      * @param start 출발 위치
      * @param mode  이동 수단 (TravelMode.WALK / CAR)
      * @return 이동 중으로 바뀐 하원 건 수
      */
     public Task<Integer> depart(String myUid, GeoPoint start, TravelMode mode) {
+        DocumentReference locRef = locationRef(myUid);
+
         return myTodayPickups(myUid)
                 .onSuccessTask(snap -> db.<Integer>runTransaction(tx -> {
+                    // ── 읽기 ──
+                    boolean alreadyMoving = tx.get(locRef).exists();
                     List<DocumentReference> toMove = new ArrayList<>();
+                    List<DailyPickup> movePickups = new ArrayList<>();
+                    boolean blockedByRequest = false;
                     for (QueryDocumentSnapshot doc : snap) {
                         DailyPickup p = tx.get(doc.getReference()).toObject(DailyPickup.class);
-                        if (p != null && p.status == PickupStatus.WAITING && !isRequestPending(p)) {
-                            toMove.add(doc.getReference());
+                        if (p == null || p.status != PickupStatus.WAITING) continue;
+                        if (isRequestPending(p)) {
+                            blockedByRequest = true;
+                            continue;
                         }
+                        toMove.add(doc.getReference());
+                        movePickups.add(p);
                     }
                     if (toMove.isEmpty()) {
-                        throw new FirebaseFirestoreException("출발할 하원이 없어요",
+                        throw new FirebaseFirestoreException(
+                                blockedByRequest
+                                        ? "하원 요청 중이에요. 요청이 수락되거나 취소된 뒤 출발해 주세요"
+                                        : "출발할 하원이 없어요",
                                 FirebaseFirestoreException.Code.FAILED_PRECONDITION);
                     }
 
+                    // 위치를 볼 수 있는 사람: 아이 보호자 전원 + 담당 교사
+                    Set<String> viewers = new LinkedHashSet<>();
+                    for (DailyPickup p : movePickups) {
+                        Child child = tx.get(db.collection(FirestorePaths.CHILDREN).document(p.child_id))
+                                .toObject(Child.class);
+                        if (child != null && child.guardian_ids != null) {
+                            viewers.addAll(child.guardian_ids);
+                        }
+                        if (p.kg_id != null && p.class_id != null) {
+                            KindergartenClass kc = tx.get(db.collection(FirestorePaths.KINDERGARTENS)
+                                            .document(p.kg_id)
+                                            .collection(FirestorePaths.CLASSES)
+                                            .document(p.class_id))
+                                    .toObject(KindergartenClass.class);
+                            if (kc != null && kc.teacher_id != null) {
+                                viewers.add(kc.teacher_id);
+                            }
+                        }
+                    }
+
+                    // ── 쓰기 ──
                     for (DocumentReference ref : toMove) {
                         tx.update(ref, "status", PickupStatus.MOVING);
                     }
                     Map<String, Object> loc = new HashMap<>();
                     loc.put("geo", start);
-                    loc.put("eta_min", null);       // Tmap 응답 전
-                    loc.put("remaining_m", null);
                     loc.put("travel_mode", mode.name());
-                    loc.put("departed_at", FieldValue.serverTimestamp());
                     loc.put("updated_at", FieldValue.serverTimestamp());
-                    tx.set(locationRef(myUid), loc);
+                    if (alreadyMoving) {
+                        // 처음 출발 시각·ETA는 유지, 볼 수 있는 사람만 추가
+                        loc.put("viewer_ids", FieldValue.arrayUnion(viewers.toArray()));
+                        tx.update(locRef, loc);
+                    } else {
+                        loc.put("eta_min", null);           // Tmap 응답 전
+                        loc.put("remaining_m", null);
+                        loc.put("departed_at", FieldValue.serverTimestamp());
+                        loc.put("viewer_ids", new ArrayList<>(viewers));
+                        tx.set(locRef, loc);
+                    }
                     return toMove.size();
                 }));
     }
@@ -122,6 +171,7 @@ public class LocationRepository {
     /**
      * 데리러 가는 사람(하원 문서의 guardian_id)의 위치를 실시간 구독한다.
      * 아직 출발 전이거나 귀가가 끝나 문서가 없으면 null을 넘긴다.
+     * 볼 수 있는 사람은 그 위치 문서의 viewer_ids(아이 보호자 + 담당 교사)와 본인뿐이다. (보안 규칙)
      */
     public ListenerRegistration listenLiveLocation(String guardianUid,
                                                    PickupRepository.Listener<LiveLocation> listener) {
