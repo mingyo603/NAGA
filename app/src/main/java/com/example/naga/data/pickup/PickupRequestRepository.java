@@ -27,6 +27,7 @@ import com.google.firebase.firestore.ListenerRegistration;
 import com.google.firebase.firestore.QueryDocumentSnapshot;
 import com.google.firebase.firestore.QuerySnapshot;
 import com.google.firebase.firestore.Transaction;
+import com.google.firebase.Timestamp;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -53,6 +54,16 @@ public class PickupRequestRepository {
 
     /** 오늘부터 며칠 뒤 하원까지 요청할 수 있는지 */
     public static final int REQUEST_DAYS_AHEAD = 7;
+
+
+    /** 요청 후 이 시간(분) 동안 수락이 없으면 만료. 서버 함수(functions/index.js)와 같은 값 */
+    public static final int REQUEST_EXPIRE_MINUTES = 60;
+
+    /** 요청 중인데 시간이 지나 만료돼야 하는 요청인지 (서버가 처리하기 전 몇 분 사이용) */
+    public static boolean isRequestTimedOut(DailyPickup p) {
+        return p.requested_at != null
+                && Timestamp.now().getSeconds() - p.requested_at.getSeconds() > REQUEST_EXPIRE_MINUTES * 60L;
+    }
 
     /** 근처 보호자 후보 (화면 표시용) */
     public static class NearbyGuardian {
@@ -265,7 +276,8 @@ public class PickupRequestRepository {
                     }
 
                     boolean pending = p.request_status != null
-                            && p.request_status == PickupStatus.REQUEST_PENDING;
+                            && p.request_status == PickupStatus.REQUEST_PENDING
+                            && !isRequestTimedOut(p);
                     if (pending && existingTarget.exists()) {
                         throw new FirebaseFirestoreException("이미 요청을 보낸 보호자예요",
                                 FirebaseFirestoreException.Code.ALREADY_EXISTS);
@@ -284,7 +296,8 @@ public class PickupRequestRepository {
                         tx.update(ref,
                                 "request_status", PickupStatus.REQUEST_PENDING,
                                 "request_message", message,
-                                "requested_by", myUid);
+                                "requested_by", myUid,
+                                "requested_at", FieldValue.serverTimestamp());
                     }
 
                     PickupTarget t = new PickupTarget();
@@ -399,6 +412,10 @@ public class PickupRequestRepository {
                     if (p == null || p.request_status == null
                             || p.request_status != PickupStatus.REQUEST_PENDING) {
                         throw new FirebaseFirestoreException("이미 마감된 요청이에요",
+                                FirebaseFirestoreException.Code.FAILED_PRECONDITION);
+                    }
+                    if (isRequestTimedOut(p)) {
+                        throw new FirebaseFirestoreException("시간이 지나 만료된 요청이에요",
                                 FirebaseFirestoreException.Code.FAILED_PRECONDITION);
                     }
                     if (p.status != PickupStatus.WAITING

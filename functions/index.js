@@ -84,3 +84,97 @@ exports.sendPushOnNotification = onDocumentCreated(
     });
   }
 );
+
+// ─────────────────────────────────────────────
+// 파트 B: 하원 요청 자동 만료 (5분마다)
+// 요청 중(10)인데 요청한 지 1시간이 지났거나, 하원 날짜가 지난 요청을 만료(90) 처리한다.
+// 대기 중 후보(targets.response 0)는 만료(3)로 바꾸고, 요청한 보호자에게 알림을 남긴다.
+// (복합 인덱스: daily_pickups request_status + requested_at, request_status + pickup_date)
+// ─────────────────────────────────────────────
+const { onSchedule } = require("firebase-functions/v2/scheduler");
+const { Timestamp } = require("firebase-admin/firestore");
+
+const REQUEST_EXPIRE_MINUTES = 60;          // 앱의 PickupRequestRepository.REQUEST_EXPIRE_MINUTES 와 같게
+const REQUEST_PENDING = 10;
+const REQUEST_EXPIRED = 90;
+const RESPONSE_WAITING = 0;
+const RESPONSE_EXPIRED = 3;
+
+/** 한국 날짜 "yyyy-MM-dd" */
+function todayKst() {
+  return new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+exports.expirePickupRequests = onSchedule(
+  { schedule: "every 5 minutes", timeZone: "Asia/Seoul" },
+  async () => {
+    const db = getFirestore();
+    const cutoff = Timestamp.fromMillis(Date.now() - REQUEST_EXPIRE_MINUTES * 60 * 1000);
+    const today = todayKst();
+
+    const [byTime, byDate] = await Promise.all([
+      db.collection("daily_pickups")
+        .where("request_status", "==", REQUEST_PENDING)
+        .where("requested_at", "<=", cutoff)
+        .get(),
+      db.collection("daily_pickups")
+        .where("request_status", "==", REQUEST_PENDING)
+        .where("pickup_date", "<", today)
+        .get(),
+    ]);
+
+    const refs = new Map();
+    for (const d of [...byTime.docs, ...byDate.docs]) refs.set(d.id, d.ref);
+
+    let expired = 0;
+    for (const ref of refs.values()) {
+      try {
+        if (await expireOne(db, ref, cutoff, today)) expired++;
+      } catch (e) {
+        logger.error("하원 요청 만료 실패", { pickupId: ref.id, error: e.message });
+      }
+    }
+    logger.info("하원 요청 만료 실행", { checked: refs.size, expired });
+  }
+);
+
+/** 하원 한 건을 만료 처리한다. 그사이 수락·취소됐으면 건드리지 않는다. */
+async function expireOne(db, ref, cutoff, today) {
+  const targetsSnap = await ref.collection("targets").get();
+
+  const requester = await db.runTransaction(async (tx) => {
+    // 읽기
+    const snap = await tx.get(ref);
+    const p = snap.data();
+    if (!p || p.request_status !== REQUEST_PENDING) return null;
+    const timedOut = p.requested_at && p.requested_at.toMillis() <= cutoff.toMillis();
+    const pastDay = p.pickup_date && p.pickup_date < today;
+    if (!timedOut && !pastDay) return null;
+    const targets = await Promise.all(targetsSnap.docs.map((d) => tx.get(d.ref)));
+
+    // 쓰기
+    tx.update(ref, { request_status: REQUEST_EXPIRED });
+    for (const t of targets) {
+      if (t.exists && t.get("response") === RESPONSE_WAITING) {
+        tx.update(t.ref, { response: RESPONSE_EXPIRED, responded_at: FieldValue.serverTimestamp() });
+      }
+    }
+    return p.requested_by || p.guardian_id || "";
+  });
+
+  if (requester === null) return false;
+
+  // 요청한 보호자에게 알림 (문서가 생기면 위 sendPushOnNotification 이 푸시를 보냄)
+  if (requester) {
+    await db.collection(`users/${requester}/notifications`).add({
+      noti_type: "PICKUP_CANCELED",
+      title: "하원 요청이 만료됐어요",
+      body: "1시간 동안 수락한 보호자가 없어요. 다시 요청하거나 직접 데리러 가 주세요",
+      ref_type: "PICKUP",
+      ref_id: ref.id,
+      is_read: false,
+      created_at: FieldValue.serverTimestamp(),
+    });
+  }
+  return true;
+}
