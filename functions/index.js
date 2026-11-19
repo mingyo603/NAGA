@@ -88,7 +88,9 @@ exports.sendPushOnNotification = onDocumentCreated(
 // ─────────────────────────────────────────────
 // 파트 B: 하원 요청 자동 만료 (5분마다)
 // 요청 중(10)인데 요청한 지 1시간이 지났거나, 하원 날짜가 지난 요청을 만료(90) 처리한다.
-// 대기 중 후보(targets.response 0)는 만료(3)로 바꾸고, 요청한 보호자에게 알림을 남긴다.
+// 대기 중 후보(targets.response 0)는 만료(3)로 바꾼다.
+// 요청자 알림은 "1시간 지남 + 아직 그날 + 하원 대기 중"일 때만 보낸다.
+// (지난 날짜·이미 인계된 하원은 알림 없이 조용히 정리)
 // (복합 인덱스: daily_pickups request_status + requested_at, request_status + pickup_date)
 // ─────────────────────────────────────────────
 const { onSchedule } = require("firebase-functions/v2/scheduler");
@@ -99,6 +101,7 @@ const REQUEST_PENDING = 10;
 const REQUEST_EXPIRED = 90;
 const RESPONSE_WAITING = 0;
 const RESPONSE_EXPIRED = 3;
+const PICKUP_WAITING = 10;                  // daily_pickups.status 대기
 
 /** 한국 날짜 "yyyy-MM-dd" */
 function todayKst() {
@@ -142,7 +145,7 @@ exports.expirePickupRequests = onSchedule(
 async function expireOne(db, ref, cutoff, today) {
   const targetsSnap = await ref.collection("targets").get();
 
-  const requester = await db.runTransaction(async (tx) => {
+  const result = await db.runTransaction(async (tx) => {
     // 읽기
     const snap = await tx.get(ref);
     const p = snap.data();
@@ -159,17 +162,21 @@ async function expireOne(db, ref, cutoff, today) {
         tx.update(t.ref, { response: RESPONSE_EXPIRED, responded_at: FieldValue.serverTimestamp() });
       }
     }
-    return p.requested_by || p.guardian_id || "";
+    return {
+      to: p.requested_by || p.guardian_id || "",
+      // 아직 데리러 갈 수 있는 하원일 때만 알림. 지난 날짜·이미 인계된 건은 조용히 정리
+      notify: Boolean(timedOut) && !pastDay && p.status === PICKUP_WAITING,
+    };
   });
 
-  if (requester === null) return false;
+  if (result === null) return false;
 
   // 요청한 보호자에게 알림 (문서가 생기면 위 sendPushOnNotification 이 푸시를 보냄)
-  if (requester) {
-    await db.collection(`users/${requester}/notifications`).add({
+  if (result.to && result.notify) {
+    await db.collection(`users/${result.to}/notifications`).add({
       noti_type: "PICKUP_CANCELED",
       title: "하원 요청이 만료됐어요",
-      body: "1시간 동안 수락한 보호자가 없어요. 다시 요청하거나 직접 데리러 가 주세요",
+      body: `${REQUEST_EXPIRE_MINUTES}분 동안 수락한 보호자가 없어요. 다시 요청하거나 직접 데리러 가 주세요`,
       ref_type: "PICKUP",
       ref_id: ref.id,
       is_read: false,
