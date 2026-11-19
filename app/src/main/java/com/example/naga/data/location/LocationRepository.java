@@ -19,6 +19,7 @@ import com.google.firebase.firestore.GeoPoint;
 import com.google.firebase.firestore.ListenerRegistration;
 import com.google.firebase.firestore.QueryDocumentSnapshot;
 import com.google.firebase.firestore.QuerySnapshot;
+import com.google.firebase.firestore.Transaction;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -106,24 +107,7 @@ public class LocationRepository {
                     }
 
                     // 위치를 볼 수 있는 사람: 아이 보호자 전원 + 담당 교사
-                    Set<String> viewers = new LinkedHashSet<>();
-                    for (DailyPickup p : movePickups) {
-                        Child child = tx.get(db.collection(FirestorePaths.CHILDREN).document(p.child_id))
-                                .toObject(Child.class);
-                        if (child != null && child.guardian_ids != null) {
-                            viewers.addAll(child.guardian_ids);
-                        }
-                        if (p.kg_id != null && p.class_id != null) {
-                            KindergartenClass kc = tx.get(db.collection(FirestorePaths.KINDERGARTENS)
-                                            .document(p.kg_id)
-                                            .collection(FirestorePaths.CLASSES)
-                                            .document(p.class_id))
-                                    .toObject(KindergartenClass.class);
-                            if (kc != null && kc.teacher_id != null) {
-                                viewers.add(kc.teacher_id);
-                            }
-                        }
-                    }
+                    Set<String> viewers = collectViewers(tx, movePickups);
 
                     // ── 쓰기 ──
                     for (DocumentReference ref : toMove) {
@@ -189,22 +173,26 @@ public class LocationRepository {
     /**
      * 인계 완료(30)된 내 하원 건을 귀가 완료(40)로 바꾸고 arrived_home_at 을 저장한다.
      * - 내가 맡은 오늘 하원 중 이동 중·인계 완료인 건이 더 없으면 위치 문서를 지운다.
+     * - 아직 진행 중인 하원이 있으면, 그 하원들 기준으로 viewer_ids 를 다시 계산한다.
+     *   (먼저 귀가한 아이의 보호자·교사는 더 이상 위치를 볼 수 없다)
      * - 도우미로 맡은 건(request_status 20)이면 명예의 전당에 반영한다.
      *   반영이 실패해도 귀가 완료는 성공으로 본다.
      */
     public Task<Void> arriveHome(String pickupId, String myUid) {
         DocumentReference ref = pickupRef(pickupId);
+        DocumentReference locRef = locationRef(myUid);
 
         return myTodayPickups(myUid)
                 .onSuccessTask(snap -> db.<DailyPickup>runTransaction(tx -> {
+                    // ── 읽기 ──
                     DailyPickup p = tx.get(ref).toObject(DailyPickup.class);
-                    boolean othersInProgress = false;
+                    List<DailyPickup> others = new ArrayList<>();
                     for (QueryDocumentSnapshot doc : snap) {
                         if (doc.getId().equals(pickupId)) continue;
                         DailyPickup other = tx.get(doc.getReference()).toObject(DailyPickup.class);
                         if (other != null && (other.status == PickupStatus.MOVING
                                 || other.status == PickupStatus.HANDED_OVER)) {
-                            othersInProgress = true;
+                            others.add(other);
                         }
                     }
 
@@ -221,11 +209,19 @@ public class LocationRepository {
                                 FirebaseFirestoreException.Code.FAILED_PRECONDITION);
                     }
 
+                    // 진행 중인 하원이 남아 있으면, 그 하원들 기준으로 볼 수 있는 사람을 다시 계산
+                    boolean keepLocation = !others.isEmpty();
+                    boolean hasLocation = keepLocation && tx.get(locRef).exists();
+                    Set<String> viewers = keepLocation ? collectViewers(tx, others) : null;
+
+                    // ── 쓰기 ──
                     tx.update(ref,
                             "status", PickupStatus.ARRIVED_HOME,
                             "arrived_home_at", FieldValue.serverTimestamp());
-                    if (!othersInProgress) {
-                        tx.delete(locationRef(myUid));
+                    if (!keepLocation) {
+                        tx.delete(locRef);
+                    } else if (hasLocation) {
+                        tx.update(locRef, "viewer_ids", new ArrayList<>(viewers));
                     }
                     return p;
                 }))
@@ -248,6 +244,31 @@ public class LocationRepository {
     }
 
     // ── 내부 공용 ────────────────────────────────────
+
+
+    /** 하원들의 아이 보호자 전원 + 담당 교사 = 위치를 볼 수 있는 사람 (트랜잭션 안에서 읽음) */
+    private Set<String> collectViewers(Transaction tx, List<DailyPickup> pickups)
+            throws FirebaseFirestoreException {
+        Set<String> viewers = new LinkedHashSet<>();
+        for (DailyPickup p : pickups) {
+            Child child = tx.get(db.collection(FirestorePaths.CHILDREN).document(p.child_id))
+                    .toObject(Child.class);
+            if (child != null && child.guardian_ids != null) {
+                viewers.addAll(child.guardian_ids);
+            }
+            if (p.kg_id != null && p.class_id != null) {
+                KindergartenClass kc = tx.get(db.collection(FirestorePaths.KINDERGARTENS)
+                                .document(p.kg_id)
+                                .collection(FirestorePaths.CLASSES)
+                                .document(p.class_id))
+                        .toObject(KindergartenClass.class);
+                if (kc != null && kc.teacher_id != null) {
+                    viewers.add(kc.teacher_id);
+                }
+            }
+        }
+        return viewers;
+    }
 
     private static boolean isRequestPending(DailyPickup p) {
         return p.request_status != null && p.request_status == PickupStatus.REQUEST_PENDING;
