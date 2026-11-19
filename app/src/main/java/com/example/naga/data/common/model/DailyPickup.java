@@ -19,6 +19,8 @@ public class DailyPickup {
     public String request_message;
     public String requested_by;         // 하원 요청을 보낸 보호자 UID (요청 없으면 null)
     public String original_guardian_id; // 요청 수락 전 데려갈 사람. 수락 후 취소하면 이 사람으로 되돌림
+
+    public Timestamp requested_at;      // 첫 요청 시각. 1시간 지나도 수락이 없으면 서버가 만료(90) 처리
     public String teacher_id;
     public Timestamp handed_at;
     public Timestamp arrived_home_at;
