@@ -1,7 +1,6 @@
 package com.example.naga;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -16,8 +15,10 @@ import com.example.naga.data.common.model.ConsentType;
 import com.example.naga.data.common.model.User;
 import com.example.naga.data.common.model.UserPrivate;
 import com.example.naga.data.common.model.UserRole;
+
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
+import com.google.firebase.FirebaseApp;
 import com.google.firebase.FirebaseException;
 import com.google.firebase.Timestamp;
 import com.google.firebase.auth.FirebaseAuth;
@@ -41,8 +42,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Part A - 로그인/회원가입/로그아웃과 FCM 토큰 연동 검증.
- * 실제 Firebase 프로젝트를 사용하고 테스트가 만든 계정과 문서만 정리한다.
+ * Part A - 로그인, 회원가입, 로그아웃과 FCM 토큰 연동 검증.
+ *
+ * 실제 Firebase 프로젝트를 사용한다.
+ * 테스트가 생성한 계정과 Firestore 문서만 정리한다.
+ *
  * Google Play Services가 있는 에뮬레이터와 네트워크가 필요하다.
  */
 @RunWith(AndroidJUnit4.class)
@@ -52,23 +56,40 @@ public class AuthFcmTokenInstrumentedTest {
     private static final String TEST_CODE = "123456";
     private static final String TEST_PASSWORD = "Test123456!";
 
+    private static final String TAG = "AuthFcmTokenTest";
+
     private final FirebaseAuth auth = FirebaseAuth.getInstance();
     private final FirebaseFirestore db = FirebaseFirestore.getInstance();
     private final AuthRepository repository = new AuthRepository();
 
     @Test(timeout = 240000)
-    public void signupLoginLogout_registersAndRemovesDeviceToken() throws Exception {
-        String email = "naga-fcm-" + UUID.randomUUID() + "@example.com";
+    public void signupLoginLogout_registersAndRemovesDeviceToken()
+            throws Exception {
+
+        String email = "naga-fcm-"
+                + UUID.randomUUID()
+                + "@example.com";
+
         String createdUid = null;
 
         try {
-            assertEquals("naga-e328c", com.google.firebase.FirebaseApp.getInstance()
-                    .getOptions().getProjectId());
-            auth.signOut();
-            auth.getFirebaseAuthSettings().setAutoRetrievedSmsCodeForPhoneNumber(
-                    TEST_PHONE, TEST_CODE);
+            assertEquals(
+                    "naga-e328c",
+                    FirebaseApp.getInstance()
+                            .getOptions()
+                            .getProjectId()
+            );
 
-            PhoneAuthCredential phoneCredential = obtainTestPhoneCredential();
+            auth.signOut();
+
+            auth.getFirebaseAuthSettings()
+                    .setAutoRetrievedSmsCodeForPhoneNumber(
+                            TEST_PHONE,
+                            TEST_CODE
+                    );
+
+            PhoneAuthCredential phoneCredential =
+                    obtainTestPhoneCredential();
 
             User user = new User();
             user.name = "FCM테스트보호자";
@@ -80,145 +101,319 @@ public class AuthFcmTokenInstrumentedTest {
             privateInfo.phone = TEST_PHONE;
             privateInfo.notification_settings = new HashMap<>();
 
-            UserPrivate.Consent consent = new UserPrivate.Consent();
+            UserPrivate.Consent consent =
+                    new UserPrivate.Consent();
+
             consent.agreed = true;
             consent.responded_at = Timestamp.now();
             consent.terms_version = "test-v1";
-            Map<String, UserPrivate.Consent> consents = new HashMap<>();
-            consents.put(ConsentType.TERMS.name(), consent);
+
+            Map<String, UserPrivate.Consent> consents =
+                    new HashMap<>();
+
+            consents.put(
+                    ConsentType.TERMS.name(),
+                    consent
+            );
+
             privateInfo.consents = consents;
 
-            // 주소 미입력 테스트의 호환성을 유지한다.
-            // 실제 신규 회원가입 UI에서는 주소를 필수로 전달한다.
-            Task<Void> signup = repository.registerWithVerifiedPhone(
-                    email, TEST_PASSWORD, phoneCredential, user, privateInfo);
+            /*
+             * 주소 미입력 테스트의 호환성을 유지한다.
+             * 실제 신규 회원가입 UI에서는 주소를 필수로 전달한다.
+             */
+            Task<Void> signup =
+                    repository.registerWithVerifiedPhone(
+                            email,
+                            TEST_PASSWORD,
+                            phoneCredential,
+                            user,
+                            privateInfo
+                    );
+
             try {
                 waitFor(signup);
             } finally {
-                FirebaseUser maybeCreated = auth.getCurrentUser();
-                if (maybeCreated != null && email.equalsIgnoreCase(maybeCreated.getEmail())) {
+                FirebaseUser maybeCreated =
+                        auth.getCurrentUser();
+
+                if (maybeCreated != null
+                        && email.equalsIgnoreCase(
+                        maybeCreated.getEmail())) {
+
                     createdUid = maybeCreated.getUid();
                 }
             }
-            assertNotNull("회원가입 후 UID가 없습니다.", createdUid);
-            assertTrue("회원가입 후 FCM 토큰이 등록되지 않았습니다.",
-                    waitForTokenCount(createdUid, true));
 
-            // 기존 토큰을 제거한 뒤, 로그인 호출이 토큰을 재등록하는지 확인한다.
-            waitFor(FirestorePaths.privateInfo(db, createdUid)
-                    .update("device_tokens", FieldValue.delete()));
+            assertNotNull(
+                    "회원가입 후 UID가 없습니다.",
+                    createdUid
+            );
+
+            /*
+             * 1. 회원가입 후 FCM 토큰 등록 확인
+             */
+            assertTrue(
+                    "회원가입 후 FCM 토큰이 등록되지 않았습니다.",
+                    waitForTokenCount(createdUid, true)
+            );
+
+            /*
+             * 2. 기존 토큰 삭제 후 로그인 재등록 확인
+             */
+            waitFor(
+                    FirestorePaths.privateInfo(db, createdUid)
+                            .update(
+                                    "device_tokens",
+                                    FieldValue.delete()
+                            )
+            );
+
             auth.signOut();
-            waitFor(repository.login(email, TEST_PASSWORD));
-            assertNotNull("로그인에 실패했습니다.", auth.getCurrentUser());
-            assertTrue("로그인 후 FCM 토큰이 등록되지 않았습니다.",
-                    waitForTokenCount(createdUid, true));
 
-            // logout()은 void이므로 FirebaseAuth 세션 종료를 대기한다.
-            repository.logout();
-            assertTrue("로그아웃이 완료되지 않았습니다.", waitForSignOut());
-            assertNull(auth.getCurrentUser());
+            waitFor(
+                    repository.login(
+                            email,
+                            TEST_PASSWORD
+                    )
+            );
 
-            // 토큰을 읽기 위해 FirebaseAuth로만 재로그인한다.
-            // repository.login()을 쓰면 다시 토큰이 등록되어 검사할 수 없다.
-            waitFor(auth.signInWithEmailAndPassword(email, TEST_PASSWORD));
-            assertTrue("로그아웃 후 FCM 토큰이 제거되지 않았습니다.",
-                    waitForTokenCount(createdUid, false));
+            assertNotNull(
+                    "로그인에 실패했습니다.",
+                    auth.getCurrentUser()
+            );
+
+            assertTrue(
+                    "로그인 후 FCM 토큰이 등록되지 않았습니다.",
+                    waitForTokenCount(createdUid, true)
+            );
+
+            /*
+             * 3. 비동기 로그아웃 완료 확인
+             *
+             * logout()의 Task가 완료된 뒤에는
+             * FirebaseAuth 세션이 종료되어 있어야 한다.
+             */
+            waitFor(repository.logout());
+
+            assertNull(
+                    "로그아웃 완료 후에도 사용자가 남아 있습니다.",
+                    auth.getCurrentUser()
+            );
+
+            /*
+             * 4. 로그아웃 시 토큰 제거 여부 확인
+             *
+             * repository.login()을 사용하면 토큰이
+             * 재등록되므로 FirebaseAuth로만 로그인한다.
+             */
+            waitFor(
+                    auth.signInWithEmailAndPassword(
+                            email,
+                            TEST_PASSWORD
+                    )
+            );
+
+            assertTrue(
+                    "로그아웃 후 FCM 토큰이 제거되지 않았습니다.",
+                    waitForTokenCount(createdUid, false)
+            );
 
         } finally {
+
+            /*
+             * 테스트 중 로그아웃 상태에서 실패하더라도
+             * 테스트 계정으로 다시 로그인하여 정리를 시도한다.
+             *
+             * 다른 사용자의 계정은 삭제하지 않는다.
+             */
             if (createdUid != null) {
-                // 현재 인증 상태가 해당 테스트 계정인 경우에만 문서와 계정을 삭제한다.
-                FirebaseUser current = auth.getCurrentUser();
-                if (current != null && createdUid.equals(current.getUid())) {
-                    try {
-                        waitFor(FirestorePaths.privateInfo(db, createdUid).delete());
-                        waitFor(db.collection(FirestorePaths.USERS)
-                                .document(createdUid).delete());
-                        waitFor(current.delete());
-                    } catch (Exception cleanupError) {
-                        android.util.Log.e("AuthFcmTokenTest",
-                                "테스트 데이터 정리 실패. UID=" + createdUid,
-                                cleanupError);
+
+                try {
+                    FirebaseUser current =
+                            auth.getCurrentUser();
+
+                    if (current == null
+                            || !createdUid.equals(
+                            current.getUid())) {
+
+                        auth.signOut();
+
+                        waitFor(
+                                auth.signInWithEmailAndPassword(
+                                        email,
+                                        TEST_PASSWORD
+                                )
+                        );
+
+                        current = auth.getCurrentUser();
                     }
+
+                    if (current != null
+                            && createdUid.equals(
+                            current.getUid())) {
+
+                        waitFor(
+                                FirestorePaths.privateInfo(
+                                        db,
+                                        createdUid
+                                ).delete()
+                        );
+
+                        waitFor(
+                                db.collection(FirestorePaths.USERS)
+                                        .document(createdUid)
+                                        .delete()
+                        );
+
+                        waitFor(current.delete());
+
+                        android.util.Log.d(
+                                TAG,
+                                "테스트 데이터 정리 완료. UID="
+                                        + createdUid
+                        );
+                    }
+
+                } catch (Exception cleanupError) {
+
+                    android.util.Log.e(
+                            TAG,
+                            "테스트 데이터 정리 실패. UID="
+                                    + createdUid,
+                            cleanupError
+                    );
                 }
             }
+
             auth.signOut();
         }
     }
 
-    private PhoneAuthCredential obtainTestPhoneCredential() throws Exception {
-        AtomicReference<PhoneAuthCredential> result = new AtomicReference<>();
-        AtomicReference<Exception> error = new AtomicReference<>();
-        CountDownLatch latch = new CountDownLatch(1);
+    private PhoneAuthCredential obtainTestPhoneCredential()
+            throws Exception {
+
+        AtomicReference<PhoneAuthCredential> result =
+                new AtomicReference<>();
+
+        AtomicReference<Exception> error =
+                new AtomicReference<>();
+
+        CountDownLatch latch =
+                new CountDownLatch(1);
 
         try (ActivityScenario<MainActivity> scenario =
-                     ActivityScenario.launch(MainActivity.class)) {
-            scenario.onActivity(activity -> repository.sendPhoneVerificationCode(
-                    activity, TEST_PHONE,
-                    new PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
-                        @Override
-                        public void onVerificationCompleted(
-                                @NonNull PhoneAuthCredential credential) {
-                            result.set(credential);
-                            latch.countDown();
-                        }
+                     ActivityScenario.launch(
+                             MainActivity.class
+                     )) {
 
-                        @Override
-                        public void onVerificationFailed(@NonNull FirebaseException e) {
-                            error.set(e);
-                            latch.countDown();
-                        }
+            scenario.onActivity(activity ->
+                    repository.sendPhoneVerificationCode(
+                            activity,
+                            TEST_PHONE,
+                            new PhoneAuthProvider
+                                    .OnVerificationStateChangedCallbacks() {
 
-                        @Override
-                        public void onCodeSent(@NonNull String verificationId,
-                                               @NonNull PhoneAuthProvider.ForceResendingToken token) {
-                            try {
-                                result.set(repository.createPhoneCredential(
-                                        verificationId, TEST_CODE));
-                            } catch (Exception e) {
-                                error.set(e);
+                                @Override
+                                public void onVerificationCompleted(
+                                        @NonNull PhoneAuthCredential credential) {
+
+                                    result.set(credential);
+                                    latch.countDown();
+                                }
+
+                                @Override
+                                public void onVerificationFailed(
+                                        @NonNull FirebaseException e) {
+
+                                    error.set(e);
+                                    latch.countDown();
+                                }
+
+                                @Override
+                                public void onCodeSent(
+                                        @NonNull String verificationId,
+                                        @NonNull PhoneAuthProvider
+                                                .ForceResendingToken token) {
+
+                                    try {
+                                        result.set(
+                                                repository.createPhoneCredential(
+                                                        verificationId,
+                                                        TEST_CODE
+                                                )
+                                        );
+
+                                    } catch (Exception e) {
+                                        error.set(e);
+                                    }
+
+                                    latch.countDown();
+                                }
                             }
-                            latch.countDown();
-                        }
-                    }));
+                    )
+            );
 
-            assertTrue("가상 번호 인증 응답이 없습니다.",
-                    latch.await(75, TimeUnit.SECONDS));
+            assertTrue(
+                    "가상 번호 인증 응답이 없습니다.",
+                    latch.await(
+                            75,
+                            TimeUnit.SECONDS
+                    )
+            );
+
             if (error.get() != null) {
                 throw error.get();
             }
-            assertNotNull("휴대폰 인증 credential이 없습니다.", result.get());
+
+            assertNotNull(
+                    "휴대폰 인증 credential이 없습니다.",
+                    result.get()
+            );
+
             return result.get();
         }
     }
 
-    private boolean waitForTokenCount(String uid, boolean shouldHaveToken)
-            throws Exception {
-        long deadline = System.currentTimeMillis() + 45000;
+    private boolean waitForTokenCount(
+            String uid,
+            boolean shouldHaveToken
+    ) throws Exception {
+
+        long deadline =
+                System.currentTimeMillis() + 45000;
+
         do {
-            DocumentSnapshot doc = waitFor(FirestorePaths.privateInfo(db, uid)
-                    .get(Source.SERVER));
+            DocumentSnapshot doc =
+                    waitFor(
+                            FirestorePaths.privateInfo(db, uid)
+                                    .get(Source.SERVER)
+                    );
+
             Object raw = doc.get("device_tokens");
-            boolean hasToken = raw instanceof List && !((List<?>) raw).isEmpty();
+
+            boolean hasToken =
+                    raw instanceof List
+                            && !((List<?>) raw).isEmpty();
+
             if (hasToken == shouldHaveToken) {
                 return true;
             }
+
             Thread.sleep(750);
+
         } while (System.currentTimeMillis() < deadline);
+
         return false;
     }
 
-    private boolean waitForSignOut() throws InterruptedException {
-        long deadline = System.currentTimeMillis() + 45000;
-        do {
-            if (auth.getCurrentUser() == null) {
-                return true;
-            }
-            Thread.sleep(200);
-        } while (System.currentTimeMillis() < deadline);
-        return false;
-    }
+    private static <T> T waitFor(Task<T> task)
+            throws Exception {
 
-    private static <T> T waitFor(Task<T> task) throws Exception {
-        return Tasks.await(task, 45, TimeUnit.SECONDS);
+        return Tasks.await(
+                task,
+                45,
+                TimeUnit.SECONDS
+        );
     }
 }
