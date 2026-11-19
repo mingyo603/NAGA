@@ -1,6 +1,8 @@
 package com.example.naga.data.auth;
 
 import android.app.Activity;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import com.example.naga.data.common.FirestorePaths;
@@ -10,6 +12,7 @@ import com.example.naga.data.common.model.UserRole;
 import com.example.naga.data.noti.PushTokenRepository;
 
 import com.google.android.gms.tasks.Task;
+import com.google.android.gms.tasks.TaskCompletionSource;
 import com.google.android.gms.tasks.Tasks;
 import com.google.firebase.auth.AuthCredential;
 import com.google.firebase.auth.AuthResult;
@@ -25,6 +28,7 @@ import com.google.firebase.firestore.WriteBatch;
 import java.util.Map;
 
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class AuthRepository {
 
@@ -41,22 +45,49 @@ public class AuthRepository {
         return firebaseAuth.getCurrentUser();
     }
 
-    // 로그아웃: 토큰 정리 작업 완료 후 Firebase 인증 해제
-    // 기존 void 시그니처를 유지해 화면 호출 코드와 호환
-    public void logout() {
+    // FCM 토큰 해제를 시도한 후 로그아웃한다.
+    // 토큰 해제가 지연되더라도 최대 5초 후에는 Firebase 인증을 해제한다.
+    // 반환된 Task는 signOut() 실행 후 완료되므로 화면에서는 완료 후 이동할 수 있다.
+    public Task<Void> logout() {
         FirebaseUser currentUser = firebaseAuth.getCurrentUser();
         if (currentUser == null) {
             firebaseAuth.signOut();
-            return;
+            return Tasks.forResult(null);
         }
-        new PushTokenRepository(db)
-                .unregisterCurrentToken(currentUser.getUid())
-                .addOnCompleteListener(task -> {
-                    if (!task.isSuccessful()) {
-                        Log.w("AuthRepository", "FCM 토큰 해제 실패", task.getException());
-                    }
+
+        TaskCompletionSource<Void> completion = new TaskCompletionSource<>();
+        AtomicBoolean finished = new AtomicBoolean(false);
+
+        Runnable finishLogout = () -> {
+            if (finished.compareAndSet(false, true)) {
+                try {
                     firebaseAuth.signOut();
-                });
+                    completion.setResult(null);
+                } catch (Exception e) {
+                    completion.setException(e);
+                }
+            }
+        };
+
+        // Firestore가 오프라인이면 토큰 해제 작업이 완료되지 않을 수 있다.
+        // 시간 제한을 먼저 설정하여 로그아웃이 무기한 지연되지 않게 한다.
+        new Handler(Looper.getMainLooper()).postDelayed(finishLogout, 5000);
+
+        try {
+            new PushTokenRepository(db)
+                    .unregisterCurrentToken(currentUser.getUid())
+                    .addOnCompleteListener(task -> {
+                        if (!task.isSuccessful()) {
+                            Log.w("AuthRepository", "FCM 토큰 해제 실패", task.getException());
+                        }
+                        finishLogout.run();
+                    });
+        } catch (Exception e) {
+            Log.w("AuthRepository", "FCM 토큰 해제 요청 실패", e);
+            finishLogout.run();
+        }
+
+        return completion.getTask();
     }
 
     // 이메일과 비밀번호로 로그인: 성공 시 FCM 토큰 등록
