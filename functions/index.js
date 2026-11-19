@@ -8,10 +8,11 @@
  * - data 메시지로 보내서, 앱이 켜져 있으면 앱 안 팝업이, 꺼져 있으면 시스템 알림이 뜬다.
  */
 const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { setGlobalOptions } = require("firebase-functions/v2");
 const logger = require("firebase-functions/logger");
 const { initializeApp } = require("firebase-admin/app");
-const { getFirestore, FieldValue } = require("firebase-admin/firestore");
+const { getFirestore, FieldValue, Timestamp } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
 
 initializeApp();
@@ -93,8 +94,6 @@ exports.sendPushOnNotification = onDocumentCreated(
 // (지난 날짜·이미 인계된 하원은 알림 없이 조용히 정리)
 // (복합 인덱스: daily_pickups request_status + requested_at, request_status + pickup_date)
 // ─────────────────────────────────────────────
-const { onSchedule } = require("firebase-functions/v2/scheduler");
-const { Timestamp } = require("firebase-admin/firestore");
 
 const REQUEST_EXPIRE_MINUTES = 60;          // 앱의 PickupRequestRepository.REQUEST_EXPIRE_MINUTES 와 같게
 const REQUEST_PENDING = 10;
