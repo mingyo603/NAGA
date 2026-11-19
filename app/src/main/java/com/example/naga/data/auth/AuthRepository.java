@@ -1,13 +1,18 @@
 package com.example.naga.data.auth;
 
 import android.app.Activity;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
 
 import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.User;
 import com.example.naga.data.common.model.UserPrivate;
 import com.example.naga.data.common.model.UserRole;
+import com.example.naga.data.noti.PushTokenRepository;
 
 import com.google.android.gms.tasks.Task;
+import com.google.android.gms.tasks.TaskCompletionSource;
 import com.google.android.gms.tasks.Tasks;
 import com.google.firebase.auth.AuthCredential;
 import com.google.firebase.auth.AuthResult;
@@ -23,6 +28,7 @@ import com.google.firebase.firestore.WriteBatch;
 import java.util.Map;
 
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class AuthRepository {
 
@@ -39,16 +45,60 @@ public class AuthRepository {
         return firebaseAuth.getCurrentUser();
     }
 
-    // 로그아웃
-    public void logout() {
-        firebaseAuth.signOut();
+    // FCM 토큰 해제를 시도한 후 로그아웃한다.
+    // 토큰 해제가 지연되더라도 최대 5초 후에는 Firebase 인증을 해제한다.
+    // 반환된 Task는 signOut() 실행 후 완료되므로 화면에서는 완료 후 이동할 수 있다.
+    public Task<Void> logout() {
+        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
+        if (currentUser == null) {
+            firebaseAuth.signOut();
+            return Tasks.forResult(null);
+        }
+
+        TaskCompletionSource<Void> completion = new TaskCompletionSource<>();
+        AtomicBoolean finished = new AtomicBoolean(false);
+
+        Runnable finishLogout = () -> {
+            if (finished.compareAndSet(false, true)) {
+                try {
+                    firebaseAuth.signOut();
+                    completion.setResult(null);
+                } catch (Exception e) {
+                    completion.setException(e);
+                }
+            }
+        };
+
+        // Firestore가 오프라인이면 토큰 해제 작업이 완료되지 않을 수 있다.
+        // 시간 제한을 먼저 설정하여 로그아웃이 무기한 지연되지 않게 한다.
+        new Handler(Looper.getMainLooper()).postDelayed(finishLogout, 5000);
+
+        try {
+            new PushTokenRepository(db)
+                    .unregisterCurrentToken(currentUser.getUid())
+                    .addOnCompleteListener(task -> {
+                        if (!task.isSuccessful()) {
+                            Log.w("AuthRepository", "FCM 토큰 해제 실패", task.getException());
+                        }
+                        finishLogout.run();
+                    });
+        } catch (Exception e) {
+            Log.w("AuthRepository", "FCM 토큰 해제 요청 실패", e);
+            finishLogout.run();
+        }
+
+        return completion.getTask();
     }
 
-    // 이메일과 비밀번호로 로그인
+    // 이메일과 비밀번호로 로그인: 성공 시 FCM 토큰 등록
     public Task<AuthResult> login(String email, String password) {
-        return firebaseAuth.signInWithEmailAndPassword(
-                email, password
-        );
+        return firebaseAuth.signInWithEmailAndPassword(email, password)
+                .addOnSuccessListener(result -> {
+                    FirebaseUser signedInUser = result.getUser();
+                    if (signedInUser != null) {
+                        registerPushTokenBestEffort(signedInUser.getUid());
+                    }
+                });
     }
 
     // 이메일과 비밀번호로 Firebase 계정 생성
@@ -463,6 +513,8 @@ public class AuthRepository {
                                         );
                                     }
 
+                                    // 계정 및 개인정보 저장 성공 후에만 푸시 토큰 등록
+                                    registerPushTokenBestEffort(createdUser.getUid());
                                     return Tasks.forResult(null);
                                 });
                             });
@@ -544,6 +596,8 @@ public class AuthRepository {
                 currentUser.getUid(),
                 user,
                 userPrivate
+        ).addOnSuccessListener(unused ->
+                registerPushTokenBestEffort(currentUser.getUid())
         );
     }
 
@@ -811,6 +865,15 @@ public class AuthRepository {
     private boolean isBlank(String value) {
         return value == null
                 || value.trim().isEmpty();
+    }
+
+    // 푸시 토큰 등록 오류는 인증 성공/회원가입 성공에 영향을 주지 않음
+    private void registerPushTokenBestEffort(String uid) {
+        new PushTokenRepository(db)
+                .registerCurrentToken(uid)
+                .addOnFailureListener(e ->
+                        Log.w("AuthRepository", "FCM 토큰 등록 실패", e)
+                );
     }
 
     // 오류 반환
