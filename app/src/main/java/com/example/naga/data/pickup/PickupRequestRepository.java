@@ -28,6 +28,8 @@ import com.google.firebase.firestore.QueryDocumentSnapshot;
 import com.google.firebase.firestore.QuerySnapshot;
 import com.google.firebase.firestore.Transaction;
 import com.google.firebase.Timestamp;
+import com.example.naga.data.common.model.TravelMode;
+import com.example.naga.data.location.RouteFinder;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -58,6 +60,10 @@ public class PickupRequestRepository {
 
     /** 요청 후 이 시간(분) 동안 수락이 없으면 만료. 서버 함수(functions/index.js)와 같은 값 */
     public static final int REQUEST_EXPIRE_MINUTES = 60;
+
+
+    /** 근처 보호자 중 도보·차량 시간을 Tmap으로 계산할 인원 (가까운 순). 호출 한도 때문에 제한 */
+    public static final int NEARBY_ROUTE_LIMIT = 5;
 
     /** 요청 중인데 시간이 지나 만료돼야 하는 요청인지 (서버가 처리하기 전 몇 분 사이용) */
     public static boolean isRequestTimedOut(DailyPickup p) {
@@ -101,12 +107,14 @@ public class PickupRequestRepository {
     private final FirebaseFirestore db;
     private final NotificationSender notificationSender;
     private final ChatRepository chatRepository;
+    private final RouteFinder routeFinder;      // Tmap. null 이면 도보·차량 시간을 비워 둔다
 
     public PickupRequestRepository(FirebaseFirestore db, NotificationSender notificationSender,
-                                   ChatRepository chatRepository) {
+                                   ChatRepository chatRepository, RouteFinder routeFinder) {
         this.db = db;
         this.notificationSender = notificationSender;
         this.chatRepository = chatRepository;
+        this.routeFinder = routeFinder;
     }
 
     private DocumentReference pickupRef(String pickupId) {
@@ -208,7 +216,7 @@ public class PickupRequestRepository {
                         list.add(g);
                     }
                     list.sort((a, b) -> Integer.compare(a.distance_m, b.distance_m));
-                    return Tasks.forResult(list);
+                    return fillRouteTimes(myHome, list);
                 });
     }
 
@@ -219,6 +227,34 @@ public class PickupRequestRepository {
         return Math.round(result[0]);
     }
 
+
+    /**
+     * 가까운 NEARBY_ROUTE_LIMIT 명만 Tmap으로 도보·차량 시간을 채운다 (요청자 집 → 후보 집).
+     * Tmap 호출이 실패하거나 키가 없으면 그 값은 null 로 둔다. 목록 자체는 항상 돌려준다.
+     */
+    private Task<List<NearbyGuardian>> fillRouteTimes(GeoPoint from, List<NearbyGuardian> list) {
+        if (routeFinder == null || list.isEmpty()) {
+            return Tasks.forResult(list);
+        }
+        List<Task<Void>> calls = new ArrayList<>();
+        int n = Math.min(NEARBY_ROUTE_LIMIT, list.size());
+        for (int i = 0; i < n; i++) {
+            NearbyGuardian g = list.get(i);
+            calls.add(routeFinder.findRoute(from, g.user.home_geo, TravelMode.WALK)
+                    .continueWith(t -> {
+                        if (t.isSuccessful() && t.getResult() != null) g.walk_min = t.getResult().etaMinutes();
+                        else Log.w(TAG, "도보 시간 계산 실패", t.getException());
+                        return (Void) null;
+                    }));
+            calls.add(routeFinder.findRoute(from, g.user.home_geo, TravelMode.CAR)
+                    .continueWith(t -> {
+                        if (t.isSuccessful() && t.getResult() != null) g.drive_min = t.getResult().etaMinutes();
+                        else Log.w(TAG, "차량 시간 계산 실패", t.getException());
+                        return (Void) null;
+                    }));
+        }
+        return Tasks.whenAllComplete(calls).continueWith(t -> list);
+    }
     // ── 2. 하원 요청 보내기 (한 명씩) ──────────────────
 
     /**
@@ -233,6 +269,18 @@ public class PickupRequestRepository {
      * @param myUid 요청을 보내는 보호자 UID
      */
     public Task<Void> sendRequest(String pickupId, String myUid, String message, NearbyGuardian candidate) {
+        return sendRequest(pickupId, myUid, message, candidate, null, null);
+    }
+
+    /**
+     * 목적지를 직접 정해서 요청한다. destGeo 가 null 이면 요청한 보호자의 집(기본값).
+     * 목적지는 첫 요청 때만 저장하고, 요청 중에 다른 후보를 추가할 때는 첫 요청의 목적지를 그대로 쓴다.
+     *
+     * @param destGeo   목적지 좌표 (null 이면 요청한 보호자 집)
+     * @param destLabel 목적지 이름 (화면 표시용, null 가능)
+     */
+    public Task<Void> sendRequest(String pickupId, String myUid, String message, NearbyGuardian candidate,
+                                  GeoPoint destGeo, String destLabel) {
         if (myUid == null) {
             return Tasks.forException(new IllegalArgumentException("로그인이 필요해요"));
         }
@@ -297,7 +345,9 @@ public class PickupRequestRepository {
                                 "request_status", PickupStatus.REQUEST_PENDING,
                                 "request_message", message,
                                 "requested_by", myUid,
-                                "requested_at", FieldValue.serverTimestamp());
+                                "requested_at", FieldValue.serverTimestamp(),
+                                "dest_geo", destGeo,
+                                "dest_label", destLabel);
                     }
 
                     PickupTarget t = new PickupTarget();
@@ -401,14 +451,39 @@ public class PickupRequestRepository {
      * 그리고 요청한 보호자와의 채팅방에 "하원 요청이 수락됐어요" 안내 메시지를 남긴다.
      * (알림·채팅이 실패해도 수락은 성공)
      */
+
     public Task<Void> acceptRequest(String pickupId, String myUid) {
         DocumentReference ref = pickupRef(pickupId);
 
-        return targetsRef(pickupId).get()
-                .onSuccessTask(targetsSnap -> db.<AcceptResult>runTransaction(tx -> {
+        // 같은 날 내가 맡은 하원들 (대리 하원은 한 번에 한 곳만 맡을 수 있는지 확인용)
+        Task<QuerySnapshot> mySameDay = ref.get().onSuccessTask(snap -> {
+            String date = snap.getString("pickup_date");
+            return db.collection(FirestorePaths.DAILY_PICKUPS)
+                    .whereEqualTo("guardian_id", myUid)
+                    .whereEqualTo("pickup_date", date != null ? date : "")
+                    .get();
+        });
+
+        return Tasks.whenAllSuccess(targetsRef(pickupId).get(), mySameDay)
+                .onSuccessTask(res -> db.<AcceptResult>runTransaction(tx -> {
+                    QuerySnapshot targetsSnap = (QuerySnapshot) res.get(0);
+                    QuerySnapshot sameDay = (QuerySnapshot) res.get(1);
                     DailyPickup p = tx.get(ref).toObject(DailyPickup.class);
                     Map<String, PickupTarget> targets = readTargets(tx, targetsSnap);
 
+                    // 같은 날 이미 맡은(수락 20, 귀가 전) 다른 대리 하원이 있으면 수락 불가
+                    for (QueryDocumentSnapshot doc : sameDay) {
+                        if (doc.getId().equals(pickupId)) continue;
+                        DailyPickup other = tx.get(doc.getReference()).toObject(DailyPickup.class);
+                        if (other != null && other.request_status != null
+                                && other.request_status == PickupStatus.REQUEST_ACCEPTED
+                                && other.status != PickupStatus.ARRIVED_HOME
+                                && other.status != PickupStatus.ABSENT) {
+                            throw new FirebaseFirestoreException(
+                                    "이미 같은 날 맡은 대리 하원이 있어요. 대리 하원은 한 번에 한 곳만 맡을 수 있어요",
+                                    FirebaseFirestoreException.Code.FAILED_PRECONDITION);
+                        }
+                    }
                     if (p == null || p.request_status == null
                             || p.request_status != PickupStatus.REQUEST_PENDING) {
                         throw new FirebaseFirestoreException("이미 마감된 요청이에요",
