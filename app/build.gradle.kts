@@ -1,9 +1,16 @@
+import java.util.Properties
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.google.gms.google.services)
 }
 
 android {
+    buildFeatures { buildConfig = true }
     namespace = "com.example.naga"
     compileSdk {
         version = release(36) {
@@ -19,6 +26,7 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "TMAP_APP_KEY", "\"${localProps.getProperty("TMAP_APP_KEY", "")}\"")
     }
 
     buildTypes {
@@ -33,6 +41,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+
+    buildFeatures { buildConfig = true }
 }
 
 dependencies {
