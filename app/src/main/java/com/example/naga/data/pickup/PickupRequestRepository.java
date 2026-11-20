@@ -181,6 +181,19 @@ public class PickupRequestRepository {
                             .get();
                 })
                 .onSuccessTask(snap -> {
+                    // 이미 대리 하원을 맡아 진행 중인(수락 20, 귀가 전) 도우미는 후보에서 뺀다 (한 번에 한 곳만)
+                    // 귀가 완료(40)했거나 결석(90)이면 다시 후보에 나온다
+                    for (QueryDocumentSnapshot doc : snap) {
+                        Long rs = doc.getLong("request_status");
+                        Long st = doc.getLong("status");
+                        boolean busy = rs != null && rs.intValue() == PickupStatus.REQUEST_ACCEPTED
+                                && (st == null || (st.intValue() != PickupStatus.ARRIVED_HOME
+                                && st.intValue() != PickupStatus.ABSENT));
+                        if (busy) {
+                            String helper = doc.getString("guardian_id");
+                            if (helper != null) exclude.add(helper);
+                        }
+                    }
                     Set<String> uids = new LinkedHashSet<>();
                     for (QueryDocumentSnapshot doc : snap) {
                         // 요청 중(10)·수락(20)인 하원은 빼고, 요청 없음·취소·만료만 후보로
