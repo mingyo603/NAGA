@@ -12,10 +12,8 @@ import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.firestore.CollectionReference;
 import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.DocumentSnapshot;
-import com.google.firebase.firestore.FieldValue;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.FirebaseFirestoreException;
-import com.google.firebase.firestore.WriteBatch;
 import com.google.firebase.firestore.GeoPoint;
 
 import java.security.SecureRandom;
@@ -29,12 +27,12 @@ import java.util.Map;
  * 회원가입(AuthRepository)과 별도로 실행한다.
  *
  * 원 생성:
- * 1. 교사 계정 및 기존 원 소속 여부 확인
+ * 1. 교사 계정 확인
  * 2. 6자리 초대코드 생성 및 중복 조회
- * 3. kindergartens/{kgId} 생성
- * 4. users/{uid}.kg_id 갱신
+ * 3. Firestore 트랜잭션에서 users.kg_id 재확인
+ * 4. 원 생성과 users.kg_id 변경을 원자적으로 처리
  *
- * 원 생성과 사용자 소속 연결은 WriteBatch로 함께 저장한다.
+ * 동일 교사의 동시 원 생성 요청은 트랜잭션으로 방지한다.
  */
 public class KindergartenManagementRepository {
 
@@ -66,8 +64,11 @@ public class KindergartenManagementRepository {
     /**
      * 새 원 만들기.
      *
-     * 교사 회원가입을 완료한 사용자가 호출한다.
+     * 교사 계정만 호출할 수 있다.
      * 이미 다른 원에 소속된 교사는 생성할 수 없다.
+     *
+     * 동시 요청이 발생하더라도 트랜잭션 안에서
+     * users.kg_id를 다시 확인해 중복 생성을 방지한다.
      *
      * @return 생성된 원의 kgId
      */
@@ -98,6 +99,8 @@ public class KindergartenManagementRepository {
         String cleanName = name.trim();
         String cleanAddress = address.trim();
 
+        // 빠른 사전 검증.
+        // 최종 소속 여부는 아래 트랜잭션에서 다시 확인한다.
         return userRef(uid).get()
                 .onSuccessTask(snapshot -> {
 
@@ -131,7 +134,18 @@ public class KindergartenManagementRepository {
     /**
      * 원 생성 및 사용자 소속 연결.
      *
-     * 두 문서를 WriteBatch로 함께 저장한다.
+     * 기존 WriteBatch 방식 대신 Firestore 트랜잭션 사용.
+     *
+     * users/{uid}를 트랜잭션 안에서 읽고,
+     * 교사 역할 및 기존 원 소속 여부를 확인한 뒤,
+     * 다음 두 작업을 원자적으로 처리한다.
+     *
+     * - kindergartens/{kgId} 생성
+     * - users/{uid}.kg_id 갱신
+     *
+     * 같은 사용자의 동시 생성 요청이 발생하면
+     * 사용자 문서의 변경을 감지해 트랜잭션이 재시도된다.
+     * 재시도 시 kg_id가 이미 설정되어 있으면 생성하지 않는다.
      */
     private Task<String> saveNewKindergarten(
             String uid,
@@ -140,34 +154,56 @@ public class KindergartenManagementRepository {
             GeoPoint geo,
             String inviteCode) {
 
+        // 문서 ID는 트랜잭션 실행 전에 생성한다.
+        // 트랜잭션이 재시도되어도 동일한 ID를 사용한다.
         DocumentReference kgRef = kindergartens().document();
+        DocumentReference userDocument = userRef(uid);
 
-        Timestamp expiresAt = new Timestamp(
-                new Date(System.currentTimeMillis()
-                        + INVITE_VALIDITY_MS)
-        );
+        return db.runTransaction(tx -> {
 
-        Map<String, Object> kgData = new HashMap<>();
-        kgData.put("name", name);
-        kgData.put("address", address);
-        kgData.put("geo", geo);
-        kgData.put("invite_code", inviteCode);
-        kgData.put("invite_code_expires_at", expiresAt);
+            // 모든 읽기 작업은 쓰기 작업보다 먼저 수행한다.
+            DocumentSnapshot userSnapshot = tx.get(userDocument);
 
-        WriteBatch batch = db.batch();
+            User user = userSnapshot.toObject(User.class);
 
-        batch.set(kgRef, kgData);
+            if (user == null) {
+                throw failure("회원정보를 찾을 수 없습니다.");
+            }
 
-        batch.update(
-                userRef(uid),
-                "kg_id",
-                kgRef.getId()
-        );
+            if (!UserRole.TEACHER.name().equals(user.role)) {
+                throw failure("교사 계정만 원을 만들 수 있습니다.");
+            }
 
-        return batch.commit()
-                .onSuccessTask(unused ->
-                        Tasks.forResult(kgRef.getId())
-                );
+            if (!isBlank(user.kg_id)) {
+                throw failure("이미 소속된 원이 있습니다.");
+            }
+
+            Timestamp expiresAt = new Timestamp(
+                    new Date(
+                            System.currentTimeMillis()
+                                    + INVITE_VALIDITY_MS
+                    )
+            );
+
+            Map<String, Object> kgData = new HashMap<>();
+
+            kgData.put("name", name);
+            kgData.put("address", address);
+            kgData.put("geo", geo);
+            kgData.put("invite_code", inviteCode);
+            kgData.put("invite_code_expires_at", expiresAt);
+
+            // 원 생성과 사용자 소속 연결을 함께 커밋한다.
+            tx.set(kgRef, kgData);
+
+            tx.update(
+                    userDocument,
+                    "kg_id",
+                    kgRef.getId()
+            );
+
+            return kgRef.getId();
+        });
     }
 
     /**
@@ -206,6 +242,7 @@ public class KindergartenManagementRepository {
                     }
 
                     String kgId = user.kg_id;
+
                     DocumentReference kgRef =
                             kindergartens().document(kgId);
 
@@ -242,12 +279,15 @@ public class KindergartenManagementRepository {
                 kindergartens().document(kgId);
 
         Timestamp expiresAt = new Timestamp(
-                new Date(System.currentTimeMillis()
-                        + INVITE_VALIDITY_MS)
+                new Date(
+                        System.currentTimeMillis()
+                                + INVITE_VALIDITY_MS
+                )
         );
 
         return db.runTransaction(tx -> {
 
+            // 읽기 작업
             DocumentSnapshot userSnapshot =
                     tx.get(userDocument);
 
@@ -260,13 +300,16 @@ public class KindergartenManagementRepository {
                     || !UserRole.TEACHER.name().equals(user.role)
                     || !kgId.equals(user.kg_id)) {
 
-                throw failure("현재 소속 원의 교사만 초대코드를 재발급할 수 있습니다.");
+                throw failure(
+                        "현재 소속 원의 교사만 초대코드를 재발급할 수 있습니다."
+                );
             }
 
             if (!kgSnapshot.exists()) {
                 throw failure("원 정보를 찾을 수 없습니다.");
             }
 
+            // 쓰기 작업
             tx.update(
                     kgDocument,
                     "invite_code", newCode,
@@ -278,10 +321,15 @@ public class KindergartenManagementRepository {
     }
 
     /**
-     * 6자리 숫자 초대코드를 생성한다.
+     * 6자리 숫자 초대코드 생성.
      *
-     * 기존 원에서 사용하는 코드와 중복되는지 조회하고,
-     * 충돌 시 새로운 코드를 생성한다.
+     * 기존 원에서 사용하는 코드와 중복되는지 조회한다.
+     * 중복이 발견되면 새 코드를 생성한다.
+     *
+     * 주의:
+     * 조회 기반 중복 검사이므로 서로 다른 교사가
+     * 동시에 동일한 코드를 생성하는 경우까지
+     * 완전히 방지하지는 못한다.
      */
     private Task<String> generateAvailableCode(
             int attemptsRemaining) {
