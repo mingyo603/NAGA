@@ -59,6 +59,9 @@ public class LocationRepository {
     private GeoPoint lastRouteGeo;
     private long lastRouteCheckMs;
 
+    private boolean routeInFlight;              // Tmap 호출 중이면 새로 부르지 않음
+    private int routeSeq;                       // 호출 번호. 가장 최근 호출 결과만 저장
+
     public LocationRepository(FirebaseFirestore db, HelperStatsRecorder helperStatsRecorder,
                               RouteFinder routeFinder) {
         this.db = db;
@@ -160,25 +163,31 @@ public class LocationRepository {
         update.put("updated_at", FieldValue.serverTimestamp());
         Task<Void> save = locationRef(myUid).update(update);
 
-        if (routeFinder == null || !isRouteDue(geo)) {
+        if (routeFinder == null || routeInFlight || !isRouteDue(geo)) {
             return save;
         }
-        lastRouteCheckMs = System.currentTimeMillis();     // 겹쳐서 부르지 않게 먼저 기록
-        return save.onSuccessTask(v -> updateEta(myUid, geo)
-                .continueWith(t -> {
-                    if (!t.isSuccessful()) Log.w(TAG, "ETA 계산 실패", t.getException());
-                    return (Void) null;
-                }));
+        routeInFlight = true;
+        lastRouteCheckMs = System.currentTimeMillis();
+        final int seq = ++routeSeq;
+        return save.onSuccessTask(v -> updateEta(myUid, geo, seq)
+                        .continueWith(t -> {
+                            if (!t.isSuccessful()) Log.w(TAG, "ETA 계산 실패", t.getException());
+                            return (Void) null;
+                        }))
+                .addOnCompleteListener(t -> routeInFlight = false);
     }
 
-    /** 1분이 지났거나, 마지막 Tmap 호출 위치에서 100m 이상 움직였으면 true */
+    /**
+     * ETA를 아직 계산한 적이 없으면(인계 전) 위치를 보낼 때마다 확인해서, 인계 직후 바로 계산한다.
+     * 계산을 시작한 뒤에는 1분이 지났거나, 마지막 Tmap 호출 위치에서 100m 이상 움직였을 때만 다시 부른다.
+     */
     private boolean isRouteDue(GeoPoint here) {
+        if (lastRouteGeo == null) return true;
         if (System.currentTimeMillis() - lastRouteCheckMs >= ETA_INTERVAL_MS) return true;
-        return lastRouteGeo != null && distanceM(lastRouteGeo, here) >= ETA_MIN_MOVE_M;
+        return distanceM(lastRouteGeo, here) >= ETA_MIN_MOVE_M;
     }
-
     /** 인계 완료(30)된 대리 하원이 있으면 목적지까지 Tmap으로 ETA·남은 거리를 계산해 저장한다 */
-    private Task<Void> updateEta(String myUid, GeoPoint here) {
+    private Task<Void> updateEta(String myUid, GeoPoint here, int seq) {
         return myTodayPickups(myUid).onSuccessTask(snap -> {
             DailyPickup handed = null;
             for (QueryDocumentSnapshot doc : snap) {
@@ -202,9 +211,14 @@ public class LocationRepository {
                         TravelMode mode = travelModeOf(loc.getString("travel_mode"));
                         lastRouteGeo = here;                // 100m 기준 = 마지막 Tmap 호출 위치
                         return routeFinder.findRoute(here, dest, mode)
-                                .onSuccessTask(route -> locationRef(myUid).update(
-                                        "eta_min", route.etaMinutes(),
-                                        "remaining_m", route.total_distance_m));
+                                .onSuccessTask(route -> {
+                                    if (seq != routeSeq) {
+                                        return Tasks.<Void>forResult(null);    // 더 새로운 호출이 있으면 버림
+                                    }
+                                    return locationRef(myUid).update(
+                                            "eta_min", route.etaMinutes(),
+                                            "remaining_m", route.total_distance_m);
+                                });
                     });
         });
     }
@@ -354,12 +368,12 @@ public class LocationRepository {
         return viewers;
     }
 
-    /** 출발·귀가 때 Tmap 호출 기준을 초기화한다 (다음 위치 갱신 때 바로 확인) */
+    /** 출발·귀가 때 Tmap 호출 기준을 초기화한다 (진행 중이던 호출 결과는 버림) */
     private void resetRouteState() {
         lastRouteGeo = null;
         lastRouteCheckMs = 0L;
+        routeSeq++;
     }
-
     private static TravelMode travelModeOf(String name) {
         try {
             return name != null ? TravelMode.valueOf(name) : TravelMode.WALK;

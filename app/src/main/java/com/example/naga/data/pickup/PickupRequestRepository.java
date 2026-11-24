@@ -42,6 +42,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.HashMap;
 
 /**
  * 하원 요청 (파트 B, 3단계).
@@ -64,6 +65,10 @@ public class PickupRequestRepository {
 
     /** 근처 보호자 중 도보·차량 시간을 Tmap으로 계산할 인원 (가까운 순). 호출 한도 때문에 제한 */
     public static final int NEARBY_ROUTE_LIMIT = 5;
+
+
+    /** 도우미별 "오늘 맡은 대리 하원" 표시 문서 (helper_locks/{uid}_{yyyyMMdd}) */
+    private static final String HELPER_LOCKS = "helper_locks";
 
     /** 요청 중인데 시간이 지나 만료돼야 하는 요청인지 (서버가 처리하기 전 몇 분 사이용) */
     public static boolean isRequestTimedOut(DailyPickup p) {
@@ -467,8 +472,11 @@ public class PickupRequestRepository {
 
     public Task<Void> acceptRequest(String pickupId, String myUid) {
         DocumentReference ref = pickupRef(pickupId);
+        // 도우미별 "오늘 맡은 대리 하원" 표시. 동시에 두 요청을 수락해도 한 건만 성공하게 트랜잭션에서 같이 읽고 쓴다
+        String dateCompact = pickupId.substring(pickupId.lastIndexOf('_') + 1);
+        DocumentReference lockRef = db.collection(HELPER_LOCKS).document(myUid + "_" + dateCompact);
 
-        // 같은 날 내가 맡은 하원들 (대리 하원은 한 번에 한 곳만 맡을 수 있는지 확인용)
+        // 같은 날 내가 맡은 하원들 (표시 문서가 없던 예전 데이터까지 확인)
         Task<QuerySnapshot> mySameDay = ref.get().onSuccessTask(snap -> {
             String date = snap.getString("pickup_date");
             return db.collection(FirestorePaths.DAILY_PICKUPS)
@@ -481,22 +489,33 @@ public class PickupRequestRepository {
                 .onSuccessTask(res -> db.<AcceptResult>runTransaction(tx -> {
                     QuerySnapshot targetsSnap = (QuerySnapshot) res.get(0);
                     QuerySnapshot sameDay = (QuerySnapshot) res.get(1);
+
+                    // ── 읽기 ──
                     DailyPickup p = tx.get(ref).toObject(DailyPickup.class);
                     Map<String, PickupTarget> targets = readTargets(tx, targetsSnap);
 
-                    // 같은 날 이미 맡은(수락 20, 귀가 전) 다른 대리 하원이 있으면 수락 불가
-                    for (QueryDocumentSnapshot doc : sameDay) {
-                        if (doc.getId().equals(pickupId)) continue;
-                        DailyPickup other = tx.get(doc.getReference()).toObject(DailyPickup.class);
-                        if (other != null && other.request_status != null
-                                && other.request_status == PickupStatus.REQUEST_ACCEPTED
-                                && other.status != PickupStatus.ARRIVED_HOME
-                                && other.status != PickupStatus.ABSENT) {
+                    // 1) 표시 문서가 가리키는 대리 하원이 아직 진행 중이면 수락 불가
+                    DocumentSnapshot lock = tx.get(lockRef);
+                    String lockedId = lock.exists() ? lock.getString("pickup_id") : null;
+                    if (lockedId != null && !lockedId.equals(pickupId)) {
+                        DailyPickup locked = tx.get(pickupRef(lockedId)).toObject(DailyPickup.class);
+                        if (isActiveProxyOf(locked, myUid)) {
                             throw new FirebaseFirestoreException(
                                     "이미 같은 날 맡은 대리 하원이 있어요. 대리 하원은 한 번에 한 곳만 맡을 수 있어요",
                                     FirebaseFirestoreException.Code.FAILED_PRECONDITION);
                         }
                     }
+                    // 2) 같은 날 내가 맡은 다른 하원 중 진행 중인 대리 하원이 있으면 수락 불가
+                    for (QueryDocumentSnapshot doc : sameDay) {
+                        if (doc.getId().equals(pickupId)) continue;
+                        DailyPickup other = tx.get(doc.getReference()).toObject(DailyPickup.class);
+                        if (isActiveProxyOf(other, myUid)) {
+                            throw new FirebaseFirestoreException(
+                                    "이미 같은 날 맡은 대리 하원이 있어요. 대리 하원은 한 번에 한 곳만 맡을 수 있어요",
+                                    FirebaseFirestoreException.Code.FAILED_PRECONDITION);
+                        }
+                    }
+
                     if (p == null || p.request_status == null
                             || p.request_status != PickupStatus.REQUEST_PENDING) {
                         throw new FirebaseFirestoreException("이미 마감된 요청이에요",
@@ -521,6 +540,7 @@ public class PickupRequestRepository {
                     // 요청한 보호자 (예전 문서처럼 비어 있으면 원래 담당자)
                     String requester = p.requested_by != null ? p.requested_by : original;
 
+                    // ── 쓰기 ──
                     tx.update(ref,
                             "original_guardian_id", original,
                             "guardian_id", myUid,
@@ -536,6 +556,12 @@ public class PickupRequestRepository {
                                     "responded_at", FieldValue.serverTimestamp());
                         }
                     }
+                    Map<String, Object> lockData = new HashMap<>();
+                    lockData.put("user_id", myUid);
+                    lockData.put("pickup_id", pickupId);
+                    lockData.put("pickup_date", p.pickup_date);
+                    lockData.put("updated_at", FieldValue.serverTimestamp());
+                    tx.set(lockRef, lockData);
 
                     AcceptResult result = new AcceptResult();
                     result.requester = requester;
@@ -559,6 +585,12 @@ public class PickupRequestRepository {
                 });
     }
 
+    /** 내가 도우미로 맡아 아직 진행 중인 대리 하원인지 (수락 20, 귀가·결석 전) */
+    private static boolean isActiveProxyOf(DailyPickup p, String myUid) {
+        return p != null && myUid.equals(p.guardian_id)
+                && p.request_status != null && p.request_status == PickupStatus.REQUEST_ACCEPTED
+                && p.status != PickupStatus.ARRIVED_HOME && p.status != PickupStatus.ABSENT;
+    }
     // ── 5. 하원 요청 거절 ─────────────────────────────
 
     /** 요청 중(10)이고 내 응답이 대기(0)일 때만 내 response 2, responded_at 을 저장한다. */
