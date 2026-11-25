@@ -25,7 +25,6 @@ import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.auth.PhoneAuthCredential;
 import com.google.firebase.auth.PhoneAuthOptions;
 import com.google.firebase.auth.PhoneAuthProvider;
-import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.WriteBatch;
 
@@ -236,18 +235,6 @@ public class AuthRepository {
             String uid,
             User user,
             UserPrivate userPrivate) {
-        return saveUserInfo(uid, user, userPrivate, null, null);
-    }
-
-    // 회원정보 + (보호자면) 아이 1명을 한 번에 저장
-    // users/{uid}, users/{uid}/private/info, children/{childId}
-    // 아이는 원 미가입(status 3)으로 만든다. 원 가입은 나중에 ChildRepository.requestEnrollment()
-    public Task<Void> saveUserInfo(
-            String uid,
-            User user,
-            UserPrivate userPrivate,
-            Child child,
-            String relation) {
 
         FirebaseUser currentUser = firebaseAuth.getCurrentUser();
 
@@ -272,18 +259,6 @@ public class AuthRepository {
         // Firestore에 저장하기 전 역할 상수와 일치하는지 확인
         if (!isValidUserRole(user.role)) {
             return error("올바른 사용자 역할을 선택해주세요.");
-        }
-
-        // 아이는 보호자만 함께 저장할 수 있다
-        if (child != null) {
-            if (!UserRole.PARENT.name().equals(user.role)) {
-                return error("보호자 계정만 아이를 등록할 수 있습니다.");
-            }
-            try {
-                ChildRepository.validateNewChild(child, relation);
-            } catch (IllegalArgumentException e) {
-                return Tasks.forException(e);
-            }
         }
 
         if (user.user_id != null
@@ -356,16 +331,6 @@ public class AuthRepository {
                 userPrivate
         );
 
-        // 보호자 회원가입: 아이 1명도 같은 batch로 저장 (회원정보와 아이가 함께 저장되거나 함께 실패)
-        if (child != null) {
-            DocumentReference childRef =
-                    db.collection(FirestorePaths.CHILDREN).document();
-            batch.set(
-                    childRef,
-                    ChildRepository.newChildData(uid, child, relation)
-            );
-        }
-
         return batch.commit();
     }
 
@@ -390,6 +355,7 @@ public class AuthRepository {
     // 2. 이메일·비밀번호 계정 생성
     // 3. 휴대폰 인증 정보 연결
     // 4. Firestore 회원정보 및 약관 동의 일괄 저장
+    // 5. (보호자) 아이 1명 등록 - 서버 registerChild, 원 미가입(3) 상태
     //
     // 연결 실패 시 새 계정 삭제 시도
     // Firestore 저장 실패 시 계정은 유지하여 재시도 가능
@@ -405,9 +371,13 @@ public class AuthRepository {
                 user, userPrivate, null, null, false);
     }
 
-    // 회의 결정: 보호자 회원가입 = 회원정보 + 아이 1명을 한 번에 저장 (원 가입은 별도)
-    // child: 이름·생년월일·성별, relation: 아이와의 관계 (예: "MOTHER")
-    // 보호자는 child 필수, 교사는 child·relation을 null로 넘긴다
+    // 회의 결정: 보호자 회원가입 = 회원정보 + 아이 1명 등록 (원 가입은 별도)
+    // child: 이름·생년월일(yyyy-MM-dd)·성별(M/F, 선택), relation: 아이와의 관계 (예: "Mother")
+    // 보호자는 child 필수, 교사는 5인자 버전을 쓴다
+    //
+    // 아이 생성은 보안 규칙상 서버(registerChild)에서만 가능해서 회원정보 저장 뒤에 따로 호출한다.
+    // 아이 등록만 실패하면 SignupChildException이 나고, 계정·회원정보는 그대로 남는다.
+    // → retrySignupChild(child, relation)로 아이 등록만 다시 시도 (여러 번 불러도 아이는 1명만 생긴다)
     public Task<Void> registerWithVerifiedPhone(
             String email,
             String password,
@@ -583,9 +553,7 @@ public class AuthRepository {
                                 return saveUserInfo(
                                         createdUser.getUid(),
                                         user,
-                                        userPrivate,
-                                        child,
-                                        relation
+                                        userPrivate
                                 ).continueWithTask(saveTask -> {
 
                                     if (!saveTask.isSuccessful()) {
@@ -602,7 +570,13 @@ public class AuthRepository {
 
                                     // 계정 및 개인정보 저장 성공 후에만 푸시 토큰 등록
                                     registerPushTokenBestEffort(createdUser.getUid());
-                                    return Tasks.forResult(null);
+
+                                    if (child == null) {
+                                        return Tasks.<Void>forResult(null);
+                                    }
+
+                                    // 5. 보호자: 아이 1명 등록 (서버)
+                                    return registerSignupChild(child, relation);
                                 });
                             });
                 });
@@ -655,7 +629,8 @@ public class AuthRepository {
         return retrySaveCurrentUserInfo(user, userPrivate, null, null);
     }
 
-    // 보호자 회원가입(아이 포함) 저장이 실패했을 때의 재시도. 아이도 같이 넘긴다
+    // 보호자 회원가입에서 회원정보 저장이 실패했을 때의 재시도. 아이도 같이 넘긴다
+    // (회원정보는 저장됐고 아이 등록만 실패한 경우에는 retrySignupChild를 쓴다)
     public Task<Void> retrySaveCurrentUserInfo(
             User user,
             UserPrivate userPrivate,
@@ -691,12 +666,56 @@ public class AuthRepository {
         return saveUserInfo(
                 currentUser.getUid(),
                 user,
-                userPrivate,
-                child,
-                relation
-        ).addOnSuccessListener(unused ->
-                registerPushTokenBestEffort(currentUser.getUid())
-        );
+                userPrivate
+        ).onSuccessTask(unused -> {
+            registerPushTokenBestEffort(currentUser.getUid());
+
+            if (child == null) {
+                return Tasks.<Void>forResult(null);
+            }
+
+            return registerSignupChild(child, relation);
+        });
+    }
+
+    // 회원정보는 저장됐는데 아이 등록만 실패했을 때(SignupChildException) 아이 등록만 재시도
+    public Task<Void> retrySignupChild(Child child, String relation) {
+        if (firebaseAuth.getCurrentUser() == null) {
+            return error("로그인이 필요합니다.");
+        }
+
+        try {
+            ChildRepository.validateNewChild(child, relation);
+        } catch (IllegalArgumentException e) {
+            return Tasks.forException(e);
+        }
+
+        return registerSignupChild(child, relation);
+    }
+
+    // 회원가입 아이 등록 (서버 registerChild)
+    // 요청 ID가 "signup"으로 고정이라 여러 번 불러도 아이는 1명만 생긴다
+    private Task<Void> registerSignupChild(Child child, String relation) {
+        return new ChildRepository()
+                .addChild(child, relation, ChildRepository.SIGNUP_REQUEST_ID)
+                .continueWithTask(task -> {
+                    if (!task.isSuccessful()) {
+                        return Tasks.forException(
+                                new SignupChildException(task.getException())
+                        );
+                    }
+
+                    return Tasks.<Void>forResult(null);
+                });
+    }
+
+    // 회원가입에서 계정·회원정보는 저장됐고 아이 등록만 실패한 경우
+    // 화면에서는 이 예외일 때 retrySignupChild(child, relation)를 부른다
+    public static class SignupChildException extends IllegalStateException {
+        public SignupChildException(Throwable cause) {
+            super("회원정보는 저장됐지만 아이 등록에 실패했습니다. " +
+                    "아이 등록을 다시 시도해주세요.", cause);
+        }
     }
 
     // A2. 휴대폰 인증번호 발송
