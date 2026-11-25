@@ -1,7 +1,6 @@
 package com.example.naga.data.kindergarten;
 
 import com.example.naga.data.common.FirestorePaths;
-import com.example.naga.data.common.model.Kindergarten;
 import com.example.naga.data.common.model.TeacherRequest;
 import com.example.naga.data.common.model.User;
 import com.example.naga.data.common.model.UserRole;
@@ -16,8 +15,8 @@ import com.google.firebase.firestore.FieldValue;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.FirebaseFirestoreException;
 import com.google.firebase.firestore.QueryDocumentSnapshot;
+import com.google.firebase.functions.FirebaseFunctions;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,39 +44,35 @@ public class TeacherEnrollmentRepository {
 
     private final FirebaseAuth auth;
     private final FirebaseFirestore db;
-    private final KindergartenRepository kindergartenRepository;
+    private final FirebaseFunctions functions;
 
     public TeacherEnrollmentRepository() {
         auth = FirebaseAuth.getInstance();
         db = FirebaseFirestore.getInstance();
-        kindergartenRepository = new KindergartenRepository();
+        functions = FirebaseFunctions.getInstance(
+                "asia-northeast3"
+        );
     }
 
     private DocumentReference userRef(String uid) {
-        return db.collection(FirestorePaths.USERS).document(uid);
+        return db.collection(FirestorePaths.USERS)
+                .document(uid);
     }
 
-    private DocumentReference kindergartenRef(String kgId) {
-        return db.collection(FirestorePaths.KINDERGARTENS)
-                .document(kgId);
-    }
+    private DocumentReference requestRef(
+            String kgId,
+            String uid) {
 
-    private DocumentReference requestRef(String kgId, String uid) {
         return FirestorePaths.teacherRequest(db, kgId, uid);
     }
 
     /**
      * 초대코드 확인 후 교사 원 가입 신청.
      *
-     * 신청 시:
-     * user_id = 신청자 UID
-     * status = 0
-     * requested_at = 서버 시각
+     * 초대코드 검증 및 가입 신청 문서 생성은
+     * Cloud Functions에서 처리한다.
      *
      * 원 가입 승인이 완료되기 전까지 users.kg_id는 유지한다.
-     *
-     * 이미 승인 대기 또는 승인 상태인 신청은 중복 생성하지 않는다.
-     * 이전 신청이 거절된 경우에는 다시 신청할 수 있다.
      */
     public Task<Void> requestJoinByInviteCode(String inviteCode) {
 
@@ -91,95 +86,21 @@ public class TeacherEnrollmentRepository {
             return error("초대코드를 입력해주세요.");
         }
 
-        String uid = currentUser.getUid();
         String code = inviteCode.trim();
 
-        return kindergartenRepository
-                .getKindergartenByInviteCode(code)
-                .onSuccessTask(kindergarten -> {
+        if (!code.matches("[0-9]{6}")) {
+            return error("초대코드는 6자리 숫자여야 합니다.");
+        }
 
-                    String kgId = kindergarten.kg_id;
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("invite_code", code);
 
-                    if (isBlank(kgId)) {
-                        return error("원 ID를 확인할 수 없습니다.");
-                    }
-
-                    DocumentReference userDocument = userRef(uid);
-                    DocumentReference kgDocument = kindergartenRef(kgId);
-                    DocumentReference requestDocument = requestRef(kgId, uid);
-
-                    return db.<Void>runTransaction(tx -> {
-
-                        DocumentSnapshot userSnapshot =
-                                tx.get(userDocument);
-
-                        DocumentSnapshot kgSnapshot =
-                                tx.get(kgDocument);
-
-                        DocumentSnapshot requestSnapshot =
-                                tx.get(requestDocument);
-
-                        User user = userSnapshot.toObject(User.class);
-                        Kindergarten currentKg =
-                                kgSnapshot.toObject(Kindergarten.class);
-
-                        if (user == null) {
-                            throw failure("회원정보가 없습니다.");
-                        }
-
-                        if (!UserRole.TEACHER.name().equals(user.role)) {
-                            throw failure("교사 계정만 원 가입을 신청할 수 있습니다.");
-                        }
-
-                        if (!isBlank(user.kg_id)) {
-                            throw failure("이미 소속된 원이 있습니다.");
-                        }
-
-                        if (currentKg == null
-                                || !code.equals(currentKg.invite_code)) {
-                            throw failure("초대코드가 유효하지 않습니다.");
-                        }
-
-                        if (currentKg.invite_code_expires_at != null
-                                && currentKg.invite_code_expires_at
-                                .toDate().getTime()
-                                <= System.currentTimeMillis()) {
-
-                            throw failure("만료된 초대코드입니다.");
-                        }
-
-                        if (requestSnapshot.exists()) {
-
-                            TeacherRequest existing =
-                                    requestSnapshot.toObject(
-                                            TeacherRequest.class);
-
-                            if (existing == null) {
-                                throw failure("기존 신청 정보를 확인할 수 없습니다.");
-                            }
-
-                            if (existing.status == PENDING) {
-                                throw failure("이미 가입 승인을 기다리고 있습니다.");
-                            }
-
-                            if (existing.status == APPROVED) {
-                                throw failure("이미 승인된 가입 신청입니다.");
-                            }
-                        }
-
-                        Map<String, Object> request = new LinkedHashMap<>();
-                        request.put("user_id", uid);
-                        request.put("status", PENDING);
-                        request.put("requested_at",
-                                FieldValue.serverTimestamp());
-                        request.put("decided_at", null);
-                        request.put("decided_by", null);
-
-                        tx.set(requestDocument, request);
-
-                        return null;
-                    });
-                });
+        return functions
+                .getHttpsCallable("requestTeacherEnrollment")
+                .call(data)
+                .onSuccessTask(result ->
+                        Tasks.<Void>forResult(null)
+                );
     }
 
     /**

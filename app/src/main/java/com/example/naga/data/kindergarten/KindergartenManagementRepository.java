@@ -15,8 +15,9 @@ import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.FirebaseFirestoreException;
 import com.google.firebase.firestore.GeoPoint;
+import com.google.firebase.functions.FirebaseFunctions;
 
-import java.security.SecureRandom;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
@@ -28,7 +29,7 @@ import java.util.Map;
  *
  * 원 생성:
  * 1. 교사 계정 확인
- * 2. 6자리 초대코드 생성 및 중복 조회
+ * 2. Cloud Functions에서 초대코드 후보 생성
  * 3. Firestore 트랜잭션에서 users.kg_id 재확인
  * 4. 원 생성과 users.kg_id 변경을 원자적으로 처리
  *
@@ -40,17 +41,16 @@ public class KindergartenManagementRepository {
     private static final long INVITE_VALIDITY_MS =
             7L * 24L * 60L * 60L * 1000L;
 
-    // 초대코드 충돌 시 최대 재시도 횟수
-    private static final int MAX_CODE_ATTEMPTS = 15;
-
     private final FirebaseAuth auth;
     private final FirebaseFirestore db;
-    private final SecureRandom secureRandom;
+    private final FirebaseFunctions functions;
 
     public KindergartenManagementRepository() {
         auth = FirebaseAuth.getInstance();
         db = FirebaseFirestore.getInstance();
-        secureRandom = new SecureRandom();
+        functions = FirebaseFunctions.getInstance(
+                "asia-northeast3"
+        );
     }
 
     private CollectionReference kindergartens() {
@@ -58,7 +58,8 @@ public class KindergartenManagementRepository {
     }
 
     private DocumentReference userRef(String uid) {
-        return db.collection(FirestorePaths.USERS).document(uid);
+        return db.collection(FirestorePaths.USERS)
+                .document(uid);
     }
 
     /**
@@ -118,7 +119,7 @@ public class KindergartenManagementRepository {
                         return error("이미 소속된 원이 있습니다.");
                     }
 
-                    return generateAvailableCode(MAX_CODE_ATTEMPTS)
+                    return generateAvailableCode()
                             .onSuccessTask(inviteCode ->
                                     saveNewKindergarten(
                                             uid,
@@ -134,18 +135,12 @@ public class KindergartenManagementRepository {
     /**
      * 원 생성 및 사용자 소속 연결.
      *
-     * 기존 WriteBatch 방식 대신 Firestore 트랜잭션 사용.
-     *
      * users/{uid}를 트랜잭션 안에서 읽고,
      * 교사 역할 및 기존 원 소속 여부를 확인한 뒤,
      * 다음 두 작업을 원자적으로 처리한다.
      *
      * - kindergartens/{kgId} 생성
      * - users/{uid}.kg_id 갱신
-     *
-     * 같은 사용자의 동시 생성 요청이 발생하면
-     * 사용자 문서의 변경을 감지해 트랜잭션이 재시도된다.
-     * 재시도 시 kg_id가 이미 설정되어 있으면 생성하지 않는다.
      */
     private Task<String> saveNewKindergarten(
             String uid,
@@ -155,14 +150,14 @@ public class KindergartenManagementRepository {
             String inviteCode) {
 
         // 문서 ID는 트랜잭션 실행 전에 생성한다.
-        // 트랜잭션이 재시도되어도 동일한 ID를 사용한다.
         DocumentReference kgRef = kindergartens().document();
         DocumentReference userDocument = userRef(uid);
 
         return db.runTransaction(tx -> {
 
-            // 모든 읽기 작업은 쓰기 작업보다 먼저 수행한다.
-            DocumentSnapshot userSnapshot = tx.get(userDocument);
+            // 읽기 작업
+            DocumentSnapshot userSnapshot =
+                    tx.get(userDocument);
 
             User user = userSnapshot.toObject(User.class);
 
@@ -253,15 +248,14 @@ public class KindergartenManagementRepository {
                                     return error("원 정보를 찾을 수 없습니다.");
                                 }
 
-                                return generateAvailableCode(
-                                        MAX_CODE_ATTEMPTS
-                                ).onSuccessTask(newCode ->
-                                        updateInviteCode(
-                                                kgId,
-                                                uid,
-                                                newCode
-                                        )
-                                );
+                                return generateAvailableCode()
+                                        .onSuccessTask(newCode ->
+                                                updateInviteCode(
+                                                        kgId,
+                                                        uid,
+                                                        newCode
+                                                )
+                                        );
                             });
                 });
     }
@@ -275,6 +269,7 @@ public class KindergartenManagementRepository {
             String newCode) {
 
         DocumentReference userDocument = userRef(uid);
+
         DocumentReference kgDocument =
                 kindergartens().document(kgId);
 
@@ -321,42 +316,43 @@ public class KindergartenManagementRepository {
     }
 
     /**
-     * 6자리 숫자 초대코드 생성.
+     * Cloud Functions에서 6자리 초대코드 후보를 생성한다.
      *
-     * 기존 원에서 사용하는 코드와 중복되는지 조회한다.
-     * 중복이 발견되면 새 코드를 생성한다.
-     *
-     * 주의:
-     * 조회 기반 중복 검사이므로 서로 다른 교사가
-     * 동시에 동일한 코드를 생성하는 경우까지
-     * 완전히 방지하지는 못한다.
+     * 기존 기관과의 중복 조회는 서버에서 처리한다.
+     * 후보 생성과 실제 저장은 별도의 작업이다.
      */
-    private Task<String> generateAvailableCode(
-            int attemptsRemaining) {
+    private Task<String> generateAvailableCode() {
 
-        if (attemptsRemaining <= 0) {
-            return error(
-                    "사용 가능한 초대코드를 생성하지 못했습니다. 다시 시도해주세요."
-            );
+        if (auth.getCurrentUser() == null) {
+            return error("로그인이 필요합니다.");
         }
 
-        String candidate = String.valueOf(
-                100000 + secureRandom.nextInt(900000)
-        );
+        return functions
+                .getHttpsCallable("generateKindergartenInviteCode")
+                .call(Collections.emptyMap())
+                .onSuccessTask(result -> {
 
-        return kindergartens()
-                .whereEqualTo("invite_code", candidate)
-                .limit(1)
-                .get()
-                .onSuccessTask(snapshot -> {
+                    Object data = result.getData();
 
-                    if (snapshot.isEmpty()) {
-                        return Tasks.forResult(candidate);
+                    if (!(data instanceof Map)) {
+                        return error("초대코드 생성 결과를 확인할 수 없습니다.");
                     }
 
-                    return generateAvailableCode(
-                            attemptsRemaining - 1
-                    );
+                    Map<?, ?> response = (Map<?, ?>) data;
+
+                    Object value = response.get("invite_code");
+
+                    if (!(value instanceof String)) {
+                        return error("초대코드를 생성하지 못했습니다.");
+                    }
+
+                    String code = (String) value;
+
+                    if (!code.matches("[0-9]{6}")) {
+                        return error("생성된 초대코드 형식이 올바르지 않습니다.");
+                    }
+
+                    return Tasks.forResult(code);
                 });
     }
 
