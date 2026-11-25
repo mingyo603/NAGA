@@ -518,6 +518,33 @@ service cloud.firestore {
         && request.time < data.requested_at + duration.value(1, 'h');
     }
 
+    // 한국 시간 기준 오늘부터 days 일 뒤 날짜 "yyyy-MM-dd"
+    function kstDatePlus(days) {
+      let t = request.time + duration.value(9 + days * 24, 'h');
+      return string(t.year())
+        + '-' + string(t.month() + 100)[1:3]
+        + '-' + string(t.day() + 100)[1:3];
+    }
+
+    // 요청할 수 있는 날짜인지 (오늘 ~ 7일 뒤)
+    function isRequestableDate(pickupDate) {
+      return pickupDate is string
+        && pickupDate >= kstDatePlus(0)
+        && pickupDate <= kstDatePlus(7);
+    }
+
+    // 하원 수락 잠금 문서 경로: {uid}_{yyyyMMdd}
+    function lockPath(uid, pickupDate) {
+      return /databases/$(database)/documents/helper_locks/$(uid + '_' + pickupDate.replace('-', ''));
+    }
+
+    // uid 가 도우미로 맡아 아직 진행 중인 대리 하원인지 (수락 20, 귀가·결석 전)
+    function isActiveProxyOf(data, uid) {
+      return data.get('guardian_id', null) == uid
+        && data.get('request_status', null) == 20
+        && !(data.get('status', 0) in [40, 90]);
+    }
+
     // 새 하원 문서: 아이 정보와 맞고, 대기 상태로만 생성
     function validNewPickup(pickupId) {
       let d = request.resource.data;
@@ -582,6 +609,7 @@ service cloud.firestore {
       return isGuardian(pickupChild(resource.data))
         && resource.data.status == 10
         && resource.data.get('request_status', null) != 20
+        && isRequestableDate(resource.data.pickup_date)
         && d.request_status == 10
         && d.requested_by == request.auth.uid
         && d.requested_at == request.time
@@ -592,6 +620,7 @@ service cloud.firestore {
     }
 
     // 요청 수락 (대상자 본인): 내 응답이 대기일 때만, 데려갈 사람을 나로
+    // 같은 날 잠금 문서도 이 하원으로 함께 써야 함 (잠금 규칙이 진행 중인 다른 대리 하원을 막음)
     function canAcceptRequest(pickupId) {
       let d = request.resource.data;
 
@@ -599,6 +628,9 @@ service cloud.firestore {
         && resource.data.status == 10
         && resource.data.get('request_status', null) == 10
         && requestNotTimedOut(resource.data)
+        && resource.data.pickup_date >= kstDatePlus(0)
+        && getAfter(lockPath(request.auth.uid, resource.data.pickup_date))
+          .data.pickup_id == pickupId
         && exists(targetPath(pickupId, request.auth.uid))
         && get(targetPath(pickupId, request.auth.uid)).data.response == 0
         && getAfter(targetPath(pickupId, request.auth.uid)).data.response == 1
@@ -611,10 +643,13 @@ service cloud.firestore {
     }
 
     // 요청 취소 (아이 보호자 또는 수락한 도우미): 대기 상태일 때 80
-    // 수락 후 취소하면 데려갈 사람을 아이 보호자로 되돌림
+    // - 요청 중(10) 취소: 데려갈 사람 그대로
+    // - 수락(20) 후 취소: 데려갈 사람을 원래 담당자(original_guardian_id)로 반드시 되돌림
+    //   (예전 문서처럼 original_guardian_id 가 없으면 아이 보호자 중 한 명)
     function canCancelRequest() {
       let d = request.resource.data;
       let child = pickupChild(resource.data);
+      let original = resource.data.get('original_guardian_id', null);
       let isHelper = isProxy(resource.data)
         && resource.data.guardian_id == request.auth.uid;
 
@@ -624,8 +659,9 @@ service cloud.firestore {
         && d.request_status == 80
         && onlyPickupKeys(['request_status', 'guardian_id'])
         && (
-          d.guardian_id == resource.data.guardian_id
-          || (isProxy(resource.data) && d.guardian_id in child.guardian_ids)
+          (!isProxy(resource.data) && d.guardian_id == resource.data.guardian_id)
+          || (isProxy(resource.data) && original != null && d.guardian_id == original)
+          || (isProxy(resource.data) && original == null && d.guardian_id in child.guardian_ids)
         );
     }
 
@@ -682,8 +718,15 @@ service cloud.firestore {
           || exists(targetPath(pickupId, request.auth.uid));
 
         // 요청 보내기 (보호자): 응답 대기로만, 나에게는 불가
+        // 대상자는 같은 기관 보호자, 하원은 대기 상태·요청 가능한 날짜(오늘 ~ 7일 뒤)
         allow create, update: if isGuardian(pickupChild(get(pickupPath(pickupId)).data))
           && uid != request.auth.uid
+          && exists(userPath(uid))
+          && get(userPath(uid)).data.get('role', '') == 'PARENT'
+          && get(userPath(uid)).data.get('kg_id', '')
+            == get(pickupPath(pickupId)).data.kg_id
+          && get(pickupPath(pickupId)).data.status == 10
+          && isRequestableDate(get(pickupPath(pickupId)).data.pickup_date)
           && request.resource.data.user_id == uid
           && request.resource.data.pickup_date
             == get(pickupPath(pickupId)).data.pickup_date
@@ -727,12 +770,13 @@ service cloud.firestore {
     // 대리 하원 도우미의 아이 정보 조회 (Part B)
     // 오늘 이 아이를 맡은 도우미는 위치 공유 대상(보호자)·취소 시 되돌릴 보호자를 알아야 함
     match /children/{childId} {
+      // 귀가 완료(40)·결석(90) 뒤에는 볼 수 없음
       allow get: if isSignedIn()
         && exists(pickupPath(childId + '_' + todayCompactKst()))
-        && get(pickupPath(childId + '_' + todayCompactKst()))
-          .data.get('request_status', null) == 20
-        && get(pickupPath(childId + '_' + todayCompactKst()))
-          .data.guardian_id == request.auth.uid;
+        && isActiveProxyOf(
+          get(pickupPath(childId + '_' + todayCompactKst())).data,
+          request.auth.uid
+        );
     }
 
     // 받은 하원 요청 목록 (컬렉션 그룹 조회, 본인 것만)
@@ -754,8 +798,23 @@ service cloud.firestore {
         ])
         && request.resource.data.user_id == request.auth.uid
         && request.resource.data.updated_at == request.time
-        && getAfter(pickupPath(request.resource.data.pickup_id))
-          .data.guardian_id == request.auth.uid;
+        // 가리키는 하원: 같은 날짜, 내가 맡은 대리 하원
+        && lockId == request.auth.uid + '_'
+          + getAfter(pickupPath(request.resource.data.pickup_id))
+            .data.pickup_date.replace('-', '')
+        && isActiveProxyOf(
+          getAfter(pickupPath(request.resource.data.pickup_id)).data,
+          request.auth.uid
+        )
+        // 이미 다른 진행 중인 대리 하원을 잠그고 있으면 바꿀 수 없음 (한 번에 한 곳만)
+        && (
+          resource == null
+          || resource.data.pickup_id == request.resource.data.pickup_id
+          || !isActiveProxyOf(
+            get(pickupPath(resource.data.pickup_id)).data,
+            request.auth.uid
+          )
+        );
 
       allow delete: if false;
     }
@@ -788,6 +847,55 @@ service cloud.firestore {
         function kstYearMonth() {
           let t = request.time + duration.value(9, 'h');
           return string(t.year()) + '-' + string(t.month() + 100)[1:3];
+        }
+
+        // 시각 → 한국 시간 yyyyMM
+        function compactMonthOf(ts) {
+          let t = ts + duration.value(9, 'h');
+          return string(t.year()) + string(t.month() + 100)[1:3];
+        }
+
+        // 채팅 목록 미리보기 (ChatRepository.preview 와 같게: 50자 넘으면 앞 50자 + …)
+        function previewOf(text) {
+          return text.size() > 50 ? text[0:50] + '…' : text;
+        }
+
+        // 하원 관계자: 데려갈 사람·원래 담당자·요청한 보호자·요청 대상자·아이 보호자·담당 교사
+        function isPickupParty(pickupId, p, uid) {
+          return uid == p.get('guardian_id', null)
+            || uid == p.get('original_guardian_id', null)
+            || uid == p.get('requested_by', null)
+            || exists(targetPath(pickupId, uid))
+            || uid in get(childPath(p.child_id)).data.get('guardian_ids', [])
+            || (
+              exists(classPath(p.kg_id, p.class_id))
+              && uid == get(classPath(p.kg_id, p.class_id)).data.get('teacher_id', null)
+            );
+        }
+
+        // 알림이 실제 채팅방·하원과 관계있는지: 보내는 사람과 받는 사람 모두 관계자여야 함
+        function validNotiRef(toUid) {
+          let d = request.resource.data;
+
+          return (
+              d.noti_type == 'CHAT'
+              && d.get('ref_type', null) == 'CHAT_ROOM'
+              && d.get('ref_id', null) is string
+              && exists(chatRoomPath(d.ref_id))
+              && request.auth.uid in get(chatRoomPath(d.ref_id)).data.participants
+              && toUid in get(chatRoomPath(d.ref_id)).data.participants
+            )
+            || (
+              d.noti_type in [
+                'PICKUP_REQUEST', 'PICKUP_ACCEPTED', 'PICKUP_CANCELED',
+                'HANDOVER', 'PICKUP_GUARDIAN_CHANGED'
+              ]
+              && d.get('ref_type', null) == 'PICKUP'
+              && d.get('ref_id', null) is string
+              && exists(pickupPath(d.ref_id))
+              && isPickupParty(d.ref_id, get(pickupPath(d.ref_id)).data, request.auth.uid)
+              && isPickupParty(d.ref_id, get(pickupPath(d.ref_id)).data, toUid)
+            );
         }
 
         // 채팅방: 문서 ID = 두 사람 UID를 사전순으로 이은 것 (a_b)
@@ -837,6 +945,11 @@ service cloud.firestore {
                 && existsAfter(messagePath(roomId, request.resource.data.last_msg_id))
                 && getAfter(messagePath(roomId, request.resource.data.last_msg_id))
                   .data.sender_id == request.auth.uid
+                // 미리보기 = 새 메시지 내용 (50자 넘으면 앞 50자 + …)
+                && request.resource.data.last_msg == previewOf(
+                  getAfter(messagePath(roomId, request.resource.data.last_msg_id))
+                    .data.content
+                )
               )
             );
 
@@ -865,7 +978,8 @@ service cloud.firestore {
           }
         }
 
-        // 알림 보내기: 같은 기관 사람에게만, 안 읽음 상태로만
+        // 알림 보내기: 같은 기관 사람에게만, 안 읽음 상태로만,
+        // 실제 채팅방·하원의 관계자끼리만 (가입 요청 JOIN_REQUEST 는 서버 전용)
         // (읽음 처리는 위 users 블록의 notifications 규칙)
         match /users/{uid}/notifications/{notiId} {
           allow create: if isSameKgUser(uid)
@@ -873,15 +987,10 @@ service cloud.firestore {
               'noti_id', 'noti_type', 'title', 'body',
               'ref_type', 'ref_id', 'is_read', 'created_at'
             ])
-            && request.resource.data.noti_type in [
-              'PICKUP_REQUEST', 'PICKUP_ACCEPTED', 'PICKUP_CANCELED',
-                        'HANDOVER', 'CHAT', 'PICKUP_GUARDIAN_CHANGED'
-            ]
+            && validNotiRef(uid)
             && request.resource.data.title is string
             && request.resource.data.title.size() > 0
             && request.resource.data.title.size() <= 128
-            && request.resource.data.get('ref_type', null)
-              in [null, 'PICKUP', 'CHAT_ROOM', 'CHILD']
             && request.resource.data.is_read == false
             && request.resource.data.created_at == request.time;
         }
@@ -895,7 +1004,8 @@ service cloud.firestore {
         }
 
         // 명예의 전당 기록 검사: 이번 달 내 문서에,
-        // 내가 데려다준(귀가 완료) 대리 하원 한 건만큼만 (+1회, +1점)
+        // 내가 이번 달에 데려다준(귀가 완료) 대리 하원 한 건만큼만 (+1회, +1점)
+        // 기존 기록은 그대로 두고, 같은 하원 건이 두 번 들어갈 수 없음
         function validHelpRecord(kgId) {
           let d = request.resource.data;
           let oldCount = resource == null ? 0 : resource.data.get('help_count', 0);
@@ -908,6 +1018,8 @@ service cloud.firestore {
             ])
             && d.user_id == request.auth.uid
             && d.year_month == kstYearMonth()
+            && d.pickup_ids.hasAll(oldIds)
+            && d.pickup_ids.toSet().size() == d.pickup_ids.size()
             && d.pickup_ids.size() == oldIds.size() + 1
             && added.size() == 1
             && d.help_count == oldCount + 1
@@ -915,7 +1027,9 @@ service cloud.firestore {
             && get(pickupPath(added[0])).data.kg_id == kgId
             && get(pickupPath(added[0])).data.guardian_id == request.auth.uid
             && get(pickupPath(added[0])).data.get('request_status', null) == 20
-            && get(pickupPath(added[0])).data.status == 40;
+            && get(pickupPath(added[0])).data.status == 40
+            && compactMonthOf(get(pickupPath(added[0])).data.arrived_home_at)
+              == kstCompactMonth();
         }
 
         // 명예의 전당 통계: 같은 기관만 보기, 기록은 위 검사를 통과할 때만
@@ -945,6 +1059,9 @@ service cloud.firestore {
         ])
         && request.resource.data.geo is latlng
         && request.resource.data.viewer_ids is list
+        // 볼 수 있는 사람 수 제한 (아이 보호자 + 담당 교사 몇 명 수준)
+        // 정확한 대상 검증은 규칙으로 계산할 수 없어 서버 이전 시 보완
+        && request.resource.data.viewer_ids.size() <= 20
         && request.resource.data.travel_mode in ['WALK', 'CAR'];
 
       // 귀가 완료 시 본인만
