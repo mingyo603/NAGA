@@ -40,8 +40,9 @@ public class ChatRoom {
         return !last_msg_id.equals(myLastRead);
     }
 
-    /** 상대방 UID. (get으로 시작하지 않아서 Firestore에 저장되지 않음) */
+    /** 상대방 UID. 내가 이 방 참여자가 아니면 null. (get으로 시작하지 않아서 Firestore에 저장되지 않음) */
     public String otherUid(String myUid) {
+        if (participants == null || myUid == null || !participants.contains(myUid)) return null;
         for (String uid : participants) {
             if (!uid.equals(myUid)) return uid;
         }

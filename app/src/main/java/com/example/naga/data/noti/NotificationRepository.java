@@ -6,6 +6,7 @@ import com.example.naga.data.common.model.Notification;
 import com.example.naga.data.common.model.UserPrivate;
 import com.example.naga.data.common.repository.DataListener;
 import com.google.android.gms.tasks.Task;
+import com.google.firebase.Timestamp;
 import com.google.firebase.firestore.DocumentChange;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
@@ -22,6 +23,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -112,25 +114,47 @@ public class NotificationRepository {
     /**
      * 구독을 시작한 뒤에 새로 들어온 알림 중, 내 설정에서 켜진 종류만 넘겨준다.
      * 앱이 켜져 있는 동안 공통 팝업(배너)을 띄울 때 쓴다. (로그인 후 한 번 등록, 로그아웃 때 remove)
-     * 서버에서 처음 받은 목록을 "원래 있던 알림"으로 기억해 두고, 그 뒤에 추가된 것만 팝업한다.
-     * (캐시 결과는 서버보다 늦게 반영될 수 있어서 기준으로 쓰지 않음)
+     * - 서버에서 알림 설정을 받은 뒤에야 알림 구독을 시작한다. (설정 전에 온 알림이 기본값으로 팝업되지 않게)
+     * - 서버에서 처음 받은 알림 목록을 "원래 있던 알림"으로 기억하고, 그보다 나중에 생긴 알림만 팝업한다.
      */
     public ListenerRegistration listenNewForPopup(String uid, DataListener<Notification> listener) {
         final AtomicReference<Map<String, Boolean>> settings = new AtomicReference<>(null);
+        final AtomicReference<ListenerRegistration> notiReg = new AtomicReference<>(null);
+        final AtomicBoolean removed = new AtomicBoolean(false);
 
         ListenerRegistration settingsReg = FirestorePaths.privateInfo(db, uid)
-                .addSnapshotListener((snap, e) -> {
-                    if (e != null || snap == null || !snap.exists()) return;
-                    UserPrivate info = snap.toObject(UserPrivate.class);
-                    if (info != null) {
-                        settings.set(info.notification_settings);
+                .addSnapshotListener(MetadataChanges.INCLUDE, (snap, e) -> {
+                    if (e != null) {
+                        listener.onError(e);
+                        return;
+                    }
+                    if (snap == null || snap.getMetadata().isFromCache()) return;   // 서버 값을 기다림
+
+                    UserPrivate info = snap.exists() ? snap.toObject(UserPrivate.class) : null;
+                    settings.set(info == null ? null : info.notification_settings);
+
+                    if (notiReg.get() == null && !removed.get()) {
+                        notiReg.set(listenAddedForPopup(uid, settings, listener));
                     }
                 });
 
+        return () -> {
+            removed.set(true);
+            settingsReg.remove();
+            ListenerRegistration r = notiReg.get();
+            if (r != null) r.remove();
+        };
+    }
+
+    /** 알림 목록을 구독하면서, 기준 시점 이후 새로 생긴 알림만 골라 팝업 대상으로 넘긴다 */
+    private ListenerRegistration listenAddedForPopup(String uid,
+                                                     AtomicReference<Map<String, Boolean>> settings,
+                                                     DataListener<Notification> listener) {
         final Set<String> seen = new HashSet<>();
         final boolean[] ready = {false};
+        final Timestamp[] newestAtStart = {null};
 
-        ListenerRegistration notiReg = FirestorePaths.notifications(db, uid)
+        return FirestorePaths.notifications(db, uid)
                 .orderBy("created_at", Query.Direction.DESCENDING)
                 .limit(10)
                 .addSnapshotListener(MetadataChanges.INCLUDE, (snap, e) -> {
@@ -144,26 +168,33 @@ public class NotificationRepository {
                         if (snap.getMetadata().isFromCache()) return;   // 서버 기준 첫 목록을 기다림
                         for (QueryDocumentSnapshot doc : snap) {
                             seen.add(doc.getId());                      // 원래 있던 알림
+                            Timestamp t = doc.getTimestamp("created_at");
+                            if (t != null && (newestAtStart[0] == null || t.compareTo(newestAtStart[0]) > 0)) {
+                                newestAtStart[0] = t;
+                            }
                         }
                         ready[0] = true;
                         return;
                     }
 
-                    for (DocumentChange change : snap.getDocumentChanges()) {
-                        if (change.getType() != DocumentChange.Type.ADDED) continue;
-                        if (!seen.add(change.getDocument().getId())) continue;   // 이미 본 알림
-                        Notification n = change.getDocument().toObject(Notification.class,
-                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE);
+                    // 메타데이터만 바뀐 변경도 받는다: 이 기기에서 쓴 알림은 처음에 "서버 저장 전"(시각이 이 기기 시계 추정값)으로 오고,
+                    // 서버에 저장되면 같은 문서가 MODIFIED로 한 번 더 온다. 그때 서버 시각으로 판단한다.
+                    for (DocumentChange change : snap.getDocumentChanges(MetadataChanges.INCLUDE)) {
+                        if (change.getType() == DocumentChange.Type.REMOVED) continue;
+                        DocumentSnapshot doc = change.getDocument();
+                        // 서버 저장 전 문서는 기기 시계 기준이라 비교하면 틀릴 수 있음 → 서버 값이 올 때까지 판단 보류
+                        if (doc.getMetadata().hasPendingWrites()) continue;
+                        if (!seen.add(doc.getId())) continue;   // 이미 본 알림
+                        Notification n = doc.toObject(Notification.class);
+                        if (n == null) continue;
+                        // 최근 10개 범위에서 다른 알림이 빠지면 더 예전 알림이 들어올 수 있음 → 기준 시점 이전이면 무시
+                        if (newestAtStart[0] != null
+                                && (n.created_at == null || n.created_at.compareTo(newestAtStart[0]) <= 0)) continue;
                         if (!n.is_read && shouldPopup(settings.get(), n.noti_type)) {
                             listener.onChanged(n);
                         }
                     }
                 });
-
-        return () -> {
-            settingsReg.remove();
-            notiReg.remove();
-        };
     }
 
     // ── 내부 ────────────────────────────────────────

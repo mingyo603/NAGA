@@ -345,7 +345,7 @@ public class LocationRepository {
         if (!isProxy(p)) {
             return Tasks.forResult(null);
         }
-        return helperStatsRecorder.recordHelp(p.kg_id, myUid)
+        return helperStatsRecorder.recordHelp(p.kg_id, myUid, p.pickup_id)
                 .continueWith(t -> {
                     if (!t.isSuccessful()) {
                         Log.w(TAG, "명예의 전당 반영 실패: " + myUid, t.getException());

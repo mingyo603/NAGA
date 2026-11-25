@@ -30,6 +30,9 @@ public class FirestoreNotificationSender implements NotificationSender {
         if (toUid == null || toUid.isEmpty() || type == null || title == null || title.isEmpty()) {
             return Tasks.forException(new IllegalArgumentException("toUid, type, title은 비울 수 없어요"));
         }
+        if (refType != null && (refId == null || refId.trim().isEmpty())) {
+            return Tasks.forException(new IllegalArgumentException("refType이 있으면 refId도 필요해요 (알림을 눌렀을 때 이동할 대상)"));
+        }
         if (title.length() > TITLE_MAX) {
             title = title.substring(0, TITLE_MAX);
         }
