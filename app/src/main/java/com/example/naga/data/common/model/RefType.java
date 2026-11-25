@@ -4,5 +4,7 @@ package com.example.naga.data.common.model;
 public enum RefType {
     PICKUP,     // ref_id = daily_pickups 문서 ID
     CHAT_ROOM,  // ref_id = chat_rooms 문서 ID
-    CHILD       // ref_id = children 문서 ID
+    CHILD,      // ref_id = children 문서 ID
+    TEACHER_REQUEST   // ref_id = 신청한 교사 UID (교사 가입 신청 → 교사 가입 요청 목록)
+
 }

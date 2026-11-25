@@ -8,42 +8,45 @@ import com.example.naga.data.common.model.UserRole;
 
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
-import com.google.firebase.Timestamp;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.firestore.CollectionReference;
 import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.FirebaseFirestoreException;
+import com.google.firebase.functions.FirebaseFunctions;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Locale;
-import java.util.Date;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 public class KindergartenRepository {
 
     private final FirebaseAuth firebaseAuth;
     private final FirebaseFirestore db;
+    private final FirebaseFunctions functions;
 
     public KindergartenRepository() {
         firebaseAuth = FirebaseAuth.getInstance();
         db = FirebaseFirestore.getInstance();
+        functions = FirebaseFunctions.getInstance(
+                "asia-northeast3"
+        );
     }
 
-    // 로그인 여부 확인
     private boolean isLoggedIn() {
         return firebaseAuth.getCurrentUser() != null;
     }
 
-    // Firestore 기관 컬렉션
     private CollectionReference kindergartensCollection() {
         return db.collection(FirestorePaths.KINDERGARTENS);
     }
 
-    // 특정 기관의 반 컬렉션
     private CollectionReference classesCollection(String kgId) {
         return kindergartensCollection()
                 .document(kgId)
@@ -169,56 +172,116 @@ public class KindergartenRepository {
                 );
     }
 
-    // 초대 코드로 유치원 확인
-    public Task<Kindergarten> getKindergartenByInviteCode(
-            String inviteCode) {
+    // 서버에서 초대코드 검증
+    private Task<Map<?, ?>> verifyInviteCode(String inviteCode) {
 
         if (!isLoggedIn()) {
             return error("로그인이 필요합니다.");
         }
 
         if (isBlank(inviteCode)) {
-            return error("초대 코드를 입력해주세요.");
+            return error("초대코드를 입력해주세요.");
         }
 
-        return kindergartensCollection()
-                .whereEqualTo("invite_code", inviteCode.trim())
-                .limit(2)
-                .get()
-                .onSuccessTask(querySnapshot -> {
+        String code = inviteCode.trim();
 
-                    if (querySnapshot.isEmpty()) {
-                        return error("일치하는 유치원이 없습니다.");
+        if (!code.matches("[0-9]{6}")) {
+            return error("초대코드는 6자리 숫자여야 합니다.");
+        }
+
+        return functions
+                .getHttpsCallable("verifyKindergartenInviteCode")
+                .call(Collections.singletonMap("invite_code", code))
+                .onSuccessTask(result -> {
+
+                    Object data = result.getData();
+
+                    if (!(data instanceof Map)) {
+                        return error("기관 정보를 불러올 수 없습니다.");
                     }
 
-                    if (querySnapshot.size() > 1) {
-                        return error("중복된 초대 코드가 존재합니다.");
+                    Map<?, ?> response = (Map<?, ?>) data;
+
+                    Object kgId = response.get("kg_id");
+
+                    if (!(kgId instanceof String)
+                            || isBlank((String) kgId)) {
+
+                        return error("기관 ID를 확인할 수 없습니다.");
                     }
 
-                    Kindergarten kindergarten =
-                            querySnapshot.getDocuments()
-                                    .get(0)
-                                    .toObject(Kindergarten.class);
+                    return Tasks.<Map<?, ?>>forResult(response);
+                });
+    }
 
-                    if (kindergarten == null) {
-                        return error("유치원 정보를 불러올 수 없습니다.");
-                    }
+    // 초대코드로 유치원 확인
+    public Task<Kindergarten> getKindergartenByInviteCode(
+            String inviteCode) {
 
-                    Timestamp expiresAt =
-                            kindergarten.invite_code_expires_at;
+        return verifyInviteCode(inviteCode)
+                .onSuccessTask(data -> {
 
-                    if (expiresAt != null &&
-                            expiresAt.toDate().before(new Date())) {
+                    Kindergarten kindergarten = new Kindergarten();
 
-                        return error("만료된 초대 코드입니다.");
-                    }
+                    kindergarten.kg_id =
+                            (String) data.get("kg_id");
+
+                    kindergarten.name =
+                            stringValue(data.get("name"));
+
+                    kindergarten.address =
+                            stringValue(data.get("address"));
 
                     return Tasks.forResult(kindergarten);
                 });
     }
 
-    // 반 만들기 (교사)
-    // kindergartens/{kgId}/classes/{classId}
+    // 가입 전 초대코드를 이용한 반 목록 조회
+    public Task<List<KindergartenClass>> getClassesByInviteCode(
+            String inviteCode) {
+
+        return verifyInviteCode(inviteCode)
+                .onSuccessTask(data -> {
+
+                    Object classes = data.get("classes");
+
+                    if (!(classes instanceof List)) {
+                        return error("반 목록을 불러올 수 없습니다.");
+                    }
+
+                    List<KindergartenClass> result =
+                            new ArrayList<>();
+
+                    for (Object item : (List<?>) classes) {
+
+                        if (!(item instanceof Map)) {
+                            continue;
+                        }
+
+                        Map<?, ?> classData = (Map<?, ?>) item;
+
+                        String classId =
+                                stringValue(classData.get("class_id"));
+
+                        if (isBlank(classId)) {
+                            continue;
+                        }
+
+                        KindergartenClass kindergartenClass =
+                                new KindergartenClass();
+
+                        kindergartenClass.class_id = classId;
+                        kindergartenClass.name =
+                                stringValue(classData.get("name"));
+
+                        result.add(kindergartenClass);
+                    }
+
+                    return Tasks.forResult(result);
+                });
+    }
+
+    // 반 만들기
     public Task<String> createClass(String kgId, String className) {
 
         FirebaseUser currentUser = firebaseAuth.getCurrentUser();
@@ -245,26 +308,25 @@ public class KindergartenRepository {
         DocumentReference kgRef =
                 kindergartensCollection().document(trimmedKgId);
 
-        // 신규 반은 정규화된 이름으로 결정적인 문서 ID를 사용한다.
-        // 같은 원에서 동시에 생성해도 트랜잭션이 하나만 성공하도록 한다.
         String classDocumentId = classIdForName(trimmedName);
+
         DocumentReference classRef =
                 classesCollection(trimmedKgId).document(classDocumentId);
 
-        // 과거 자동 생성 ID로 저장한 반과의 중복도 사전에 확인한다.
-        // 이 조회만으로 동시 요청을 차단할 수는 없으므로,
-        // 신규 반은 아래의 결정적 ID와 트랜잭션으로 별도 보호한다.
         return classesCollection(trimmedKgId)
                 .whereEqualTo("name", trimmedName)
                 .limit(1)
                 .get()
                 .onSuccessTask(existing -> {
+
                     if (!existing.isEmpty()) {
                         return error("같은 이름의 반이 이미 존재합니다.");
                     }
 
                     return db.runTransaction(transaction -> {
-                        User user = transaction.get(userRef).toObject(User.class);
+
+                        User user =
+                                transaction.get(userRef).toObject(User.class);
 
                         if (user == null) {
                             throw new FirebaseFirestoreException(
@@ -303,40 +365,52 @@ public class KindergartenRepository {
 
                         KindergartenClass kindergartenClass =
                                 new KindergartenClass();
+
                         kindergartenClass.name = trimmedName;
                         kindergartenClass.teacher_id = uid;
+
                         transaction.set(classRef, kindergartenClass);
+
                         return classRef.getId();
                     });
                 });
     }
 
-    // Firestore 문서 ID는 반 이름의 SHA-256 해시로 결정한다.
-    // 새 반의 동시 생성 요청이 같은 문서에 충돌하도록 하기 위함이다.
+    // 반 이름을 기반으로 결정적인 문서 ID 생성
     private static String classIdForName(String name) {
+
         try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+
+            MessageDigest digest =
+                    MessageDigest.getInstance("SHA-256");
+
             byte[] bytes = digest.digest(
-                    name.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8)
+                    name.toLowerCase(Locale.ROOT)
+                            .getBytes(StandardCharsets.UTF_8)
             );
+
             StringBuilder id = new StringBuilder("class_name_");
+
             for (byte b : bytes) {
                 id.append(Character.forDigit((b >>> 4) & 0xF, 16));
                 id.append(Character.forDigit(b & 0xF, 16));
             }
+
             return id.toString();
+
         } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256을 사용할 수 없습니다.", e);
+
+            throw new IllegalStateException(
+                    "SHA-256을 사용할 수 없습니다.", e
+            );
         }
     }
 
     // 우리 원 교사 목록 조회
-    // users 중 kg_id가 일치하고 role이 TEACHER인 사용자
+    // 서버에서 소속과 역할을 검증하고 필요한 정보만 반환한다.
     public Task<List<User>> getTeachers(String kgId) {
 
-        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
-
-        if (currentUser == null) {
+        if (!isLoggedIn()) {
             return error("로그인이 필요합니다.");
         }
 
@@ -344,49 +418,71 @@ public class KindergartenRepository {
             return error("기관 ID가 필요합니다.");
         }
 
-        String trimmedKgId = kgId.trim();
-        String uid = currentUser.getUid();
+        return functions
+                .getHttpsCallable("getKindergartenTeachers")
+                .call(Collections.singletonMap("kg_id", kgId.trim()))
+                .onSuccessTask(result -> {
 
-        return db.collection(FirestorePaths.USERS)
-                .document(uid)
-                .get()
-                .onSuccessTask(snapshot -> {
+                    Object data = result.getData();
 
-                    User current = snapshot.toObject(User.class);
-
-                    if (current == null) {
-                        return error("사용자 정보를 찾을 수 없습니다.");
+                    if (!(data instanceof Map)) {
+                        return error("교사 목록을 불러올 수 없습니다.");
                     }
 
-                    if (!UserRole.TEACHER.name().equals(current.role)) {
-                        return error("교사만 교사 목록을 조회할 수 있습니다.");
+                    Map<?, ?> response = (Map<?, ?>) data;
+
+                    Object teachers = response.get("teachers");
+
+                    if (!(teachers instanceof List)) {
+                        return error("교사 목록 형식이 올바르지 않습니다.");
                     }
 
-                    if (!trimmedKgId.equals(current.kg_id)) {
-                        return error("소속된 유치원의 교사만 조회할 수 있습니다.");
+                    List<User> users = new ArrayList<>();
+
+                    for (Object item : (List<?>) teachers) {
+
+                        if (!(item instanceof Map)) {
+                            return error("교사 정보 형식이 올바르지 않습니다.");
+                        }
+
+                        Map<?, ?> teacher = (Map<?, ?>) item;
+
+                        String userId =
+                                stringValue(teacher.get("user_id"));
+
+                        if (isBlank(userId)) {
+                            return error("교사 UID를 확인할 수 없습니다.");
+                        }
+
+                        User user = new User();
+
+                        user.user_id = userId;
+                        user.name = stringValue(teacher.get("name"));
+                        user.role = stringValue(teacher.get("role"));
+                        user.kg_id = stringValue(teacher.get("kg_id"));
+
+                        Object profileImage = teacher.get("profile_img");
+
+                        user.profile_img =
+                                profileImage instanceof String
+                                        ? (String) profileImage
+                                        : null;
+
+                        users.add(user);
                     }
 
-                    return db.collection(FirestorePaths.USERS)
-                            .whereEqualTo("kg_id", trimmedKgId)
-                            .whereEqualTo(
-                                    "role",
-                                    UserRole.TEACHER.name()
-                            )
-                            .get()
-                            .onSuccessTask(querySnapshot ->
-                                    Tasks.forResult(
-                                            querySnapshot.toObjects(User.class)
-                                    )
-                            );
+                    return Tasks.forResult(users);
                 });
     }
 
-    // 빈 문자열 확인
+    private String stringValue(Object value) {
+        return value instanceof String ? (String) value : "";
+    }
+
     private boolean isBlank(String value) {
         return value == null || value.trim().isEmpty();
     }
 
-    // 오류를 Task 형태로 반환
     private <T> Task<T> error(String message) {
         return Tasks.forException(
                 new IllegalArgumentException(message)
