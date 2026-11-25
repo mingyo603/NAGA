@@ -7,6 +7,7 @@ import com.example.naga.data.common.model.Child;
 import com.example.naga.data.common.model.ChildGuardian;
 import com.example.naga.data.common.model.ChildStatus;
 import com.example.naga.data.common.model.DailyPickup;
+import com.example.naga.data.common.model.KindergartenClass;
 import com.example.naga.data.common.model.NotiType;
 import com.example.naga.data.common.model.PickupStatus;
 import com.example.naga.data.common.model.RefType;
@@ -30,6 +31,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TimeZone;
 
 /**
@@ -215,8 +217,10 @@ public class PickupRepository {
         }
         String pickupId = FirestorePaths.pickupId(childId, dateCompact);
         DocumentReference ref = pickupRef(pickupId);
+        final boolean[] guardianChanged = {false};
 
         return db.runTransaction(tx -> {
+            guardianChanged[0] = false;
             DocumentSnapshot existing = tx.get(ref);
             Child child = readApprovedChild(tx, childId);
             if (guardianId != null
@@ -237,6 +241,7 @@ public class PickupRepository {
                 }
 
                 String newGuardian = guardianId != null ? guardianId : p.guardian_id;
+                guardianChanged[0] = !Objects.equals(newGuardian, p.guardian_id);
                 tx.update(ref,
                         "scheduled_time", scheduledTime,
                         "guardian_id", newGuardian);
@@ -252,7 +257,41 @@ public class PickupRepository {
             tx.set(ref, p);
             p.pickup_id = pickupId;
             return p;
-        });
+        }).onSuccessTask(p -> guardianChanged[0]
+                ? notifyTeacherGuardianChanged(db, notificationSender, pickupId).continueWith(t -> p)
+                : Tasks.forResult(p));
+    }
+
+    // ── 교사 알림: 당일 담당자 변경 ─────────────────────
+
+    /**
+     * 오늘 하원의 데려갈 사람이 바뀌었을 때 반 담당 교사에게 알린다.
+     * 오늘 날짜가 아니면 보내지 않는다. 실패해도 로그만 남기고 성공으로 끝낸다.
+     * PickupRequestRepository(수락, 수락 후 취소)에서도 부른다.
+     */
+    public static Task<Void> notifyTeacherGuardianChanged(FirebaseFirestore db, NotificationSender sender,
+                                                          String pickupId) {
+        return db.collection(FirestorePaths.DAILY_PICKUPS).document(pickupId).get()
+                .onSuccessTask(snap -> {
+                    DailyPickup p = snap.toObject(DailyPickup.class);
+                    if (p == null || !today().equals(p.pickup_date)
+                            || p.kg_id == null || p.class_id == null) {
+                        return Tasks.<DocumentSnapshot>forResult(null);
+                    }
+                    return db.collection(FirestorePaths.KINDERGARTENS).document(p.kg_id)
+                            .collection(FirestorePaths.CLASSES).document(p.class_id).get();
+                })
+                .onSuccessTask(classSnap -> {
+                    KindergartenClass kc = classSnap != null ? classSnap.toObject(KindergartenClass.class) : null;
+                    if (kc == null || kc.teacher_id == null) return Tasks.<Void>forResult(null);
+                    return sender.send(kc.teacher_id, NotiType.PICKUP_GUARDIAN_CHANGED,
+                            "하원 담당자 변경", "오늘 하원 담당자가 바뀌었어요. 하원 명단을 확인해 주세요",
+                            RefType.PICKUP, pickupId);
+                })
+                .continueWith(t -> {
+                    if (!t.isSuccessful()) Log.w(TAG, "담당자 변경 알림 실패: " + pickupId, t.getException());
+                    return (Void) null;
+                });
     }
 
     // ── 6. 결석 처리 ────────────────────────────────

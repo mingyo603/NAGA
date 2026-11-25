@@ -5,7 +5,10 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+import com.example.naga.data.child.ChildRepository;
 import com.example.naga.data.common.FirestorePaths;
+import com.example.naga.data.common.model.Child;
+import com.example.naga.data.common.model.ConsentType;
 import com.example.naga.data.common.model.User;
 import com.example.naga.data.common.model.UserPrivate;
 import com.example.naga.data.common.model.UserRole;
@@ -271,9 +274,10 @@ public class AuthRepository {
             );
         }
 
-        if (userPrivate.consents == null
-                || userPrivate.consents.isEmpty()) {
-            return error("약관 동의 정보가 필요합니다.");
+        try {
+            validateRequiredConsents(userPrivate);
+        } catch (IllegalArgumentException e) {
+            return Tasks.forException(e);
         }
 
         // 계정에 휴대폰 인증이 연결되어 있어야 저장 가능
@@ -314,6 +318,9 @@ public class AuthRepository {
             return Tasks.forException(e);
         }
 
+        // 인증 계정의 이메일을 저장 형식의 기준으로 사용한다.
+        userPrivate.email = currentUser.getEmail();
+
         WriteBatch batch = db.batch();
 
         batch.set(
@@ -327,7 +334,15 @@ public class AuthRepository {
                 userPrivate
         );
 
-        return batch.commit();
+        // 휴대폰 연결 직후 및 저장 재시도 시 최신 인증 정보를 사용한다.
+        return currentUser.getIdToken(true)
+                .onSuccessTask(token -> {
+                    FirebaseUser activeUser = firebaseAuth.getCurrentUser();
+                    if (activeUser == null || !uid.equals(activeUser.getUid())) {
+                        return error("로그인 계정이 변경되었습니다.");
+                    }
+                    return batch.commit();
+                });
     }
 
     // 기존 메서드 시그니처 유지
@@ -351,15 +366,50 @@ public class AuthRepository {
     // 2. 이메일·비밀번호 계정 생성
     // 3. 휴대폰 인증 정보 연결
     // 4. Firestore 회원정보 및 약관 동의 일괄 저장
+    // 5. (보호자) 아이 1명 등록 - 서버 registerChild, 원 미가입(3) 상태
     //
     // 연결 실패 시 새 계정 삭제 시도
     // Firestore 저장 실패 시 계정은 유지하여 재시도 가능
+    //
+    // 교사 가입용 (아이 없음). 기존 테스트 호환을 위해 보호자도 아이 없이 허용한다.
     public Task<Void> registerWithVerifiedPhone(
             String email,
             String password,
             PhoneAuthCredential phoneCredential,
             User user,
             UserPrivate userPrivate) {
+        return registerInternal(email, password, phoneCredential,
+                user, userPrivate, null, null, false);
+    }
+
+    // 회의 결정: 보호자 회원가입 = 회원정보 + 아이 1명 등록 (원 가입은 별도)
+    // child: 이름·생년월일(yyyy-MM-dd)·성별(M/F, 선택), relation: 아이와의 관계 (예: "Mother")
+    // 보호자는 child 필수, 교사는 5인자 버전을 쓴다
+    //
+    // 아이 생성은 보안 규칙상 서버(registerChild)에서만 가능해서 회원정보 저장 뒤에 따로 호출한다.
+    // 아이 등록만 실패하면 SignupChildException이 나고, 계정·회원정보는 그대로 남는다.
+    // → retrySignupChild(child, relation)로 아이 등록만 다시 시도 (여러 번 불러도 아이는 1명만 생긴다)
+    public Task<Void> registerWithVerifiedPhone(
+            String email,
+            String password,
+            PhoneAuthCredential phoneCredential,
+            User user,
+            UserPrivate userPrivate,
+            Child child,
+            String relation) {
+        return registerInternal(email, password, phoneCredential,
+                user, userPrivate, child, relation, true);
+    }
+
+    private Task<Void> registerInternal(
+            String email,
+            String password,
+            PhoneAuthCredential phoneCredential,
+            User user,
+            UserPrivate userPrivate,
+            Child child,
+            String relation,
+            boolean childRequired) {
 
         if (isBlank(email)) {
             return error("이메일을 입력해주세요.");
@@ -390,11 +440,27 @@ public class AuthRepository {
             return error("올바른 사용자 역할을 선택해주세요.");
         }
 
-        if (userPrivate.consents == null
-                || userPrivate.consents.isEmpty()) {
-            return error(
-                    "약관 동의 정보가 필요합니다."
-            );
+        // 계정 생성 전에 아이 정보 검사 (보호자는 아이 1명 필수, 교사는 아이 없음)
+        boolean isParent = UserRole.PARENT.name().equals(user.role);
+        if (child == null) {
+            if (isParent && childRequired) {
+                return error("보호자 회원가입에는 아이 정보가 필요합니다.");
+            }
+        } else {
+            if (!isParent) {
+                return error("보호자 계정만 아이를 등록할 수 있습니다.");
+            }
+            try {
+                ChildRepository.validateNewChild(child, relation);
+            } catch (IllegalArgumentException e) {
+                return Tasks.forException(e);
+            }
+        }
+
+        try {
+            validateRequiredConsents(userPrivate);
+        } catch (IllegalArgumentException e) {
+            return Tasks.forException(e);
         }
 
         if (isBlank(userPrivate.email)
@@ -515,7 +581,13 @@ public class AuthRepository {
 
                                     // 계정 및 개인정보 저장 성공 후에만 푸시 토큰 등록
                                     registerPushTokenBestEffort(createdUser.getUid());
-                                    return Tasks.forResult(null);
+
+                                    if (child == null) {
+                                        return Tasks.<Void>forResult(null);
+                                    }
+
+                                    // 5. 보호자: 아이 1명 등록 (서버)
+                                    return registerSignupChild(child, relation);
                                 });
                             });
                 });
@@ -565,6 +637,16 @@ public class AuthRepository {
     public Task<Void> retrySaveCurrentUserInfo(
             User user,
             UserPrivate userPrivate) {
+        return retrySaveCurrentUserInfo(user, userPrivate, null, null);
+    }
+
+    // 보호자 회원가입에서 회원정보 저장이 실패했을 때의 재시도. 아이도 같이 넘긴다
+    // (회원정보는 저장됐고 아이 등록만 실패한 경우에는 retrySignupChild를 쓴다)
+    public Task<Void> retrySaveCurrentUserInfo(
+            User user,
+            UserPrivate userPrivate,
+            Child child,
+            String relation) {
 
         FirebaseUser currentUser =
                 firebaseAuth.getCurrentUser();
@@ -596,9 +678,55 @@ public class AuthRepository {
                 currentUser.getUid(),
                 user,
                 userPrivate
-        ).addOnSuccessListener(unused ->
-                registerPushTokenBestEffort(currentUser.getUid())
-        );
+        ).onSuccessTask(unused -> {
+            registerPushTokenBestEffort(currentUser.getUid());
+
+            if (child == null) {
+                return Tasks.<Void>forResult(null);
+            }
+
+            return registerSignupChild(child, relation);
+        });
+    }
+
+    // 회원정보는 저장됐는데 아이 등록만 실패했을 때(SignupChildException) 아이 등록만 재시도
+    public Task<Void> retrySignupChild(Child child, String relation) {
+        if (firebaseAuth.getCurrentUser() == null) {
+            return error("로그인이 필요합니다.");
+        }
+
+        try {
+            ChildRepository.validateNewChild(child, relation);
+        } catch (IllegalArgumentException e) {
+            return Tasks.forException(e);
+        }
+
+        return registerSignupChild(child, relation);
+    }
+
+    // 회원가입 아이 등록 (서버 registerChild)
+    // 요청 ID가 "signup"으로 고정이라 여러 번 불러도 아이는 1명만 생긴다
+    private Task<Void> registerSignupChild(Child child, String relation) {
+        return new ChildRepository()
+                .addChild(child, relation, ChildRepository.SIGNUP_REQUEST_ID)
+                .continueWithTask(task -> {
+                    if (!task.isSuccessful()) {
+                        return Tasks.forException(
+                                new SignupChildException(task.getException())
+                        );
+                    }
+
+                    return Tasks.<Void>forResult(null);
+                });
+    }
+
+    // 회원가입에서 계정·회원정보는 저장됐고 아이 등록만 실패한 경우
+    // 화면에서는 이 예외일 때 retrySignupChild(child, relation)를 부른다
+    public static class SignupChildException extends IllegalStateException {
+        public SignupChildException(Throwable cause) {
+            super("회원정보는 저장됐지만 아이 등록에 실패했습니다. " +
+                    "아이 등록을 다시 시도해주세요.", cause);
+        }
     }
 
     // A2. 휴대폰 인증번호 발송
@@ -778,9 +906,30 @@ public class AuthRepository {
                 );
     }
 
-    // 첫 주소 또는 지정된 대표 주소를 기준으로 사용자 좌표 동기화
-    // 이전 테스트 및 주소 미입력 회원가입과의 호환을 위해 주소가 없으면 통과
-    // 실제 화면의 신규 회원가입에서는 첫 주소를 반드시 전달해야 함
+    // 회원가입 명세의 필수 동의 4종과 동의 기록 확인
+    private void validateRequiredConsents(UserPrivate userPrivate) {
+        if (userPrivate == null || userPrivate.consents == null) {
+            throw new IllegalArgumentException("약관 동의 정보가 필요합니다.");
+        }
+
+        for (ConsentType type : ConsentType.values()) {
+            UserPrivate.Consent consent = userPrivate.consents.get(type.name());
+            if (consent == null) {
+                throw new IllegalArgumentException(type.name() + " 동의 정보가 필요합니다.");
+            }
+            if (!consent.agreed) {
+                throw new IllegalArgumentException(type.name() + " 필수 동의가 필요합니다.");
+            }
+            if (consent.responded_at == null) {
+                throw new IllegalArgumentException(type.name() + " 동의 시각이 필요합니다.");
+            }
+            if (isBlank(consent.terms_version)) {
+                throw new IllegalArgumentException(type.name() + " 약관 버전이 필요합니다.");
+            }
+        }
+    }
+
+    // 신규 회원가입 시 첫 주소를 필수로 받고 대표 주소 좌표를 동기화
     private void syncPrimaryAddress(User user, UserPrivate userPrivate) {
         if (user == null || userPrivate == null) {
             throw new IllegalArgumentException("사용자 정보가 필요합니다.");
@@ -788,7 +937,7 @@ public class AuthRepository {
 
         Map<String, UserPrivate.Address> addresses = userPrivate.addresses;
         if (addresses == null || addresses.isEmpty()) {
-            return;
+            throw new IllegalArgumentException("최초 주소를 입력해주세요.");
         }
 
         UserPrivate.Address primary = null;

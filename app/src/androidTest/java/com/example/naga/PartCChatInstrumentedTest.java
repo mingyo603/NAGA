@@ -164,4 +164,21 @@ public class PartCChatInstrumentedTest {
         }
         assertTrue("서버 결과에도 방이 있어야 해요", found);
     }
+
+    @Test(timeout = 120000)
+    public void readThenNewMessage_isUnreadAgain() throws Exception {
+        await(repo.openRoom(uidA, uidB));
+        await(repo.sendText(readRoom(), uidA, "민준 엄마", "첫 메시지"));
+
+        ChatRoom room = readRoom();
+        await(repo.markRead(roomId, uidB, room.last_msg_id));
+        assertFalse(readRoom().hasUnreadFor(uidB));
+
+        await(repo.sendText(readRoom(), uidA, "민준 엄마", "두 번째 메시지"));
+        assertTrue("읽은 뒤 새 메시지가 오면 다시 안 읽음", readRoom().hasUnreadFor(uidB));
+
+        // 늦게 도착한 예전 읽음 처리가 덮어써도 여전히 안 읽음으로 보여야 함
+        await(repo.markRead(roomId, uidB, room.last_msg_id));
+        assertTrue(readRoom().hasUnreadFor(uidB));
+    }
 }

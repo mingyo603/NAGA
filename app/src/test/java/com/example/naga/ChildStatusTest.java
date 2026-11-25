@@ -4,8 +4,10 @@ import com.example.naga.data.common.model.ChildStatus;
 
 import org.junit.Test;
 
+import java.util.HashSet;
+import java.util.Set;
+
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotEquals;
 
 public class ChildStatusTest {
 
@@ -27,11 +29,21 @@ public class ChildStatusTest {
         assertEquals(2, ChildStatus.REJECTED);
     }
 
-    // 세 상태값은 서로 달라야 함
+    // 원 미가입 상태는 3 (서버 registerChild·requestEnrollment의 NOT_ENROLLED와 같아야 함)
+    @Test
+    public void notEnrolledStatus_isThree() {
+        assertEquals(3, ChildStatus.NOT_ENROLLED);
+    }
+
+    // 네 상태값은 서로 달라야 함
     @Test
     public void childStatuses_areDistinct() {
-        assertNotEquals(ChildStatus.PENDING, ChildStatus.APPROVED);
-        assertNotEquals(ChildStatus.PENDING, ChildStatus.REJECTED);
-        assertNotEquals(ChildStatus.APPROVED, ChildStatus.REJECTED);
+        Set<Integer> statuses = new HashSet<>();
+        statuses.add(ChildStatus.PENDING);
+        statuses.add(ChildStatus.APPROVED);
+        statuses.add(ChildStatus.REJECTED);
+        statuses.add(ChildStatus.NOT_ENROLLED);
+
+        assertEquals(4, statuses.size());
     }
 }

@@ -62,6 +62,70 @@ public class AuthRepositoryInstrumentedTest {
     private final AuthRepository repository =
             new AuthRepository();
 
+    @Test(timeout = 30000)
+    public void invalidRegistrationData_isRejectedBeforeAccountCreation() throws Exception {
+        String email = "naga-preflight-" + UUID.randomUUID() + "@example.com";
+        PhoneAuthCredential placeholderCredential =
+                PhoneAuthProvider.getCredential("preflight-verification-id", "123456");
+
+        User user = new User();
+        user.name = "테스트보호자";
+        user.role = UserRole.PARENT.name();
+
+        UserPrivate userPrivate = new UserPrivate();
+        userPrivate.email = email;
+        userPrivate.phone = TEST_PHONE;
+        userPrivate.consents = new HashMap<>();
+        userPrivate.addresses = new HashMap<>();
+
+        for (ConsentType type : ConsentType.values()) {
+            UserPrivate.Consent consent = new UserPrivate.Consent();
+            consent.agreed = true;
+            consent.responded_at = Timestamp.now();
+            consent.terms_version = "test-v1";
+            userPrivate.consents.put(type.name(), consent);
+        }
+
+        UserPrivate.Address address = new UserPrivate.Address();
+        address.nickname = "집";
+        address.road_address = "테스트 주소";
+        address.geo = FIRST_ADDRESS_GEO;
+        userPrivate.addresses.put(FIRST_ADDRESS_ID, address);
+
+        UserPrivate.Consent removed = userPrivate.consents.remove(ConsentType.LOCATION.name());
+        assertRegistrationRejected(email, placeholderCredential, user, userPrivate);
+        userPrivate.consents.put(ConsentType.LOCATION.name(), removed);
+
+        removed.agreed = false;
+        assertRegistrationRejected(email, placeholderCredential, user, userPrivate);
+        removed.agreed = true;
+
+        removed.responded_at = null;
+        assertRegistrationRejected(email, placeholderCredential, user, userPrivate);
+        removed.responded_at = Timestamp.now();
+
+        removed.terms_version = " ";
+        assertRegistrationRejected(email, placeholderCredential, user, userPrivate);
+        removed.terms_version = "test-v1";
+
+        userPrivate.addresses.clear();
+        assertRegistrationRejected(email, placeholderCredential, user, userPrivate);
+    }
+
+    private void assertRegistrationRejected(String email,
+                                            PhoneAuthCredential credential,
+                                            User user,
+                                            UserPrivate userPrivate) throws Exception {
+        try {
+            Tasks.await(repository.registerWithVerifiedPhone(
+                            email, TEST_PASSWORD, credential, user, userPrivate),
+                    10, TimeUnit.SECONDS);
+            fail("검증되지 않은 회원가입 데이터가 허용됐습니다.");
+        } catch (java.util.concurrent.ExecutionException expected) {
+            assertTrue(expected.getCause() instanceof IllegalArgumentException);
+        }
+    }
+
     @Test(timeout = 180000)
     public void fullRegistrationFlow_works() throws Exception {
 
@@ -189,17 +253,16 @@ public class AuthRepositoryInstrumentedTest {
                 userPrivate.notification_settings =
                         new HashMap<>();
 
-                UserPrivate.Consent consent =
-                        new UserPrivate.Consent();
-
-                consent.agreed = true;
-                consent.responded_at = Timestamp.now();
-                consent.terms_version = "test-v1";
-
                 Map<String, UserPrivate.Consent> consents =
                         new HashMap<>();
 
-                consents.put(ConsentType.TERMS.name(), consent);
+                for (ConsentType type : ConsentType.values()) {
+                    UserPrivate.Consent consent = new UserPrivate.Consent();
+                    consent.agreed = true;
+                    consent.responded_at = Timestamp.now();
+                    consent.terms_version = "test-v1";
+                    consents.put(type.name(), consent);
+                }
 
                 userPrivate.consents = consents;
 
@@ -312,9 +375,9 @@ public class AuthRepositoryInstrumentedTest {
                         privateSnapshot.getString("phone")
                 );
 
-                assertNotNull(
-                        privateSnapshot.get("consents." + ConsentType.TERMS.name())
-                );
+                for (ConsentType type : ConsentType.values()) {
+                    assertNotNull(privateSnapshot.get("consents." + type.name()));
+                }
 
                 // Firestore private/info의 addresses Map 확인
                 UserPrivate savedPrivate =

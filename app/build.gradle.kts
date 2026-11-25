@@ -11,6 +11,7 @@ plugins {
 }
 
 android {
+    buildFeatures { buildConfig = true }
     namespace = "com.example.naga"
 
     compileSdk {
@@ -63,6 +64,7 @@ dependencies {
     implementation(libs.activity.ktx)
     implementation(libs.appcompat)
     implementation(libs.constraintlayout)
+    implementation(libs.firebase.firestore)
     implementation(libs.material)
 
     testImplementation(libs.junit)
@@ -70,6 +72,10 @@ dependencies {
     androidTestImplementation(libs.ext.junit)
 
     implementation(platform("com.google.firebase:firebase-bom:34.0.0"))
+    implementation("com.google.firebase:firebase-messaging")   // FCM 푸시 알림
+    implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.firebase:firebase-functions")   // 가입 신청 등 Cloud Functions 호출
+    implementation("com.google.android.gms:play-services-location:21.3.0")    // GPS 읽기 (LocationTracker)
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.auth)
     implementation(libs.firebase.messaging)

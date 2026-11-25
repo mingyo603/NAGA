@@ -8,16 +8,22 @@ import static org.junit.Assert.assertTrue;
 import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.ChatMessage;
 import com.example.naga.data.common.model.ChatRoom;
+import com.example.naga.data.common.model.HelperStat;
 import com.example.naga.data.common.model.MsgType;
 import com.example.naga.data.common.model.NotiType;
 import com.example.naga.data.common.model.Notification;
 import com.example.naga.data.common.model.RefType;
+import com.example.naga.data.common.model.User;
+import com.example.naga.data.hof.HallOfFameRepository;
+import com.example.naga.data.hof.HallOfFameRepository.RankEntry;
 import com.example.naga.data.hof.HofDates;
 import com.example.naga.data.noti.NotificationRepository;
 
 import org.junit.Test;
 
+import java.util.Arrays;
 import java.util.Date;
+import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -114,5 +120,81 @@ public class PartCUnitTest {
 
         room.last_read.put("uidB", "m1");
         assertFalse(room.hasUnreadFor("uidB"));
+    }
+
+    @Test
+    public void chatRoom_otherUid_nullForNonParticipant() {
+        ChatRoom room = ChatRoom.create("uidA", "uidB");
+        assertNull("참여자가 아니면 null", room.otherUid("uidC"));
+        assertNull(room.otherUid(null));
+    }
+
+    @Test
+    public void chatRoom_readOlderMessage_stillUnread() {
+        ChatRoom room = ChatRoom.create("uidA", "uidB");
+        room.last_msg_id = "m2";
+        room.last_read.put("uidB", "m1");   // 새 메시지(m2)가 오기 전에 읽은 상태
+        assertTrue(room.hasUnreadFor("uidB"));
+    }
+
+    // ── 명예의 전당 순위 ──
+
+    private static HelperStat stat(String uid, int score) {
+        HelperStat s = new HelperStat();
+        s.user_id = uid;
+        s.score = score;
+        s.help_count = score;
+        return s;
+    }
+
+    private static User user(String uid, Boolean hofPublic) {
+        User u = new User();
+        u.user_id = uid;
+        u.name = uid;
+        u.hof_public = hofPublic;
+        return u;
+    }
+
+    private static Map<String, User> users(User... list) {
+        Map<String, User> m = new HashMap<>();
+        for (User u : list) m.put(u.user_id, u);
+        return m;
+    }
+
+    @Test
+    public void ranking_tiesShareRank_andSkipNext() {
+        List<RankEntry> r = HallOfFameRepository.buildRanking(
+                Arrays.asList(stat("a", 5), stat("b", 3), stat("c", 3), stat("d", 1)),
+                users(user("a", null), user("b", null), user("c", null), user("d", null)), 10);
+
+        assertEquals(4, r.size());
+        assertEquals(1, r.get(0).rank);
+        assertEquals(2, r.get(1).rank);
+        assertEquals(2, r.get(2).rank);
+        assertEquals("동점 다음 순위는 건너뜀 (1, 2, 2, 4)", 4, r.get(3).rank);
+    }
+
+    @Test
+    public void ranking_top3_includesAllTiedAtThird() {
+        List<RankEntry> r = HallOfFameRepository.buildRanking(
+                Arrays.asList(stat("a", 9), stat("b", 7), stat("c", 5), stat("d", 5), stat("e", 1)),
+                users(user("a", null), user("b", null), user("c", null), user("d", null), user("e", null)), 3);
+
+        assertEquals("3등 동점자 2명까지 4명", 4, r.size());
+        assertEquals(3, r.get(2).rank);
+        assertEquals(3, r.get(3).rank);
+    }
+
+    @Test
+    public void ranking_skipsHiddenAndDeletedUsers() {
+        List<RankEntry> r = HallOfFameRepository.buildRanking(
+                Arrays.asList(stat("hidden", 9), stat("deleted", 8), stat("a", 5), stat("b", 3)),
+                users(user("hidden", false), user("a", true), user("b", null)), 10);
+
+        assertEquals(2, r.size());
+        assertEquals("a", r.get(0).stat.user_id);
+        assertEquals("비공개·탈퇴를 빼고 1등부터", 1, r.get(0).rank);
+        assertEquals("b", r.get(1).stat.user_id);
+        assertEquals(2, r.get(1).rank);
     }
 }

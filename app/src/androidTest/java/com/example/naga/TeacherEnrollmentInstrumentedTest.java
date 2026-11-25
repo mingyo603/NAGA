@@ -311,6 +311,12 @@ public class TeacherEnrollmentInstrumentedTest {
             assertNotNull(approved.decided_at);
             assertEquals(owner.uid, approved.decided_by);
 
+            // 승인된 신청은 승인 대기 목록에서 제외되어야 한다.
+            List<TeacherRequest> afterApproval = await(
+                    enrollment.getTeacherRequests(kgId)
+            );
+            assertNull(findRequest(afterApproval, approvedTeacher.uid));
+
             // 13. 승인된 교사로 로그인해 소속 원 확인
             signIn(approvedTeacher);
 
@@ -351,6 +357,12 @@ public class TeacherEnrollmentInstrumentedTest {
             );
             assertNotNull(rejected.decided_at);
             assertEquals(owner.uid, rejected.decided_by);
+
+            // 승인·거절된 신청은 모두 승인 대기 목록에 없어야 한다.
+            List<TeacherRequest> afterRejection = await(
+                    enrollment.getTeacherRequests(kgId)
+            );
+            assertTrue("승인 대기 신청이 없어야 합니다.", afterRejection.isEmpty());
 
             // 18. 거절된 교사의 원 소속은 없어야 함
             signIn(rejectedTeacher);

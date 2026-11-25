@@ -29,6 +29,7 @@ import com.example.naga.ui.auth.LoginActivity;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FieldValue;
 import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.GeoPoint;
 import com.google.firebase.firestore.Source;
 
 import org.junit.Test;
@@ -36,7 +37,6 @@ import org.junit.runner.RunWith;
 
 import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -102,27 +102,25 @@ public class AuthFcmTokenInstrumentedTest {
             privateInfo.phone = TEST_PHONE;
             privateInfo.notification_settings = new HashMap<>();
 
-            UserPrivate.Consent consent =
-                    new UserPrivate.Consent();
+            // 신규 회원가입 정책에 맞게 필수 동의 4종을 모두 설정
+            privateInfo.consents = new HashMap<>();
+            for (ConsentType type : ConsentType.values()) {
+                UserPrivate.Consent consent = new UserPrivate.Consent();
+                consent.agreed = true;
+                consent.responded_at = Timestamp.now();
+                consent.terms_version = "test-v1";
+                privateInfo.consents.put(type.name(), consent);
+            }
 
-            consent.agreed = true;
-            consent.responded_at = Timestamp.now();
-            consent.terms_version = "test-v1";
+            // 신규 회원가입에 필요한 최초 주소 설정
+            UserPrivate.Address address = new UserPrivate.Address();
+            address.nickname = "집";
+            address.road_address = "테스트 주소";
+            address.geo = new GeoPoint(37.5665, 126.9780);
+            address.is_primary = true;
+            privateInfo.addresses = new HashMap<>();
+            privateInfo.addresses.put("first_home", address);
 
-            Map<String, UserPrivate.Consent> consents =
-                    new HashMap<>();
-
-            consents.put(
-                    ConsentType.TERMS.name(),
-                    consent
-            );
-
-            privateInfo.consents = consents;
-
-            /*
-             * 주소 미입력 테스트의 호환성을 유지한다.
-             * 실제 신규 회원가입 UI에서는 주소를 필수로 전달한다.
-             */
             Task<Void> signup =
                     repository.registerWithVerifiedPhone(
                             email,
