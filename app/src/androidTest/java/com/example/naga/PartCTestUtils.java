@@ -42,6 +42,14 @@ final class PartCTestUtils {
         throw new AssertionError("실패해야 하는데 성공했어요");
     }
 
+    static Exception awaitFailure(String message, Task<?> task) throws Exception {
+        try {
+            return awaitFailure(task);
+        } catch (AssertionError e) {
+            throw new AssertionError(message + ": 실패해야 하는데 성공했어요");
+        }
+    }
+
     interface Registrar<T> {
         ListenerRegistration register(DataListener<T> listener);
     }
