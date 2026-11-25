@@ -597,7 +597,7 @@ test("B 오늘 대리 하원을 맡은 도우미만 그 아이 정보를 읽을 
 
 // ───────── 실시간 위치 ─────────
 
-function locationData(viewers) {
+function locationData(viewers, pickupId = PICKUP_ID) {
   return {
     geo: new GeoPoint(37.59, 127.02),
     travel_mode: "WALK",
@@ -605,19 +605,20 @@ function locationData(viewers) {
     eta_min: null,
     remaining_m: null,
     departed_at: serverTimestamp(),
-    viewer_ids: viewers
+    viewer_ids: viewers,
+    pickup_id: pickupId
   };
 }
 
 test("B 위치 문서는 본인만 만들고·바꾸고·지울 수 있다", async () => {
+  await seedAccepted(20);   // helper 가 child_a 를 데려가는 중
   await assertFails(setDoc(doc(dbOf("mom"), "live_locations/helper"),
     locationData(["mom"])));
   await assertSucceeds(setDoc(doc(dbOf("helper"), "live_locations/helper"),
     locationData(["mom", "dad", "teacher"])));
   await assertSucceeds(updateDoc(doc(dbOf("helper"), "live_locations/helper"), {
     geo: new GeoPoint(37.6, 127.03),
-    updated_at: serverTimestamp(),
-    viewer_ids: arrayUnion("dad2")
+    updated_at: serverTimestamp()
   }));
   await assertFails(updateDoc(doc(dbOf("mom"), "live_locations/helper"), {
     geo: new GeoPoint(0, 0)
@@ -626,19 +627,44 @@ test("B 위치 문서는 본인만 만들고·바꾸고·지울 수 있다", asy
   await assertSucceeds(deleteDoc(doc(dbOf("helper"), "live_locations/helper")));
 });
 
-test("B 위치를 볼 수 있는 사람을 너무 많이(20명 초과) 넣을 수 없다", async () => {
-  const many = Array.from({ length: 21 }, (_, i) => `u${i}`);
-  await assertFails(setDoc(doc(dbOf("helper"), "live_locations/helper"), locationData(many)));
+test("B 위치 문서는 지금 데려가는 중인 내 대리 하원을 가리켜야 한다", async () => {
+  // 출발 전(10): 위치 공유 시작 불가
+  await seedAccepted(10);
+  await assertFails(setDoc(doc(dbOf("helper"), "live_locations/helper"), locationData(["mom"])));
+  // 하원 ID 없이 / 남이 맡은 하원을 가리키며 시작 불가
+  await seedAccepted(20);
+  const noPickup = locationData(["mom"]);
+  delete noPickup.pickup_id;
+  await assertFails(setDoc(doc(dbOf("helper"), "live_locations/helper"), noPickup));
+  await assertFails(setDoc(doc(dbOf("dad2"), "live_locations/dad2"), locationData(["mom"])));
 });
 
-test("B 위치는 viewer_ids 에 있는 사람만 볼 수 있다", async () => {
+test("B 위치는 그 하원 아이의 보호자와 담당 교사만 볼 수 있다", async () => {
+  await seedAccepted(20);
   await testEnv.withSecurityRulesDisabled(async (c) =>
     setDoc(doc(c.firestore(), "live_locations/helper"), locationData(["mom", "teacher"])));
 
   await assertSucceeds(getDoc(doc(dbOf("mom"), "live_locations/helper")));
+  await assertSucceeds(getDoc(doc(dbOf("dad"), "live_locations/helper")));
   await assertSucceeds(getDoc(doc(dbOf("teacher"), "live_locations/helper")));
+  await assertFails(getDoc(doc(dbOf("teacher2"), "live_locations/helper")));
   await assertFails(getDoc(doc(dbOf("dad2"), "live_locations/helper")));
   await assertFails(getDoc(doc(dbOf("outsider"), "live_locations/helper")));
+});
+
+test("B viewer_ids 에 관계없는 사람을 넣어도 위치를 볼 수 없다", async () => {
+  await seedAccepted(20);
+  await assertSucceeds(setDoc(doc(dbOf("helper"), "live_locations/helper"),
+    locationData(["mom", "dad2", "outsider"])));
+  await assertFails(getDoc(doc(dbOf("dad2"), "live_locations/helper")));
+  await assertFails(getDoc(doc(dbOf("outsider"), "live_locations/helper")));
+});
+
+test("B 귀가 완료(40) 뒤에는 남은 위치 문서도 볼 수 없다", async () => {
+  await seedAccepted(40);
+  await testEnv.withSecurityRulesDisabled(async (c) =>
+    setDoc(doc(c.firestore(), "live_locations/helper"), locationData(["mom"])));
+  await assertFails(getDoc(doc(dbOf("mom"), "live_locations/helper")));
 });
 
 // ───────── 같은 기관 사용자 정보 ─────────

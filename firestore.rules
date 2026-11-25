@@ -1043,26 +1043,50 @@ service cloud.firestore {
           allow delete: if false;
         }
 
+    // 위치를 데려가는 중인 하원인지: uid 가 맡은 대리 하원이고 이동 중(20)·인계 완료(30)
+    function isMovingProxyOf(data, uid) {
+      return isActiveProxyOf(data, uid)
+        && data.get('status', 0) in [20, 30];
+    }
+
     // 실시간 위치
-    // 문서 ID = 데려가는 사람 UID. 볼 수 있는 사람 = 본인 + viewer_ids(아이 보호자·담당 교사)
+    // 문서 ID = 데려가는 사람 UID, pickup_id = 지금 데려가는 대리 하원 (도우미는 한 번에 한 곳만)
+    // 볼 수 있는 사람 = 본인 + 그 하원 아이의 보호자 + 그 반 담당 교사
+    // (viewer_ids 는 화면 표시용으로만 남겨 두고, 권한은 하원 문서로 직접 확인)
     // 아직 출발 전이라 문서가 없으면 "없음"만 알려 줌
     match /live_locations/{uid} {
 
       allow read: if isOwner(uid)
         || (isSignedIn() && resource == null)
-        || (isSignedIn() && request.auth.uid in resource.data.viewer_ids);
+        || (
+          isSignedIn()
+          && resource.data.get('pickup_id', null) is string
+          && isMovingProxyOf(get(pickupPath(resource.data.pickup_id)).data, uid)
+          && (
+            request.auth.uid in get(childPath(
+              get(pickupPath(resource.data.pickup_id)).data.child_id
+            )).data.get('guardian_ids', [])
+            || isClassTeacher(
+              get(pickupPath(resource.data.pickup_id)).data.kg_id,
+              get(pickupPath(resource.data.pickup_id)).data.class_id
+            )
+          )
+        );
 
+      // 쓰기: 본인만, 지금 데려가는 중인 내 대리 하원을 가리켜야 함
       allow create, update: if isOwner(uid)
         && request.resource.data.keys().hasOnly([
           'geo', 'travel_mode', 'updated_at', 'eta_min',
-          'remaining_m', 'departed_at', 'viewer_ids'
+          'remaining_m', 'departed_at', 'viewer_ids', 'pickup_id'
         ])
         && request.resource.data.geo is latlng
         && request.resource.data.viewer_ids is list
-        // 볼 수 있는 사람 수 제한 (아이 보호자 + 담당 교사 몇 명 수준)
-        // 정확한 대상 검증은 규칙으로 계산할 수 없어 서버 이전 시 보완
-        && request.resource.data.viewer_ids.size() <= 20
-        && request.resource.data.travel_mode in ['WALK', 'CAR'];
+        && request.resource.data.travel_mode in ['WALK', 'CAR']
+        && request.resource.data.get('pickup_id', null) is string
+        && isMovingProxyOf(
+          getAfter(pickupPath(request.resource.data.pickup_id)).data,
+          uid
+        );
 
       // 귀가 완료 시 본인만
       allow delete: if isOwner(uid);
