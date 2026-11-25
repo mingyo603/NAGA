@@ -2,6 +2,7 @@ package com.example.naga.data.location;
 
 import android.location.Location;
 import android.util.Log;
+import androidx.annotation.VisibleForTesting;
 
 import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.Child;
@@ -59,8 +60,17 @@ public class LocationRepository {
     private GeoPoint lastRouteGeo;
     private long lastRouteCheckMs;
 
-    private boolean routeInFlight;              // Tmap 호출 중이면 새로 부르지 않음
-    private int routeSeq;                       // 호출 번호. 가장 최근 호출 결과만 저장
+    // Tmap 호출 중이면 새로 부르지 않음
+    private boolean routeInFlight;
+
+
+    // 호출 번호. 가장 최근 호출 결과만 저장
+    private int routeSeq;
+
+    // Tmap 재계산 간격. 테스트에서만 바꾼다
+    private long etaIntervalMs = ETA_INTERVAL_MS;
+
+    // 호출 번호. 가장 최근 호출 결과만 저장
 
     public LocationRepository(FirebaseFirestore db, HelperStatsRecorder helperStatsRecorder,
                               RouteFinder routeFinder) {
@@ -177,13 +187,20 @@ public class LocationRepository {
                 .addOnCompleteListener(t -> routeInFlight = false);
     }
 
+
+    /** 테스트용: Tmap 재계산 간격을 바꾼다 (앱에서는 쓰지 않음, 기본 1분) */
+    @VisibleForTesting
+    public void setEtaIntervalMs(long ms) {
+        this.etaIntervalMs = ms;
+    }
+
     /**
      * ETA를 아직 계산한 적이 없으면(인계 전) 위치를 보낼 때마다 확인해서, 인계 직후 바로 계산한다.
      * 계산을 시작한 뒤에는 1분이 지났거나, 마지막 Tmap 호출 위치에서 100m 이상 움직였을 때만 다시 부른다.
      */
     private boolean isRouteDue(GeoPoint here) {
         if (lastRouteGeo == null) return true;
-        if (System.currentTimeMillis() - lastRouteCheckMs >= ETA_INTERVAL_MS) return true;
+        if (System.currentTimeMillis() - lastRouteCheckMs >= etaIntervalMs) return true;
         return distanceM(lastRouteGeo, here) >= ETA_MIN_MOVE_M;
     }
     /** 인계 완료(30)된 대리 하원이 있으면 목적지까지 Tmap으로 ETA·남은 거리를 계산해 저장한다 */
