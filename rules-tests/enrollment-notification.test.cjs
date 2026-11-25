@@ -198,6 +198,7 @@ before(async () => {
   await createAccount("noti_class_teacher", "TEACHER", KG_ID);
   await createAccount("noti_other_teacher", "TEACHER", KG_ID);
   await createAccount("noti_applicant", "TEACHER");
+  await createAccount("noti_probe", "PARENT");
 
   await testEnv.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
@@ -461,6 +462,60 @@ test("N14. Legacy child enrollment also notifies class teacher", async () => {
   assert.ok(
     list.some((item) => item.ref_id === result.body.result.child_id)
   );
+});
+
+// ── 원 가입 신청 보안 검증 (기존 requestChildEnrollment와 같은 기준) ──
+
+test("N17. Missing invite code is denied and counted for rate limit", async () => {
+  const registered = await callFunction(
+    "registerChild",
+    newChild({ request_id: "probe" }),
+    "noti_probe"
+  );
+
+  assertOk(registered);
+
+  const result = await callFunction(
+    "requestEnrollment",
+    {
+      child_id: registered.body.result.child_id,
+      kg_id: KG_ID,
+      class_id: CLASS_ID
+    },
+    "noti_probe"
+  );
+
+  assertError(result, "INVALID_ARGUMENT");
+
+  const attempts = await readDocument(
+    `invite_attempts/${accounts.noti_probe.uid}`
+  );
+
+  assert.equal(attempts.count, 1);
+});
+
+test("N18. Unknown kindergarten is not revealed before invite check", async () => {
+  const childPath =
+    `children/${accounts.noti_probe.uid}_probe`;
+
+  const result = await callFunction(
+    "requestEnrollment",
+    {
+      child_id: `${accounts.noti_probe.uid}_probe`,
+      kg_id: "kg_not_exists",
+      class_id: "class_not_exists",
+      invite_code: "135791"
+    },
+    "noti_probe"
+  );
+
+  // NOT_FOUND가 아니라 초대코드 오류로 응답해야 기관 존재 여부가 드러나지 않는다
+  assertError(result, "FAILED_PRECONDITION");
+
+  const child = await readDocument(childPath);
+
+  assert.equal(child.status, 3);
+  assert.equal(child.kg_id, null);
 });
 
 // ── 교사 원 가입 신청 (requestTeacherEnrollment) + 원 교사 전원 알림 ──

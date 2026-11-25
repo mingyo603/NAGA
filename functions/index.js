@@ -563,3 +563,6 @@ Object.assign(exports, require("./childEnrollment"));
 
 
 Object.assign(exports, require("./kindergartenManagement"));
+
+
+Object.assign(exports, require("./teacherDirectory"));
