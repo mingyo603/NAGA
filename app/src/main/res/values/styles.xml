@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 다음 버튼  -->
+
+    <!-- 다음 버튼 -->
     <style name="NextButton" parent="Widget.MaterialComponents.Button">
         <item name="android:layout_height">56dp</item>
         <item name="android:textSize">16sp</item>
@@ -9,4 +10,22 @@
         <item name="backgroundTint">#FFB300</item>
         <item name="cornerRadius">28dp</item>
     </style>
+
+    <!-- 스위치 -->
+    <style name="CustomSwitch" parent="Widget.AppCompat.CompoundButton.Switch">
+        <item name="android:showText">false</item>
+
+        <!-- 켜졌을 때 주황색, 꺼졌을 때 회색 -->
+        <item name="trackTint">@color/switch_track_tint</item>
+
+        <!-- 움직이는 원은 흰색 -->
+        <item name="thumbTint">#FFFFFF</item>
+    </style>
+
+    <!-- 프로필 사진 -->
+    <style name="CircleImage">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">50%</item>
+    </style>
+
 </resources>

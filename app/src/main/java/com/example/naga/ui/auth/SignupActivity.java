@@ -1,29 +1,45 @@
-package ui.auth;
+package com.example.naga.ui.auth;
 
+import android.content.Intent;
 import android.os.Bundle;
 import android.widget.ImageView;
 
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.example.naga.R;
+import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 
 public class SignupActivity extends AppCompatActivity {
     private MaterialCardView cardParent,cardTeacher;
+    private MaterialButton btnNext;
     private String select = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // 회원가입 화면 연결
         setContentView(R.layout.signup_select);
 
-        // 뒤로가기 아이콘 연결
+        // 뒤로가기 연결
         ImageView icBack = findViewById(R.id.ic_back);
         icBack.setOnClickListener(v -> {
             finish();
         });
+
+        // 학부모/선생님 선택 화면 연결
+        btnNext = findViewById(R.id.btn_next);
+        btnNext.setOnClickListener(v -> {
+            if (select.equals("parent")) {
+                Intent intent = new Intent(SignupActivity.this, SignupInputActivity.class);
+                startActivity(intent);
+            }
+            else if (select.equals("teacher")) {
+                Intent intent = new Intent(SignupActivity.this, SignupInputTActivity.class);
+                startActivity(intent);
+            }
+        });
+
 
         cardParent = findViewById(R.id.card_parent);
         cardTeacher = findViewById(R.id.card_teacher);
