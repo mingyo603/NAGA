@@ -1,26 +1,180 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#FFF6DC"
     android:clipChildren="false"
-    android:clipToPadding="false">
+    android:clipToPadding="false"
+    android:fitsSystemWindows="true">
+
 
     <!-- 메인 콘텐츠 영역 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_marginBottom="76dp"
-        android:orientation="vertical">
+        android:orientation="vertical"
+        tools:paddingTop="24dp"> <!--24dp는 임의의 숫자. java에서 별도 처리 필요-->
 
-        <!-- 나중에 요청하기/받은 요청 공통 헤더 배치 -->
 
-        <!-- 요청하기/받은 요청 내용이 들어갈 영역 -->
+        <!-- 상단 헤더 -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="60dp">
+
+            <!-- 뒤로가기 아이콘 -->
+            <ImageView
+                android:id="@+id/btn_pickup_back"
+                android:layout_width="48dp"
+                android:layout_height="match_parent"
+                android:layout_gravity="start"
+                android:padding="12dp"
+                android:src="@drawable/ic_chevl"
+                android:scaleType="centerInside"
+                android:clickable="true"
+                android:focusable="true"
+                android:contentDescription="뒤로가기" />
+
+
+            <!-- 화면 제목 -->
+            <TextView
+                android:id="@+id/text_pickup_title"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:layout_gravity="center"
+                android:gravity="center"
+                android:text="하원 요청"
+                android:textSize="20sp"
+                android:textStyle="bold"
+                android:textColor="#333333" />
+
+            <!-- 알림 아이콘 -->
+            <ImageView
+                android:id="@+id/btn_pickup_notification"
+                android:layout_width="48dp"
+                android:layout_height="match_parent"
+                android:layout_gravity="end"
+                android:padding="12dp"
+                android:src="@drawable/ic_bell"
+                android:scaleType="centerInside"
+                android:clickable="true"
+                android:focusable="true"
+                android:contentDescription="알림" />
+
+
+        </FrameLayout>
+
+
+        <!-- 요청하기 / 받은 요청 전환 버튼 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="58dp"
+            android:layout_marginStart="22dp"
+            android:layout_marginEnd="22dp"
+            android:layout_marginTop="12dp"
+            android:layout_marginBottom="8dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:padding="3dp"
+            android:background="@drawable/bg_pickup_tab_track">
+
+            <!-- 요청하기 버튼: 기본 선택 상태 -->
+            <LinearLayout
+                android:id="@+id/tab_pickup_request"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:background="@drawable/bg_pickup_tab_selected"
+                android:clickable="true"
+                android:focusable="true">
+
+                <TextView
+                    android:id="@+id/text_pickup_request"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="요청하기"
+                    android:textSize="16sp"
+                    android:textStyle="bold"
+                    android:textColor="#252525" />
+
+            </LinearLayout>
+
+            <!-- 받은 요청 버튼: 기본 미선택 상태 -->
+            <LinearLayout
+                android:id="@+id/tab_pickup_received"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:clickable="true"
+                android:focusable="true">
+
+                <TextView
+                    android:id="@+id/text_pickup_received"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="받은 요청"
+                    android:textSize="16sp"
+                    android:textColor="#858585" />
+
+
+                <!-- 새 요청을 나타내는 빨간 점 -->
+                <View
+                    android:id="@+id/dot_pickup_received"
+                    android:layout_width="11dp"
+                    android:layout_height="11dp"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_pickup_tab_dot"
+                    android:importantForAccessibility="no"
+                    android:visibility="gone"
+                    tools:visibility="visible" />
+
+
+            </LinearLayout>
+
+        </LinearLayout>
+
+
+        <!-- 요청하기 / 받은 요청의 실제 내용 영역 -->
         <FrameLayout
             android:id="@+id/pickup_content"
             android:layout_width="match_parent"
-            android:layout_height="match_parent" />
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <!-- 내용이 길어지면 세로 스크롤 -->
+            <ScrollView
+                android:id="@+id/scroll_pickup"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:fillViewport="true"
+                android:overScrollMode="ifContentScrolls">
+
+                <!-- 실제 화면 콘텐츠를 배치할 영역 -->
+
+                <LinearLayout
+                    android:id="@+id/pickup_scroll_content"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <!-- 기존 요청하기 콘텐츠 불러오기 -->
+                    <include
+                        layout="@layout/activity_pickup_request" />
+
+                </LinearLayout>
+
+
+            </ScrollView>
+
+        </FrameLayout>
+
+
 
     </LinearLayout>
 
