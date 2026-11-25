@@ -1,15 +1,15 @@
 package com.example.naga.ui.auth;
 
 import android.Manifest;
-import android.content.res.ColorStateList;
+import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.CheckBox;
 import android.widget.ImageView;
-import android.content.Intent;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
@@ -24,30 +24,30 @@ import com.google.android.material.button.MaterialButton;
 public class SignupTermsActivity extends AppCompatActivity {
 
     // 접근 권한 스위치
-    private SwitchCompat switchNotification;
-    private SwitchCompat switchLocation;
+    SwitchCompat switchNotification;
+    SwitchCompat switchLocation;
 
-    private boolean updatingSwitches = false;
+    boolean updatingSwitches = false;
 
     // 권한 요청 런처
-    private ActivityResultLauncher<String> notificationLauncher;
-    private ActivityResultLauncher<String[]> locationLauncher;
+    ActivityResultLauncher<String> notificationLauncher;
+    ActivityResultLauncher<String[]> locationLauncher;
 
     // 약관 체크박스
-    private CheckBox cbAll;
-    private CheckBox cbTermService;
-    private CheckBox cbTermPrivacy;
-    private CheckBox cbTermLocation;
-    private CheckBox cbTermAge;
+    CheckBox cbAll;
+    CheckBox cbTermService;
+    CheckBox cbTermPrivacy;
+    CheckBox cbTermLocation;
+    CheckBox cbTermAge;
 
-    private boolean isUpdating = false;
+    boolean isUpdating = false;
 
     // 회원가입 버튼
-    private MaterialButton btnAgreeSignup;
+    MaterialButton btnAgreeSignup;
 
     // 버튼 색상
-    private static final int BUTTON_ACTIVE_COLOR = Color.parseColor("#FFB300");
-    private static final int BUTTON_DISABLED_COLOR = Color.parseColor("#BDBDBD");
+    static final int BUTTON_ACTIVE_COLOR = Color.parseColor("#FFB300");
+    static final int BUTTON_DISABLED_COLOR = Color.parseColor("#BDBDBD");
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -70,10 +70,16 @@ public class SignupTermsActivity extends AppCompatActivity {
 
         // 다음 화면
         btnAgreeSignup.setOnClickListener(v -> {
+
+            if (!btnAgreeSignup.isEnabled()) {
+                return;
+            }
+
             Intent intent = new Intent(
                     SignupTermsActivity.this,
                     ChildRegisterActivity.class
             );
+
             startActivity(intent);
         });
 
@@ -90,6 +96,7 @@ public class SignupTermsActivity extends AppCompatActivity {
         locationLauncher = registerForActivityResult(
                 new ActivityResultContracts.RequestMultiplePermissions(),
                 result -> {
+
                     boolean granted =
                             Boolean.TRUE.equals(
                                     result.get(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -111,11 +118,11 @@ public class SignupTermsActivity extends AppCompatActivity {
 
             if (updatingSwitches) return;
 
-            if (Build.VERSION.SDK_INT >= 33) {
+            if (isChecked) {
 
-                if (isChecked) {
+                // Android 13 이상에서 알림 권한 확인
+                if (Build.VERSION.SDK_INT >= 33) {
 
-                    // 이미 권한이 있다면 바로 ON 유지
                     if (ContextCompat.checkSelfPermission(
                             this,
                             Manifest.permission.POST_NOTIFICATIONS
@@ -124,19 +131,17 @@ public class SignupTermsActivity extends AppCompatActivity {
                         updateSignupButton();
 
                     } else {
-                        // 권한이 없다면 권한 요청
                         notificationLauncher.launch(
                                 Manifest.permission.POST_NOTIFICATIONS
                         );
                     }
-
                 } else {
-                    // 사용자가 직접 OFF로 변경
+                    // Android 12 이하에서는 별도 권한 요청 없이 사용
                     updateSignupButton();
                 }
 
             } else {
-                // Android 12 이하에서는 별도 권한 요청 없이 사용
+                // 알림 설정 OFF
                 updateSignupButton();
             }
         });
@@ -149,8 +154,11 @@ public class SignupTermsActivity extends AppCompatActivity {
             if (isChecked) {
 
                 if (hasLocationPermission()) {
+
                     updateSignupButton();
+
                 } else {
+
                     locationLauncher.launch(new String[]{
                             Manifest.permission.ACCESS_FINE_LOCATION,
                             Manifest.permission.ACCESS_COARSE_LOCATION
@@ -158,6 +166,7 @@ public class SignupTermsActivity extends AppCompatActivity {
                 }
 
             } else {
+                // 위치 설정 OFF
                 updateSignupButton();
             }
         });
@@ -258,7 +267,7 @@ public class SignupTermsActivity extends AppCompatActivity {
     }
 
     // 권한 상태에 따라 스위치 설정
-    private void updatePermissionSwitches() {
+    void updatePermissionSwitches() {
 
         boolean notificationGranted =
                 Build.VERSION.SDK_INT < 33
@@ -272,7 +281,7 @@ public class SignupTermsActivity extends AppCompatActivity {
     }
 
     // 체크 상태에 따라 체크박스 이미지 변경
-    private void updateCheckBoxImage(CheckBox checkBox) {
+    void updateCheckBoxImage(CheckBox checkBox) {
 
         if (checkBox.isChecked()) {
             checkBox.setButtonDrawable(R.drawable.checkbox_checked);
@@ -282,7 +291,7 @@ public class SignupTermsActivity extends AppCompatActivity {
     }
 
     // 개별 약관 상태에 따라 전체 동의 변경
-    private void updateAllCheck() {
+    void updateAllCheck() {
 
         if (isUpdating) return;
 
@@ -303,7 +312,7 @@ public class SignupTermsActivity extends AppCompatActivity {
     }
 
     // 약관 상세 펼치기 / 접기
-    private void setupTermToggle(int headerId, int contentId, int arrowId) {
+    void setupTermToggle(int headerId, int contentId, int arrowId) {
 
         View header = findViewById(headerId);
         View content = findViewById(contentId);
@@ -325,7 +334,7 @@ public class SignupTermsActivity extends AppCompatActivity {
     }
 
     // 위치 권한 확인
-    private boolean hasLocationPermission() {
+    boolean hasLocationPermission() {
 
         return ContextCompat.checkSelfPermission(
                 this,
@@ -338,7 +347,7 @@ public class SignupTermsActivity extends AppCompatActivity {
     }
 
     // 스위치 상태 변경
-    private void setSwitchChecked(SwitchCompat switchView, boolean checked) {
+    void setSwitchChecked(SwitchCompat switchView, boolean checked) {
 
         updatingSwitches = true;
         switchView.setChecked(checked);
@@ -346,7 +355,7 @@ public class SignupTermsActivity extends AppCompatActivity {
     }
 
     // 회원가입 버튼 활성화 조건 및 색상 변경
-    private void updateSignupButton() {
+    void updateSignupButton() {
 
         // 필수 약관 4개 확인
         boolean allRequiredChecked =
@@ -355,24 +364,8 @@ public class SignupTermsActivity extends AppCompatActivity {
                         && cbTermLocation.isChecked()
                         && cbTermAge.isChecked();
 
-        // 실제 알림 권한 확인
-        boolean notificationGranted =
-                Build.VERSION.SDK_INT < 33
-                        || ContextCompat.checkSelfPermission(
-                        this,
-                        Manifest.permission.POST_NOTIFICATIONS
-                ) == PackageManager.PERMISSION_GRANTED;
-
-        // 실제 위치 권한 확인
-        boolean locationGranted = hasLocationPermission();
-
-        // 모든 필수 조건 확인
-        boolean canSignup =
-                allRequiredChecked
-                        && switchNotification.isChecked()
-                        && notificationGranted
-                        && switchLocation.isChecked()
-                        && locationGranted;
+        // 약관 4개 동의 여부만 확인
+        boolean canSignup = allRequiredChecked;
 
         // 버튼 활성화 / 비활성화
         btnAgreeSignup.setEnabled(canSignup);

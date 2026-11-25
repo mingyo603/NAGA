@@ -2,7 +2,6 @@ package com.example.naga.ui.auth;
 
 import android.content.res.ColorStateList;
 import android.os.Bundle;
-import android.os.CountDownTimer;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.text.method.HideReturnsTransformationMethod;
@@ -23,8 +22,6 @@ import androidx.core.view.WindowInsetsCompat;
 
 import com.example.naga.R;
 
-import java.util.Locale;
-
 public class FindPWDActivity extends AppCompatActivity {
 
     ImageView ivBack;
@@ -44,18 +41,12 @@ public class FindPWDActivity extends AppCompatActivity {
     Button btnChangePassword;
 
     ScrollView scrollView;
-    CountDownTimer countDownTimer;
 
     boolean isCodeSent = false;
     boolean isVerified = false;
 
     boolean isPasswordVisible = false;
     boolean isPasswordConfirmVisible = false;
-
-    // ===== 테스트용 데이터 시작 =====
-    final String testPhone = "01012345678";
-    final String testCode = "123456";
-    // ===== 테스트용 데이터 끝 =====
 
     final int orange = 0xFFFFB21E;
     final int gray = 0xFFCCCCCC;
@@ -213,11 +204,17 @@ public class FindPWDActivity extends AppCompatActivity {
                     layoutMessage.setVisibility(View.VISIBLE);
                     setVerifyButtonEnabled(false);
 
-                } else {
-                    tvMessage.setText("인증번호 6자리를 입력했습니다.");
-                    tvMessage.setTextColor(green);
+                } else if (code.length() == 6) {
+                    tvMessage.setText("인증번호를 입력했습니다. 확인을 눌러주세요.");
+                    tvMessage.setTextColor(darkGray);
                     layoutMessage.setVisibility(View.VISIBLE);
                     setVerifyButtonEnabled(true);
+
+                } else {
+                    tvMessage.setText("인증번호 6자리를 입력해주세요.");
+                    tvMessage.setTextColor(red);
+                    layoutMessage.setVisibility(View.VISIBLE);
+                    setVerifyButtonEnabled(false);
                 }
             }
 
@@ -229,6 +226,7 @@ public class FindPWDActivity extends AppCompatActivity {
 
     // 인증번호 전송
     void sendCode() {
+
         String phone = etPhone.getText().toString().trim();
 
         if (!isValidPhone(phone)) {
@@ -237,97 +235,38 @@ public class FindPWDActivity extends AppCompatActivity {
             return;
         }
 
-        if (countDownTimer != null) {
-            countDownTimer.cancel();
-            countDownTimer = null;
-        }
+        resetVerification();
 
-        isCodeSent = true;
-        isVerified = false;
-
-        btnSendCode.setText("재전송");
-
-        etCode.setText("");
-
-        btnVerify.setText("확인");
-        setVerifyButtonEnabled(false);
+        /*
+         * 실제 인증번호 전송은 서버 인증 기능 연결이 필요합니다.
+         *
+         * 전화번호로 가입 여부를 직접 Firestore에서 조회하지 않습니다.
+         * Firestore 보안 규칙을 열어서 해결하지 않습니다.
+         *
+         * Cloud Function 등 서버 측 인증 기능을 연결한 뒤
+         * 인증번호 전송 성공 콜백에서 isCodeSent = true로 변경해야 합니다.
+         */
 
         layoutMessage.setVisibility(View.VISIBLE);
-        tvMessage.setText("인증번호를 전송하였습니다.");
-        tvMessage.setTextColor(darkGray);
+        tvMessage.setText("인증 서비스 연결이 필요합니다. 잠시 후 다시 시도해주세요.");
+        tvMessage.setTextColor(red);
 
-        tvTimer.setVisibility(View.VISIBLE);
+        setVerifyButtonEnabled(false);
 
-        // 이전 결과 초기화
-        layoutPassword.setVisibility(View.GONE);
-        tvPhoneNotFound.setVisibility(View.GONE);
-        layoutPasswordFields.setVisibility(View.GONE);
-
-        etPassword.setText("");
-        etPasswordConfirm.setText("");
-
-        etPassword.setEnabled(true);
-        etPasswordConfirm.setEnabled(true);
-
-        tvPasswordError.setVisibility(View.GONE);
-        tvPasswordConfirmError.setVisibility(View.GONE);
-
-        setChangeButtonEnabled(false);
-
-        // ===== 테스트용 인증번호 안내 시작 =====
         Toast.makeText(
                 this,
-                "테스트 인증번호: 123456",
+                "전화번호 인증 기능이 아직 연결되지 않았습니다.",
                 Toast.LENGTH_SHORT
         ).show();
-        // ===== 테스트용 인증번호 안내 끝 =====
-
-        startTimer();
-    }
-
-    // 5분 타이머
-    void startTimer() {
-        if (countDownTimer != null) {
-            countDownTimer.cancel();
-        }
-
-        countDownTimer = new CountDownTimer(5 * 60 * 1000, 1000) {
-
-            @Override
-            public void onTick(long millisUntilFinished) {
-                int minutes = (int) (millisUntilFinished / 1000) / 60;
-                int seconds = (int) (millisUntilFinished / 1000) % 60;
-
-                tvTimer.setText(String.format(
-                        Locale.KOREA,
-                        "%02d:%02d",
-                        minutes,
-                        seconds
-                ));
-            }
-
-            @Override
-            public void onFinish() {
-                isCodeSent = false;
-
-                setVerifyButtonEnabled(false);
-
-                tvTimer.setVisibility(View.GONE);
-
-                tvMessage.setText("인증번호가 만료되었습니다. 다시 전송해주세요.");
-                tvMessage.setTextColor(red);
-            }
-
-        }.start();
     }
 
     // 인증번호 확인
     void verifyCode() {
+
         String code = etCode.getText().toString().trim();
-        String phone = etPhone.getText().toString().trim();
 
         if (!isCodeSent) {
-            tvMessage.setText("인증번호가 만료되었습니다. 다시 전송해주세요.");
+            tvMessage.setText("먼저 인증번호를 전송해주세요.");
             tvMessage.setTextColor(red);
             layoutMessage.setVisibility(View.VISIBLE);
             return;
@@ -341,70 +280,24 @@ public class FindPWDActivity extends AppCompatActivity {
             return;
         }
 
-        if (code.equals(testCode)) {
+        /*
+         * 인증번호 검증은 서버에서 처리해야 합니다.
+         * 클라이언트에 저장된 인증번호와 직접 비교하지 않습니다.
+         *
+         * 서버 검증 성공 응답을 받은 경우에만
+         * isVerified = true로 변경해야 합니다.
+         */
 
-            isVerified = true;
-            isCodeSent = false;
+        tvMessage.setText("인증번호 확인 기능이 아직 연결되지 않았습니다.");
+        tvMessage.setTextColor(red);
+        layoutMessage.setVisibility(View.VISIBLE);
 
-            if (countDownTimer != null) {
-                countDownTimer.cancel();
-                countDownTimer = null;
-            }
-
-            tvTimer.setVisibility(View.GONE);
-
-            // 인증 완료 후에도 버튼 글씨는 '확인' 그대로 유지
-            btnVerify.setText("확인");
-            setVerifyButtonEnabled(false);
-
-            // 인증 완료 메시지
-            layoutMessage.setVisibility(View.VISIBLE);
-            tvMessage.setText("인증 완료");
-            tvMessage.setTextColor(green);
-
-            // ===== 테스트용 가입 여부 확인 시작 =====
-            layoutPassword.setVisibility(View.VISIBLE);
-
-            if (phone.equals(testPhone)) {
-
-                // 가입된 전화번호
-                tvPhoneNotFound.setVisibility(View.GONE);
-                layoutPasswordFields.setVisibility(View.VISIBLE);
-
-                etPassword.setEnabled(true);
-                etPasswordConfirm.setEnabled(true);
-
-                tvPasswordError.setVisibility(View.GONE);
-                tvPasswordConfirmError.setVisibility(View.GONE);
-
-                checkPassword();
-
-            } else {
-
-                // 가입되지 않은 전화번호
-                tvPhoneNotFound.setText("해당 번호로 가입된 아이디가 없습니다.");
-                tvPhoneNotFound.setTextColor(red);
-                tvPhoneNotFound.setVisibility(View.VISIBLE);
-
-                layoutPasswordFields.setVisibility(View.GONE);
-
-                setChangeButtonEnabled(false);
-            }
-            // ===== 테스트용 가입 여부 확인 끝 =====
-
-            scrollView.post(() ->
-                    scrollView.fullScroll(View.FOCUS_DOWN)
-            );
-
-        } else {
-            tvMessage.setText("인증번호가 일치하지 않습니다.");
-            tvMessage.setTextColor(red);
-            layoutMessage.setVisibility(View.VISIBLE);
-        }
+        setVerifyButtonEnabled(false);
     }
 
     // 비밀번호 입력 감지
     void setupPasswordWatcher() {
+
         TextWatcher passwordWatcher = new TextWatcher() {
 
             @Override
@@ -427,9 +320,11 @@ public class FindPWDActivity extends AppCompatActivity {
 
     // 허용 문자 검사
     boolean containsOnlyAllowedCharacters(String password) {
+
         String allowedSpecial = "!@#$%^&*()-_=+[]{}|\\:;\"',.<>/?~`";
 
         for (int i = 0; i < password.length(); i++) {
+
             char c = password.charAt(i);
 
             boolean isEnglish = (c >= 'A' && c <= 'Z')
@@ -449,12 +344,14 @@ public class FindPWDActivity extends AppCompatActivity {
 
     // 비밀번호 유효성 검사
     boolean isValidPassword(String password) {
+
         return password.length() >= 8
                 && containsOnlyAllowedCharacters(password);
     }
 
     // 새 비밀번호와 비밀번호 확인 검사
     void checkPassword() {
+
         String password = etPassword.getText().toString();
         String confirm = etPasswordConfirm.getText().toString();
 
@@ -463,12 +360,14 @@ public class FindPWDActivity extends AppCompatActivity {
 
         if (password.isEmpty()) {
             tvPasswordError.setVisibility(View.GONE);
+
         } else {
             tvPasswordError.setVisibility(View.VISIBLE);
 
             if (passwordValid) {
                 tvPasswordError.setText("사용 가능한 비밀번호입니다.");
                 tvPasswordError.setTextColor(green);
+
             } else {
                 tvPasswordError.setText(
                         "영문 대소문자, 숫자, 특수문자 사용 가능 (8자 이상)"
@@ -479,12 +378,14 @@ public class FindPWDActivity extends AppCompatActivity {
 
         if (confirm.isEmpty()) {
             tvPasswordConfirmError.setVisibility(View.GONE);
+
         } else {
             tvPasswordConfirmError.setVisibility(View.VISIBLE);
 
             if (confirmMatches) {
                 tvPasswordConfirmError.setText("비밀번호가 일치합니다.");
                 tvPasswordConfirmError.setTextColor(green);
+
             } else {
                 tvPasswordConfirmError.setText("일치하지 않습니다.");
                 tvPasswordConfirmError.setTextColor(red);
@@ -501,9 +402,11 @@ public class FindPWDActivity extends AppCompatActivity {
 
     // 새 비밀번호 보기/숨기기
     void togglePasswordVisibility() {
+
         int position = etPassword.getSelectionStart();
 
         if (isPasswordVisible) {
+
             etPassword.setTransformationMethod(
                     PasswordTransformationMethod.getInstance()
             );
@@ -512,6 +415,7 @@ public class FindPWDActivity extends AppCompatActivity {
             isPasswordVisible = false;
 
         } else {
+
             etPassword.setTransformationMethod(
                     HideReturnsTransformationMethod.getInstance()
             );
@@ -525,9 +429,11 @@ public class FindPWDActivity extends AppCompatActivity {
 
     // 비밀번호 확인 보기/숨기기
     void togglePasswordConfirmVisibility() {
+
         int position = etPasswordConfirm.getSelectionStart();
 
         if (isPasswordConfirmVisible) {
+
             etPasswordConfirm.setTransformationMethod(
                     PasswordTransformationMethod.getInstance()
             );
@@ -536,6 +442,7 @@ public class FindPWDActivity extends AppCompatActivity {
             isPasswordConfirmVisible = false;
 
         } else {
+
             etPasswordConfirm.setTransformationMethod(
                     HideReturnsTransformationMethod.getInstance()
             );
@@ -549,6 +456,7 @@ public class FindPWDActivity extends AppCompatActivity {
 
     // 비밀번호 변경
     void changePassword() {
+
         String password = etPassword.getText().toString();
         String confirm = etPasswordConfirm.getText().toString();
 
@@ -579,21 +487,23 @@ public class FindPWDActivity extends AppCompatActivity {
             return;
         }
 
-        // ===== 테스트용 비밀번호 변경 결과 시작 =====
+        /*
+         * 실제 비밀번호 변경은 서버 측 검증 및
+         * Firebase Authentication 연동이 필요합니다.
+         *
+         * 서버에서 변경 성공 응답을 받기 전에는
+         * 완료 메시지를 표시하면 안 됩니다.
+         */
+
         Toast.makeText(
                 this,
-                "비밀번호 변경이 완료되었습니다.",
-                Toast.LENGTH_SHORT
+                "비밀번호 변경 기능이 아직 서버에 연결되지 않았습니다.",
+                Toast.LENGTH_LONG
         ).show();
-        // ===== 테스트용 비밀번호 변경 결과 끝 =====
     }
 
     // 인증 상태 초기화
     void resetVerification() {
-        if (countDownTimer != null) {
-            countDownTimer.cancel();
-            countDownTimer = null;
-        }
 
         isCodeSent = false;
         isVerified = false;
@@ -657,7 +567,9 @@ public class FindPWDActivity extends AppCompatActivity {
 
     // 전송 버튼 상태 변경
     void setSendButtonEnabled(boolean enabled) {
+
         btnSendCode.setEnabled(enabled);
+
         btnSendCode.setBackgroundTintList(
                 ColorStateList.valueOf(enabled ? orange : gray)
         );
@@ -665,7 +577,9 @@ public class FindPWDActivity extends AppCompatActivity {
 
     // 인증 확인 버튼 상태 변경
     void setVerifyButtonEnabled(boolean enabled) {
+
         btnVerify.setEnabled(enabled);
+
         btnVerify.setBackgroundTintList(
                 ColorStateList.valueOf(enabled ? orange : gray)
         );
@@ -673,7 +587,9 @@ public class FindPWDActivity extends AppCompatActivity {
 
     // 비밀번호 변경 버튼 상태 변경
     void setChangeButtonEnabled(boolean enabled) {
+
         btnChangePassword.setEnabled(enabled);
+
         btnChangePassword.setBackgroundTintList(
                 ColorStateList.valueOf(enabled ? orange : gray)
         );
@@ -681,9 +597,16 @@ public class FindPWDActivity extends AppCompatActivity {
 
     // 키보드가 올라올 때 ScrollView 여백 조정
     void setupKeyboardScroll() {
+
         ViewCompat.setOnApplyWindowInsetsListener(scrollView, (v, insets) -> {
-            Insets imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime());
-            Insets systemInsets = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+
+            Insets imeInsets = insets.getInsets(
+                    WindowInsetsCompat.Type.ime()
+            );
+
+            Insets systemInsets = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars()
+            );
 
             int bottom = Math.max(imeInsets.bottom, systemInsets.bottom);
 
@@ -700,7 +623,9 @@ public class FindPWDActivity extends AppCompatActivity {
 
     // 입력창에 포커스가 오면 자동 스크롤
     void setupAutoScroll(EditText editText) {
+
         editText.setOnFocusChangeListener((v, hasFocus) -> {
+
             if (hasFocus) {
                 scrollToFocusedView(v);
             }
@@ -708,8 +633,11 @@ public class FindPWDActivity extends AppCompatActivity {
     }
 
     void scrollToFocusedView(View view) {
+
         scrollView.post(() -> {
+
             int[] location = new int[2];
+
             view.getLocationInWindow(location);
 
             int scrollLocation = location[1] - scrollView.getTop();
@@ -724,10 +652,5 @@ public class FindPWDActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-
-        if (countDownTimer != null) {
-            countDownTimer.cancel();
-            countDownTimer = null;
-        }
     }
 }

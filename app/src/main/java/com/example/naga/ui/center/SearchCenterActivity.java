@@ -42,13 +42,10 @@ public class SearchCenterActivity extends AppCompatActivity {
         scrollCenterList = findViewById(R.id.scroll_center_list);
         layoutCenterList = findViewById(R.id.layout_center_list);
 
-        // 뒤로 가기
         icBack.setOnClickListener(v -> finish());
 
-        // 테스트 데이터
         addTestData();
 
-        // 검색 기능
         etSearchCenter.addTextChangedListener(new TextWatcher() {
 
             @Override
@@ -69,40 +66,44 @@ public class SearchCenterActivity extends AppCompatActivity {
         });
     }
 
-    // ===== 테스트 데이터 시작 =====
+    // 테스트 데이터
     void addTestData() {
 
         centerList.add(new Center(
+                "center_001",
                 "하늘유치원",
                 "서울시 강남구 햇살로 12",
                 48
         ));
 
         centerList.add(new Center(
+                "center_002",
                 "햇살어린이집",
                 "서울시 송파구 올림픽로 25",
                 32
         ));
 
         centerList.add(new Center(
+                "center_003",
                 "새싹유치원",
                 "서울시 서초구 서초대로 30",
                 56
         ));
 
         centerList.add(new Center(
+                "center_004",
                 "꿈나무어린이집",
                 "서울시 마포구 월드컵로 15",
                 24
         ));
 
         centerList.add(new Center(
+                "center_005",
                 "사랑유치원",
                 "서울시 강동구 천호대로 40",
                 41
         ));
     }
-    // ===== 테스트 데이터 끝 =====
 
     // 원 검색
     void searchCenter(String keyword) {
@@ -242,17 +243,15 @@ public class SearchCenterActivity extends AppCompatActivity {
         tvInfo.setTextColor(0xFF888888);
         tvInfo.setSingleLine(true);
 
-        // 정보 영역에 추가
         infoLayout.addView(tvName);
         infoLayout.addView(tvInfo);
 
-        // 카드에 추가
         content.addView(centerIcon);
         content.addView(infoLayout);
 
         card.addView(content);
 
-        // ===== 카드 클릭: 선택한 원 정보 전달 =====
+        // 카드 클릭: 선택한 원 정보 전달
         card.setOnClickListener(v -> {
 
             Intent intent = new Intent(
@@ -260,13 +259,16 @@ public class SearchCenterActivity extends AppCompatActivity {
                     SelectClassActivity.class
             );
 
+            // 원 고유 ID 추가
+            intent.putExtra("centerId", center.centerId);
+
+            // 화면 표시용 정보
             intent.putExtra("centerName", center.name);
             intent.putExtra("centerAddress", center.address);
             intent.putExtra("memberCount", center.memberCount);
 
             startActivity(intent);
         });
-        // ===== 카드 클릭 끝 =====
 
         layoutCenterList.addView(card);
     }
@@ -281,11 +283,18 @@ public class SearchCenterActivity extends AppCompatActivity {
     // 원 정보
     class Center {
 
+        String centerId;
         String name;
         String address;
         int memberCount;
 
-        Center(String name, String address, int memberCount) {
+        Center(
+                String centerId,
+                String name,
+                String address,
+                int memberCount
+        ) {
+            this.centerId = centerId;
             this.name = name;
             this.address = address;
             this.memberCount = memberCount;

@@ -23,9 +23,16 @@ public class CreateCompleteActivity extends AppCompatActivity {
 
         // 교사 메인 화면으로 이동
         btnStart.setOnClickListener(v -> {
+
             Intent intent = new Intent(
                     CreateCompleteActivity.this,
                     MainTeacherActivity.class
+            );
+
+            // 이전 화면 스택 모두 제거
+            intent.addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK |
+                            Intent.FLAG_ACTIVITY_CLEAR_TASK
             );
 
             startActivity(intent);

@@ -1,5 +1,6 @@
 package com.example.naga.ui.teacher;
 
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -43,9 +44,12 @@ public class JoinRequestActivity extends AppCompatActivity {
         String detail;
         String status;
 
-        RequestItem(String initial, String name,
-                    String role, String detail) {
-
+        RequestItem(
+                String initial,
+                String name,
+                String role,
+                String detail
+        ) {
             this.initial = initial;
             this.name = name;
             this.role = role;
@@ -59,7 +63,10 @@ public class JoinRequestActivity extends AppCompatActivity {
         setContentView(R.layout.join_request);
 
         // 하단 탭바 설정
-        BottomNavigationActivity.setup(this, BottomNavigationActivity.CHILDREN);
+        TeacherBottomNavHelper.setup(
+                this,
+                TeacherBottomNavHelper.CHILDREN
+        );
 
         requestContainer = findViewById(R.id.request_container);
         tvEmpty = findViewById(R.id.tv_empty);
@@ -67,7 +74,7 @@ public class JoinRequestActivity extends AppCompatActivity {
         tabPending = findViewById(R.id.tab_pending);
         tabCompleted = findViewById(R.id.tab_completed);
 
-        // 원 코드 카드 둥근 모서리와 테두리
+        // 원 코드 카드 배경
         View codeCard = findViewById(R.id.code_card);
 
         GradientDrawable codeBackground =
@@ -76,11 +83,11 @@ public class JoinRequestActivity extends AppCompatActivity {
         codeBackground.setStroke(dp(1), 0xFFFFD36A);
         codeCard.setBackground(codeBackground);
 
-        // 복사 버튼 둥근 모양
+        // 복사 버튼 배경
         TextView copyButton = findViewById(R.id.btn_copy);
         copyButton.setBackground(rounded(Color.WHITE, 50));
 
-        // 대기 중 / 처리 완료 탭 전체 배경 둥글게
+        // 탭 전체 배경
         View tabContainer = findViewById(R.id.tab_container);
 
         GradientDrawable tabBackground =
@@ -130,16 +137,23 @@ public class JoinRequestActivity extends AppCompatActivity {
     void loadTestData() {
 
         pendingRequests.add(new RequestItem(
-                "민", "김민지", "선생님", "햇살반 신청"
+                "민",
+                "김민지",
+                "선생님",
+                "햇살반 신청"
         ));
 
         pendingRequests.add(new RequestItem(
-                "준", "박준영", "학부모",
+                "준",
+                "박준영",
+                "학부모",
                 "박도윤 (만 5세) · 햇살반 신청"
         ));
 
         pendingRequests.add(new RequestItem(
-                "수", "이수진", "학부모",
+                "수",
+                "이수진",
+                "학부모",
                 "이하은 (만 5세) · 햇살반 신청"
         ));
     }
@@ -155,14 +169,18 @@ public class JoinRequestActivity extends AppCompatActivity {
         // 선택된 탭 배경
         tabPending.setBackground(
                 rounded(
-                        showPending ? 0xFFFFB21E : Color.TRANSPARENT,
+                        showPending
+                                ? 0xFFFFB21E
+                                : Color.TRANSPARENT,
                         30
                 )
         );
 
         tabCompleted.setBackground(
                 rounded(
-                        !showPending ? 0xFFFFB21E : Color.TRANSPARENT,
+                        !showPending
+                                ? 0xFFFFB21E
+                                : Color.TRANSPARENT,
                         30
                 )
         );
@@ -189,7 +207,9 @@ public class JoinRequestActivity extends AppCompatActivity {
 
         // 비어 있는 경우
         tvEmpty.setVisibility(
-                currentList.isEmpty() ? View.VISIBLE : View.GONE
+                currentList.isEmpty()
+                        ? View.VISIBLE
+                        : View.GONE
         );
 
         if (currentList.isEmpty()) {
@@ -248,7 +268,10 @@ public class JoinRequestActivity extends AppCompatActivity {
         avatar.setBackground(rounded(avatarColor, 50));
 
         LinearLayout.LayoutParams avatarParams =
-                new LinearLayout.LayoutParams(dp(34), dp(34));
+                new LinearLayout.LayoutParams(
+                        dp(34),
+                        dp(34)
+                );
 
         avatarParams.rightMargin = dp(10);
 
@@ -276,18 +299,20 @@ public class JoinRequestActivity extends AppCompatActivity {
         // 역할 배지
         TextView role = makeText(
                 item.role,
-                9,
+                12,
                 item.role.equals("선생님")
                         ? 0xFF399B55
                         : 0xFFE99A24,
                 true
         );
 
-        role.setVisibility(View.VISIBLE);
         role.setSingleLine(true);
 
         role.setPadding(
-                dp(7), dp(3), dp(7), dp(3)
+                dp(7),
+                dp(3),
+                dp(7),
+                dp(3)
         );
 
         role.setBackground(
@@ -311,9 +336,10 @@ public class JoinRequestActivity extends AppCompatActivity {
 
         nameArea.addView(nameRow);
 
+        // 신청자 상세 정보
         TextView detail = makeText(
                 item.detail,
-                9,
+                12,
                 0xFF777777,
                 false
         );
@@ -330,68 +356,20 @@ public class JoinRequestActivity extends AppCompatActivity {
 
         nameArea.addView(detail, detailParams);
 
-        if (!showPending) {
+        LinearLayout.LayoutParams nameAreaParams =
+                new LinearLayout.LayoutParams(
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1
+                );
 
-            // 처리 완료: 정보 + 내보내기
-            LinearLayout.LayoutParams nameAreaParams =
-                    new LinearLayout.LayoutParams(
-                            0,
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            1
-                    );
+        infoRow.addView(nameArea, nameAreaParams);
 
-            infoRow.addView(nameArea, nameAreaParams);
+        card.addView(infoRow);
 
-            TextView export = makeText(
-                    "내보내기",
-                    11,
-                    Color.WHITE,
-                    true
-            );
+        // 대기 중인 요청에만 수락 / 거절 버튼 표시
+        if (showPending) {
 
-            export.setGravity(Gravity.CENTER);
-            export.setPadding(dp(13), 0, dp(13), 0);
-            export.setBackground(rounded(0xFFFFB21E, 10));
-
-            LinearLayout.LayoutParams exportParams =
-                    new LinearLayout.LayoutParams(
-                            dp(84),
-                            dp(34)
-                    );
-
-            exportParams.leftMargin = dp(8);
-
-            infoRow.addView(export, exportParams);
-
-            export.setOnClickListener(v -> {
-
-                completedRequests.remove(item);
-                renderRequests();
-
-                Toast.makeText(
-                        this,
-                        "내보내기 처리가 되었습니다.",
-                        Toast.LENGTH_SHORT
-                ).show();
-            });
-
-            card.addView(infoRow);
-
-        } else {
-
-            // 대기 중
-            LinearLayout.LayoutParams nameAreaParams =
-                    new LinearLayout.LayoutParams(
-                            0,
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            1
-                    );
-
-            infoRow.addView(nameArea, nameAreaParams);
-
-            card.addView(infoRow);
-
-            // 거절 / 수락 버튼
             LinearLayout buttonRow = new LinearLayout(this);
 
             buttonRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -451,36 +429,63 @@ public class JoinRequestActivity extends AppCompatActivity {
 
             buttonRow.addView(accept, acceptParams);
 
-            // 거절: 대기 목록에서만 제거
-            reject.setOnClickListener(v ->
-                    processRequest(item, false)
-            );
+            // 거절 확인창
+            reject.setOnClickListener(v -> {
 
-            // 수락: 처리 완료 목록으로 이동
-            accept.setOnClickListener(v ->
-                    processRequest(item, true)
-            );
+                new AlertDialog.Builder(this)
+                        .setTitle("가입 요청 거절")
+                        .setMessage(
+                                item.name
+                                        + "님의 가입 요청을 거절하시겠어요?"
+                        )
+                        .setNegativeButton("취소", null)
+                        .setPositiveButton("거절", (dialog, which) -> {
+                            processRequest(item, false);
+                        })
+                        .show();
+            });
+
+            // 수락 확인창
+            accept.setOnClickListener(v -> {
+
+                new AlertDialog.Builder(this)
+                        .setTitle("가입 요청 수락")
+                        .setMessage(
+                                item.name
+                                        + "님의 가입 요청을 수락하시겠어요?"
+                        )
+                        .setNegativeButton("취소", null)
+                        .setPositiveButton("수락하기", (dialog, which) -> {
+                            processRequest(item, true);
+                        })
+                        .show();
+            });
 
             card.addView(buttonRow, buttonRowParams);
         }
 
+        // 처리 완료 목록에는 내보내기 버튼을 표시하지 않음
         return card;
     }
 
     // 수락 / 거절 처리
     void processRequest(RequestItem item, boolean accepted) {
 
+        if (!pendingRequests.contains(item)) {
+            return;
+        }
+
         pendingRequests.remove(item);
 
         if (accepted) {
 
-            // 수락한 경우에만 처리 완료에 추가
+            // 수락한 경우 처리 완료 목록에 추가
             item.status = "수락 완료";
             completedRequests.add(item);
 
         } else {
 
-            // 거절한 경우 처리 완료에 추가하지 않음
+            // 거절한 경우 대기 목록에서 제거
             item.status = "거절 완료";
         }
 

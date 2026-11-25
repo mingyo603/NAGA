@@ -1,5 +1,6 @@
 package com.example.naga.ui.teacher;
 
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -34,7 +35,8 @@ public class MainTeacherActivity extends AppCompatActivity {
 
     ArrayList<PickupItem> pickupList = new ArrayList<>();
 
-    int newJoinRequestCount = 0;
+    // 가입 요청 테스트 데이터
+    int newJoinRequestCount = 3;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -42,7 +44,10 @@ public class MainTeacherActivity extends AppCompatActivity {
         setContentView(R.layout.main_teacher);
 
         // 하단 탭바 설정
-        BottomNavigationActivity.setup(this, BottomNavigationActivity.HOME);
+        TeacherBottomNavHelper.setup(
+                this,
+                TeacherBottomNavHelper.HOME
+        );
 
         tvTotalPickupCount = findViewById(R.id.tv_total_pickup_count);
         tvCompletedCount = findViewById(R.id.tv_completed_count);
@@ -68,9 +73,7 @@ public class MainTeacherActivity extends AppCompatActivity {
         tvRequestIcon.setBackground(requestIconBg);
 
         // 새 가입 요청 카드 클릭
-        cardNewRequest.setOnClickListener(v -> {
-            openJoinRequest();
-        });
+        cardNewRequest.setOnClickListener(v -> openJoinRequest());
 
         // 테스트용 하원 명단
         pickupList.add(new PickupItem(
@@ -103,18 +106,46 @@ public class MainTeacherActivity extends AppCompatActivity {
         updateSummary();
     }
 
+    // 마이페이지와 동일한 교사 이름 사용
+    @Override
+    protected void onResume() {
+        super.onResume();
+        loadTeacherName();
+    }
+
+    void loadTeacherName() {
+
+        String teacherName = getSharedPreferences(
+                "teacher_profile",
+                MODE_PRIVATE
+        ).getString("name", "김민지");
+
+        if (teacherName == null || teacherName.trim().isEmpty()) {
+            teacherName = "김민지";
+        }
+
+        TextView tvTeacherName = findViewById(R.id.tv_teacher_name);
+
+        if (tvTeacherName != null) {
+            tvTeacherName.setText(teacherName);
+        }
+    }
+
     // 가입 요청 화면 열기
     void openJoinRequest() {
+
         Intent intent = new Intent(
                 MainTeacherActivity.this,
                 JoinRequestActivity.class
         );
 
+        // 메인 화면은 백스택에 유지
         startActivity(intent);
     }
 
     // 새 가입 요청 숫자
     void updateNewRequestCount() {
+
         tvNewRequestCount.setText(
                 "새 가입 요청 " + newJoinRequestCount + "건"
         );
@@ -239,18 +270,11 @@ public class MainTeacherActivity extends AppCompatActivity {
             buttonParams.leftMargin = dp(4);
             btnHandover.setLayoutParams(buttonParams);
 
-            // 버튼 클릭
+            // 인계 확인 버튼 클릭
             btnHandover.setOnClickListener(v -> {
 
                 if (!item.isCompleted) {
-
-                    item.isCompleted = true;
-
-                    btnHandover.setText("인계완료");
-
-                    setHandoverButtonStyle(btnHandover, true);
-
-                    updateSummary();
+                    showHandoverConfirmDialog(item, btnHandover);
                 }
             });
 
@@ -278,6 +302,35 @@ public class MainTeacherActivity extends AppCompatActivity {
                 layoutPickupList.addView(divider);
             }
         }
+    }
+
+    // 인계 확인 다이얼로그
+    void showHandoverConfirmDialog(
+            PickupItem item,
+            MaterialButton button
+    ) {
+
+        new AlertDialog.Builder(this)
+                .setTitle("인계 확인")
+                .setMessage(
+                        item.childName
+                                + " 아동을 보호자에게 안전하게 인계하셨나요?\n\n"
+                                + "인계 완료 후에는 상태를 되돌릴 수 없습니다."
+                )
+                .setNegativeButton("취소", (dialog, which) -> {
+                    dialog.dismiss();
+                })
+                .setPositiveButton("인계 완료", (dialog, which) -> {
+
+                    item.isCompleted = true;
+
+                    button.setText("인계완료");
+
+                    setHandoverButtonStyle(button, true);
+
+                    updateSummary();
+                })
+                .show();
     }
 
     // 인계 버튼 색상 설정

@@ -1,5 +1,6 @@
 package com.example.naga.ui.center;
 
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.widget.TextView;
@@ -21,6 +22,10 @@ public class JoinCenterWaitingActivity extends AppCompatActivity {
     TextView tvChildInfo;
     TextView tvRetryCode;
 
+    String centerId = "";
+    String classId = "";
+    String childId = "";
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -31,17 +36,23 @@ public class JoinCenterWaitingActivity extends AppCompatActivity {
         tvChildInfo = findViewById(R.id.tv_child_info);
         tvRetryCode = findViewById(R.id.tv_retry_code);
 
-        // 이전 화면에서 전달받은 원 및 반 정보
+        // 이전 화면에서 전달받은 정보
         String centerName =
                 getIntent().getStringExtra("centerName");
 
         String selectedClass =
                 getIntent().getStringExtra("selectedClass");
 
-        String childId =
+        centerId =
+                getIntent().getStringExtra("centerId");
+
+        classId =
+                getIntent().getStringExtra("classId");
+
+        childId =
                 getIntent().getStringExtra("childId");
 
-        // ===== 테스트용 아이 정보 조회 시작 =====
+        // ===== 테스트용 아이 정보 조회 =====
 
         SharedPreferences preferences =
                 getSharedPreferences("child_info", MODE_PRIVATE);
@@ -52,7 +63,6 @@ public class JoinCenterWaitingActivity extends AppCompatActivity {
         String childName = "";
         String childBirth = "";
 
-        // 전달받은 아이 ID와 저장된 아이 ID가 같은지 확인
         if (childId != null && childId.equals(savedChildId)) {
 
             childName = preferences.getString("childName", "");
@@ -84,10 +94,28 @@ public class JoinCenterWaitingActivity extends AppCompatActivity {
         );
 
         // 다시 입력하기
-        tvRetryCode.setOnClickListener(v -> finish());
+        tvRetryCode.setOnClickListener(v -> retryCenterCode());
     }
 
-    // 생년월일로 만 나이 계산
+    // ===== 다시 입력하기 =====
+
+    void retryCenterCode() {
+
+        Intent intent = new Intent(
+                JoinCenterWaitingActivity.this,
+                JoinCenterActivity.class
+        );
+
+        // 기존 대기 화면을 스택에서 제거
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+
+        startActivity(intent);
+
+        finish();
+    }
+
+    // ===== 생년월일로 만 나이 계산 =====
+
     int calculateAge(String birthDate) {
 
         SimpleDateFormat dateFormat =
