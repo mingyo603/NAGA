@@ -3,13 +3,18 @@ package com.example.naga.data.kindergarten;
 import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.Kindergarten;
 import com.example.naga.data.common.model.KindergartenClass;
+import com.example.naga.data.common.model.User;
+import com.example.naga.data.common.model.UserRole;
 
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
 import com.google.firebase.Timestamp;
 import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.firestore.CollectionReference;
+import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.FirebaseFirestoreException;
 
 import java.util.Date;
 import java.util.List;
@@ -42,7 +47,6 @@ public class KindergartenRepository {
     }
 
     // 기관 정보 조회
-    // kindergartens/{kgId}
     public Task<Kindergarten> getKindergarten(String kgId) {
 
         if (!isLoggedIn()) {
@@ -74,7 +78,6 @@ public class KindergartenRepository {
     }
 
     // 특정 기관의 전체 반 목록 조회
-    // kindergartens/{kgId}/classes
     public Task<List<KindergartenClass>> getClasses(String kgId) {
 
         if (!isLoggedIn()) {
@@ -97,7 +100,6 @@ public class KindergartenRepository {
     }
 
     // 특정 반 정보 조회
-    // kindergartens/{kgId}/classes/{classId}
     public Task<KindergartenClass> getClass(
             String kgId,
             String classId) {
@@ -135,7 +137,6 @@ public class KindergartenRepository {
     }
 
     // 특정 교사가 담당하는 반 목록 조회
-    // kindergartens/{kgId}/classes
     public Task<List<KindergartenClass>> getClassesByTeacher(
             String kgId,
             String teacherUid) {
@@ -164,8 +165,7 @@ public class KindergartenRepository {
                 );
     }
 
-    // 초대 코드로 유치원 확인 (노션 A5)
-    // Firestore: kindergartens?invite_code={code}
+    // 초대 코드로 유치원 확인
     public Task<Kindergarten> getKindergartenByInviteCode(
             String inviteCode) {
 
@@ -200,7 +200,6 @@ public class KindergartenRepository {
                         return error("유치원 정보를 불러올 수 없습니다.");
                     }
 
-                    // 초대 코드 만료 검사
                     Timestamp expiresAt =
                             kindergarten.invite_code_expires_at;
 
@@ -211,6 +210,132 @@ public class KindergartenRepository {
                     }
 
                     return Tasks.forResult(kindergarten);
+                });
+    }
+
+    // 반 만들기 (교사)
+    // kindergartens/{kgId}/classes/{classId}
+    public Task<String> createClass(String kgId, String className) {
+
+        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
+
+        if (currentUser == null) {
+            return error("로그인이 필요합니다.");
+        }
+
+        if (isBlank(kgId)) {
+            return error("기관 ID가 필요합니다.");
+        }
+
+        if (isBlank(className)) {
+            return error("반 이름을 입력해주세요.");
+        }
+
+        String uid = currentUser.getUid();
+        String trimmedKgId = kgId.trim();
+        String trimmedName = className.trim();
+
+        DocumentReference userRef =
+                db.collection(FirestorePaths.USERS).document(uid);
+
+        DocumentReference kgRef =
+                kindergartensCollection().document(trimmedKgId);
+
+        DocumentReference classRef =
+                classesCollection(trimmedKgId).document();
+
+        return db.runTransaction(transaction -> {
+
+            User user = transaction.get(userRef).toObject(User.class);
+
+            if (user == null) {
+                throw new FirebaseFirestoreException(
+                        "사용자 정보를 찾을 수 없습니다.",
+                        FirebaseFirestoreException.Code.NOT_FOUND
+                );
+            }
+
+            if (!UserRole.TEACHER.name().equals(user.role)) {
+                throw new FirebaseFirestoreException(
+                        "교사만 반을 만들 수 있습니다.",
+                        FirebaseFirestoreException.Code.PERMISSION_DENIED
+                );
+            }
+
+            if (!trimmedKgId.equals(user.kg_id)) {
+                throw new FirebaseFirestoreException(
+                        "소속된 유치원에만 반을 만들 수 있습니다.",
+                        FirebaseFirestoreException.Code.PERMISSION_DENIED
+                );
+            }
+
+            if (!transaction.get(kgRef).exists()) {
+                throw new FirebaseFirestoreException(
+                        "유치원 정보를 찾을 수 없습니다.",
+                        FirebaseFirestoreException.Code.NOT_FOUND
+                );
+            }
+
+            KindergartenClass kindergartenClass =
+                    new KindergartenClass();
+
+            kindergartenClass.name = trimmedName;
+            kindergartenClass.teacher_id = uid;
+
+            transaction.set(classRef, kindergartenClass);
+
+            return classRef.getId();
+        });
+    }
+
+    // 우리 원 교사 목록 조회
+    // users 중 kg_id가 일치하고 role이 TEACHER인 사용자
+    public Task<List<User>> getTeachers(String kgId) {
+
+        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
+
+        if (currentUser == null) {
+            return error("로그인이 필요합니다.");
+        }
+
+        if (isBlank(kgId)) {
+            return error("기관 ID가 필요합니다.");
+        }
+
+        String trimmedKgId = kgId.trim();
+        String uid = currentUser.getUid();
+
+        return db.collection(FirestorePaths.USERS)
+                .document(uid)
+                .get()
+                .onSuccessTask(snapshot -> {
+
+                    User current = snapshot.toObject(User.class);
+
+                    if (current == null) {
+                        return error("사용자 정보를 찾을 수 없습니다.");
+                    }
+
+                    if (!UserRole.TEACHER.name().equals(current.role)) {
+                        return error("교사만 교사 목록을 조회할 수 있습니다.");
+                    }
+
+                    if (!trimmedKgId.equals(current.kg_id)) {
+                        return error("소속된 유치원의 교사만 조회할 수 있습니다.");
+                    }
+
+                    return db.collection(FirestorePaths.USERS)
+                            .whereEqualTo("kg_id", trimmedKgId)
+                            .whereEqualTo(
+                                    "role",
+                                    UserRole.TEACHER.name()
+                            )
+                            .get()
+                            .onSuccessTask(querySnapshot ->
+                                    Tasks.forResult(
+                                            querySnapshot.toObjects(User.class)
+                                    )
+                            );
                 });
     }
 
