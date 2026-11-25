@@ -538,6 +538,21 @@ service cloud.firestore {
       return /databases/$(database)/documents/helper_locks/$(uid + '_' + pickupDate.replace('-', ''));
     }
 
+    // 근처 보호자 후보인지 (findNearbyGuardians 기준과 같음):
+    // 대상자가 같은 기관·같은 반·같은 날짜 하원의 담당자이고,
+    // 그 하원이 결석이 아니며 요청 중·수락 상태도 아님 (직접 데리러 오는 사람)
+    function isNearbyCandidate(myPickup, helperPickupId, uid) {
+      return helperPickupId is string
+        && helperPickupId != ''
+        && exists(pickupPath(helperPickupId))
+        && get(pickupPath(helperPickupId)).data.get('guardian_id', null) == uid
+        && get(pickupPath(helperPickupId)).data.get('kg_id', null) == myPickup.kg_id
+        && get(pickupPath(helperPickupId)).data.get('class_id', null) == myPickup.class_id
+        && get(pickupPath(helperPickupId)).data.get('pickup_date', null) == myPickup.pickup_date
+        && get(pickupPath(helperPickupId)).data.get('status', 0) != 90
+        && !(get(pickupPath(helperPickupId)).data.get('request_status', null) in [10, 20]);
+    }
+
     // uid 가 도우미로 맡아 아직 진행 중인 대리 하원인지 (수락 20, 귀가·결석 전)
     function isActiveProxyOf(data, uid) {
       return data.get('guardian_id', null) == uid
@@ -718,13 +733,21 @@ service cloud.firestore {
           || exists(targetPath(pickupId, request.auth.uid));
 
         // 요청 보내기 (보호자): 응답 대기로만, 나에게는 불가
-        // 대상자는 같은 기관 보호자, 하원은 대기 상태·요청 가능한 날짜(오늘 ~ 7일 뒤)
+        // 대상자는 같은 기관 보호자이고 요청 받기를 켠 사람,
+        // 그리고 같은 반·같은 날짜에 직접 데리러 오는 담당자 (helper_pickup_id = 대상자가 맡은 하원)
+        // 하원은 대기 상태·요청 가능한 날짜(오늘 ~ 7일 뒤)
         allow create, update: if isGuardian(pickupChild(get(pickupPath(pickupId)).data))
           && uid != request.auth.uid
           && exists(userPath(uid))
           && get(userPath(uid)).data.get('role', '') == 'PARENT'
+          && get(userPath(uid)).data.get('accepts_requests', false) == true
           && get(userPath(uid)).data.get('kg_id', '')
             == get(pickupPath(pickupId)).data.kg_id
+          && isNearbyCandidate(
+            get(pickupPath(pickupId)).data,
+            request.resource.data.get('helper_pickup_id', ''),
+            uid
+          )
           && get(pickupPath(pickupId)).data.status == 10
           && isRequestableDate(get(pickupPath(pickupId)).data.pickup_date)
           && request.resource.data.user_id == uid
@@ -873,7 +896,70 @@ service cloud.firestore {
             );
         }
 
-        // 알림이 실제 채팅방·하원과 관계있는지: 보내는 사람과 받는 사람 모두 관계자여야 함
+        // 채팅 알림: 같은 기관, 둘 다 채팅방 참여자, 방의 마지막 메시지를 내가 보냈을 때만
+        function validChatNoti(roomId, toUid) {
+          return isSameKgUser(toUid)
+            && exists(chatRoomPath(roomId))
+            && request.auth.uid in get(chatRoomPath(roomId)).data.participants
+            && toUid in get(chatRoomPath(roomId)).data.participants
+            && get(chatRoomPath(roomId)).data.get('last_msg_id', null) is string
+            && get(messagePath(roomId, get(chatRoomPath(roomId)).data.last_msg_id))
+              .data.sender_id == request.auth.uid;
+        }
+
+        // 하원 알림: 알림 종류마다 하원 상태(실제로 그 일이 일어났는지)와 보내는·받는 사람을 확인
+        // (읽는 문서: 하원·아이·반·대상자 문서뿐이라 읽기 한도 안에 들어감)
+        function validPickupNoti(type, pickupId, toUid) {
+          let me = request.auth.uid;
+          let p = get(pickupPath(pickupId)).data;
+          let guardians = get(childPath(p.child_id)).data.get('guardian_ids', []);
+          let rs = p.get('request_status', null);
+
+          return (
+              // 요청: 요청 중(10), 아이 보호자가 → 응답 대기 중인 요청 대상자에게
+              type == 'PICKUP_REQUEST'
+              && rs == 10
+              && me in guardians
+              && exists(targetPath(pickupId, toUid))
+              && get(targetPath(pickupId, toUid)).data.response == 0
+            )
+            || (
+              // 수락: 수락(20), 수락한 도우미가 → 요청한 보호자·원래 담당자에게
+              type == 'PICKUP_ACCEPTED'
+              && rs == 20
+              && me == p.get('guardian_id', null)
+              && (toUid == p.get('requested_by', null)
+                || toUid == p.get('original_guardian_id', null))
+            )
+            || (
+              // 취소: 취소(80), 아이 보호자나 수락했던 도우미가 → 하원 관계자에게
+              type == 'PICKUP_CANCELED'
+              && rs == 80
+              && (me in guardians
+                || (exists(targetPath(pickupId, me))
+                  && get(targetPath(pickupId, me)).data.response == 1))
+              && isPickupParty(pickupId, p, toUid)
+            )
+            || (
+              // 인계: 인계 완료(30)·귀가(40), 인계한 담당 교사가 → 아이 보호자에게
+              type == 'HANDOVER'
+              && p.get('status', 0) in [30, 40]
+              && me == p.get('teacher_id', null)
+              && exists(classPath(p.kg_id, p.class_id))
+              && me == get(classPath(p.kg_id, p.class_id)).data.get('teacher_id', null)
+              && toUid in guardians
+            )
+            || (
+              // 당일 담당자 변경: 오늘 하원, 하원 관계자가 → 그 반 담당 교사에게
+              type == 'PICKUP_GUARDIAN_CHANGED'
+              && p.get('pickup_date', '') == kstDatePlus(0)
+              && exists(classPath(p.kg_id, p.class_id))
+              && toUid == get(classPath(p.kg_id, p.class_id)).data.get('teacher_id', null)
+              && isPickupParty(pickupId, p, me)
+            );
+        }
+
+        // 알림 종류와 가리키는 대상이 맞고, 실제 이벤트·권한이 맞는지
         function validNotiRef(toUid) {
           let d = request.resource.data;
 
@@ -881,9 +967,7 @@ service cloud.firestore {
               d.noti_type == 'CHAT'
               && d.get('ref_type', null) == 'CHAT_ROOM'
               && d.get('ref_id', null) is string
-              && exists(chatRoomPath(d.ref_id))
-              && request.auth.uid in get(chatRoomPath(d.ref_id)).data.participants
-              && toUid in get(chatRoomPath(d.ref_id)).data.participants
+              && validChatNoti(d.ref_id, toUid)
             )
             || (
               d.noti_type in [
@@ -893,8 +977,7 @@ service cloud.firestore {
               && d.get('ref_type', null) == 'PICKUP'
               && d.get('ref_id', null) is string
               && exists(pickupPath(d.ref_id))
-              && isPickupParty(d.ref_id, get(pickupPath(d.ref_id)).data, request.auth.uid)
-              && isPickupParty(d.ref_id, get(pickupPath(d.ref_id)).data, toUid)
+              && validPickupNoti(d.noti_type, d.ref_id, toUid)
             );
         }
 
@@ -942,6 +1025,8 @@ service cloud.firestore {
                 .hasAny(['last_msg', 'last_msg_at', 'last_msg_id'])
               || (
                 request.resource.data.last_msg_at == request.time
+                // 이번 요청에서 새로 만든 메시지여야 함 (예전 메시지를 다시 가리키기 불가)
+                && !exists(messagePath(roomId, request.resource.data.last_msg_id))
                 && existsAfter(messagePath(roomId, request.resource.data.last_msg_id))
                 && getAfter(messagePath(roomId, request.resource.data.last_msg_id))
                   .data.sender_id == request.auth.uid
@@ -978,11 +1063,12 @@ service cloud.firestore {
           }
         }
 
-        // 알림 보내기: 같은 기관 사람에게만, 안 읽음 상태로만,
-        // 실제 채팅방·하원의 관계자끼리만 (가입 요청 JOIN_REQUEST 는 서버 전용)
+        // 알림 보내기: 안 읽음 상태로만, 알림 종류에 맞는 실제 채팅·하원 이벤트가 있을 때
+        // 그 일을 한 사람이 정해진 상대에게만 (가입 요청 JOIN_REQUEST 는 서버 전용)
+        // 같은 기관 확인: 채팅은 users 로, 하원은 하원 관계자 확인으로 보장
         // (읽음 처리는 위 users 블록의 notifications 규칙)
         match /users/{uid}/notifications/{notiId} {
-          allow create: if isSameKgUser(uid)
+          allow create: if isSignedIn()
             && request.resource.data.keys().hasOnly([
               'noti_id', 'noti_type', 'title', 'body',
               'ref_type', 'ref_id', 'is_read', 'created_at'

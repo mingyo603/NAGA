@@ -154,8 +154,35 @@ beforeEach(async () => {
     await setDoc(doc(db, "users/bob"), userData("kg_a"));
     await setDoc(doc(db, "users/carol"), userData("kg_a"));
     await setDoc(doc(db, "users/dave"), userData("kg_b"));
+    // 하원 알림용: child_a 보호자 = alice, class_a 담당 교사 = teacher
+    await setDoc(doc(db, "users/teacher"), { ...userData("kg_a"), role: "TEACHER" });
+    await setDoc(doc(db, "kindergartens/kg_a/classes/class_a"),
+      { name: "해바라기반", teacher_id: "teacher" });
+    await setDoc(doc(db, "children/child_a"), {
+      name: "아이", kg_id: "kg_a", class_id: "class_a",
+      guardian_ids: ["alice"], status: 1
+    });
   });
 });
+
+// 채팅방 + 마지막 메시지(보낸 사람 sender)
+async function seedRoomWithLastMessage(sender) {
+  await testEnv.withSecurityRulesDisabled(async (c) => {
+    const db = c.firestore();
+    await setDoc(doc(db, "chat_rooms", ROOM_ID),
+      { ...roomData("alice", "bob"), last_msg: "hi", last_msg_at: new Date(), last_msg_id: "m0" });
+    await setDoc(doc(db, `chat_rooms/${ROOM_ID}/messages/m0`),
+      { sender_id: sender, msg_type: "TEXT", content: "hi", created_at: new Date() });
+  });
+}
+
+function pickupNoti(type) {
+  return notiData({ noti_type: type, ref_type: "PICKUP", ref_id: PICKUP_ID });
+}
+
+function sendNoti(from, to, data) {
+  return setDoc(doc(dbOf(from), `users/${to}/notifications/n_${Math.random()}`), data);
+}
 
 after(async () => {
   await testEnv.cleanup();
@@ -259,12 +286,79 @@ test("C 읽음 처리는 내 읽음 위치만 바꿀 수 있다", async () => {
 
 // ───────── 알림 ─────────
 
-test("C 같은 채팅방·같은 하원의 관계자에게 알림을 보낼 수 있다", async () => {
-  await seedRoom();
-  await seedPickup();
-  await assertSucceeds(setDoc(doc(dbOf("alice"), "users/bob/notifications/n1"), notiData()));
-  await assertSucceeds(setDoc(doc(dbOf("alice"), "users/bob/notifications/n2"),
-    notiData({ noti_type: "PICKUP_REQUEST", ref_type: "PICKUP", ref_id: PICKUP_ID })));
+test("C 방 미리보기는 이번에 새로 보낸 메시지만 가리킬 수 있다 (예전 메시지 재사용 불가)", async () => {
+  await seedRoomWithLastMessage("alice");
+  const db = dbOf("alice");
+  const batch = writeBatch(db);
+  batch.set(doc(db, `chat_rooms/${ROOM_ID}/messages/m1`), {
+    sender_id: "alice", msg_type: "TEXT", content: "새 메시지", created_at: serverTimestamp()
+  });
+  batch.update(doc(db, "chat_rooms", ROOM_ID), {
+    last_msg: "hi",               // 예전 메시지 m0 의 내용
+    last_msg_at: serverTimestamp(),
+    last_msg_id: "m0",
+    "last_read.alice": "m0"
+  });
+  await assertFails(batch.commit());
+});
+
+test("C 채팅 알림: 방금 메시지를 보낸 참여자만 상대에게", async () => {
+  await seedRoomWithLastMessage("alice");
+  await assertSucceeds(sendNoti("alice", "bob", notiData()));
+  // 마지막 메시지를 보내지 않은 bob 이 알림 만들기 불가
+  await assertFails(sendNoti("bob", "alice", notiData()));
+});
+
+test("C 요청 알림: 요청 중일 때 아이 보호자가 응답 대기 중인 대상자에게만", async () => {
+  await seedPickup({ status: 10, guardian_id: "alice", original_guardian_id: null, request_status: 10 });
+  await testEnv.withSecurityRulesDisabled(async (c) =>
+    setDoc(doc(c.firestore(), `daily_pickups/${PICKUP_ID}/targets/bob`),
+      { user_id: "bob", pickup_date: TODAY, response: 0 }));
+
+  await assertSucceeds(sendNoti("alice", "bob", pickupNoti("PICKUP_REQUEST")));
+  await assertFails(sendNoti("carol", "bob", pickupNoti("PICKUP_REQUEST")));   // 보호자 아님
+  await assertFails(sendNoti("alice", "carol", pickupNoti("PICKUP_REQUEST"))); // 대상자 아님
+  await assertFails(sendNoti("alice", "bob", pickupNoti("PICKUP_ACCEPTED")));  // 아직 수락 안 됨
+  await assertFails(sendNoti("alice", "bob", pickupNoti("HANDOVER")));         // 인계 안 됨
+});
+
+test("C 수락 알림: 수락 상태에서 수락한 도우미가 요청자에게만", async () => {
+  await seedPickup({ status: 10 });   // 도우미 bob 이 수락, 요청자 alice
+  await assertSucceeds(sendNoti("bob", "alice", pickupNoti("PICKUP_ACCEPTED")));
+  await assertFails(sendNoti("alice", "bob", pickupNoti("PICKUP_ACCEPTED")));  // 도우미가 아님
+  await assertFails(sendNoti("bob", "carol", pickupNoti("PICKUP_ACCEPTED")));  // 요청자가 아님
+  await assertFails(sendNoti("bob", "alice", pickupNoti("PICKUP_CANCELED")));  // 취소 안 됨
+});
+
+test("C 취소 알림: 취소 상태에서 보호자나 수락했던 도우미가 관계자에게만", async () => {
+  await seedPickup({ status: 10, guardian_id: "alice", request_status: 80 });
+  await testEnv.withSecurityRulesDisabled(async (c) =>
+    setDoc(doc(c.firestore(), `daily_pickups/${PICKUP_ID}/targets/bob`),
+      { user_id: "bob", pickup_date: TODAY, response: 1 }));
+
+  await assertSucceeds(sendNoti("bob", "alice", pickupNoti("PICKUP_CANCELED")));
+  await assertSucceeds(sendNoti("alice", "bob", pickupNoti("PICKUP_CANCELED")));
+  await assertFails(sendNoti("carol", "alice", pickupNoti("PICKUP_CANCELED"))); // 관계없는 사람
+  await assertFails(sendNoti("alice", "carol", pickupNoti("PICKUP_CANCELED")));
+});
+
+test("C 인계 알림: 인계 완료 상태에서 인계한 담당 교사가 아이 보호자에게만", async () => {
+  await seedPickup({ status: 30, teacher_id: "teacher" });
+  await assertSucceeds(sendNoti("teacher", "alice", pickupNoti("HANDOVER")));
+  await assertFails(sendNoti("bob", "alice", pickupNoti("HANDOVER")));      // 교사 아님
+  await assertFails(sendNoti("teacher", "carol", pickupNoti("HANDOVER")));  // 보호자 아님
+
+  await seedPickup({ status: 20, teacher_id: null });   // 아직 인계 전
+  await assertFails(sendNoti("teacher", "alice", pickupNoti("HANDOVER")));
+});
+
+test("C 하원 알림 중 읽는 문서가 가장 많은 경우도 읽기 한도 안에서 성공한다", async () => {
+  // 취소 알림을 담당 교사에게: 하원·아이·반·대상자 문서 2개를 모두 읽는 경우
+  await seedPickup({ status: 10, guardian_id: "alice", request_status: 80 });
+  await testEnv.withSecurityRulesDisabled(async (c) =>
+    setDoc(doc(c.firestore(), `daily_pickups/${PICKUP_ID}/targets/bob`),
+      { user_id: "bob", pickup_date: TODAY, response: 1 }));
+  await assertSucceeds(sendNoti("bob", "teacher", pickupNoti("PICKUP_CANCELED")));
 });
 
 test("C 알림: 실제 채팅방·하원과 관계없는 사람끼리는 보낼 수 없다", async () => {
@@ -379,9 +473,12 @@ test("C 명예의 전당 공개 여부는 본인만 바꿀 수 있다", async ()
 });
 
 test("C 당일 담당자 변경 알림은 보낼 수 있고, 가입 요청 알림은 앱이 직접 만들 수 없다 (서버 전용)", async () => {
-  await seedPickup();
-  await assertSucceeds(setDoc(doc(dbOf("alice"), "users/bob/notifications/n1"),
-    notiData({ noti_type: "PICKUP_GUARDIAN_CHANGED", ref_type: "PICKUP", ref_id: PICKUP_ID })));
+  await seedPickup({ status: 10 });   // 오늘 하원, 도우미 bob 이 수락해서 담당자가 바뀜
+  // 하원 관계자가 그 반 담당 교사에게만
+  await assertSucceeds(sendNoti("bob", "teacher", pickupNoti("PICKUP_GUARDIAN_CHANGED")));
+  await assertSucceeds(sendNoti("alice", "teacher", pickupNoti("PICKUP_GUARDIAN_CHANGED")));
+  await assertFails(sendNoti("alice", "bob", pickupNoti("PICKUP_GUARDIAN_CHANGED")));    // 교사 아님
+  await assertFails(sendNoti("carol", "teacher", pickupNoti("PICKUP_GUARDIAN_CHANGED"))); // 관계없는 사람
   await assertFails(setDoc(doc(dbOf("alice"), "users/bob/notifications/n2"),
     notiData({ noti_type: "JOIN_REQUEST", ref_type: "CHILD", ref_id: "child_a" })));
   await assertFails(setDoc(doc(dbOf("alice"), "users/bob/notifications/n3"),

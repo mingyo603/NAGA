@@ -82,6 +82,8 @@ public class PickupRequestRepository {
         public int distance_m;      // 요청한 보호자 집 ↔ 후보 집 거리
         public Integer walk_min;    // Tmap 결과 (연동 전에는 null)
         public Integer drive_min;
+
+        public String pickup_id;    // 후보가 그날 직접 데려가는 하원 ID (요청 대상자 검증용)
     }
 
     /** 받은 하원 요청 (화면 표시용): 내 targets 문서 + 그 하원 문서 */
@@ -172,6 +174,7 @@ public class PickupRequestRepository {
         }
         // 나와 이 아이의 보호자들은 후보에서 뺀다 (엄마가 요청하면 아빠가 목록에 뜨지 않게)
         Set<String> exclude = new HashSet<>();
+        Map<String, String> pickupOf = new HashMap<>();   // 후보 uid → 그 사람이 맡은 하원 ID
         exclude.add(myUid);
 
         return db.collection(FirestorePaths.CHILDREN).document(myPickup.child_id).get()
@@ -217,6 +220,7 @@ public class PickupRequestRepository {
                         String gid = doc.getString("guardian_id");
                         if (gid != null && !exclude.contains(gid)) {
                             uids.add(gid);
+                            pickupOf.putIfAbsent(gid, doc.getId());
                         }
                     }
                     List<Task<DocumentSnapshot>> reads = new ArrayList<>();
@@ -233,6 +237,7 @@ public class PickupRequestRepository {
                         NearbyGuardian g = new NearbyGuardian();
                         g.user = u;
                         g.distance_m = distanceM(myHome, u.home_geo);
+                        g.pickup_id = pickupOf.get(((DocumentSnapshot) o).getId());
                         list.add(g);
                     }
                     list.sort((a, b) -> Integer.compare(a.distance_m, b.distance_m));
@@ -376,6 +381,7 @@ public class PickupRequestRepository {
                     t.distance_m = candidate.distance_m;
                     t.walk_min = candidate.walk_min;
                     t.drive_min = candidate.drive_min;
+                    t.helper_pickup_id = candidate.pickup_id;
                     t.response = PickupStatus.RESPONSE_WAITING;
                     t.responded_at = null;
                     tx.set(targetRef, t);

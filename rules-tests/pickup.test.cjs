@@ -71,6 +71,11 @@ function basePickup(overrides = {}) {
   };
 }
 
+// 같은 반 다른 보호자가 오늘 직접 데리러 오는 자기 아이 하원 (근처 보호자 후보의 근거)
+function ownPickupId(uid) {
+  return `kid_${uid}_${TODAY_COMPACT}`;
+}
+
 function targetData(uid, overrides = {}) {
   return {
     user_id: uid,
@@ -80,6 +85,7 @@ function targetData(uid, overrides = {}) {
     drive_min: 2,
     response: 0,
     responded_at: null,
+    helper_pickup_id: ownPickupId(uid),
     ...overrides
   };
 }
@@ -144,6 +150,11 @@ beforeEach(async () => {
     await setDoc(doc(db, "users/teacher2"), userData("TEACHER", "kg_a"));
     await setDoc(doc(db, "users/outsider"), userData("PARENT", "kg_b"));
     await setDoc(doc(db, "users/neighbor"), userData("PARENT", "kg_a"));
+    // 같은 반 보호자들이 오늘 자기 아이를 직접 데리러 오는 하원 (요청 대상 후보)
+    for (const uid of ["helper", "dad2", "neighbor"]) {
+      await setDoc(doc(db, "daily_pickups", ownPickupId(uid)),
+        basePickup({ child_id: `kid_${uid}`, guardian_id: uid }));
+    }
     await setDoc(doc(db, "kindergartens/kg_a/classes/class_a"), {
       name: "해바라기반",
       teacher_id: "teacher"
@@ -355,6 +366,49 @@ test("B 요청 대상자: 교사·다른 기관·없는 사용자에게는 보�
   await assertFails(send("teacher2"));
   await assertFails(send("outsider"));
   await assertFails(send("nobody"));
+});
+
+test("B 요청 대상자: 요청 받기를 끈 사람에게는 보낼 수 없다", async () => {
+  await seedPending();
+  await testEnv.withSecurityRulesDisabled(async (c) =>
+    updateDoc(doc(c.firestore(), "users/neighbor"), { accepts_requests: false }));
+  await assertFails(setDoc(doc(dbOf("mom"), `daily_pickups/${PICKUP_ID}/targets/neighbor`),
+    targetData("neighbor")));
+});
+
+test("B 요청 대상자: 같은 반·같은 날짜에 직접 데리러 오는 담당자만 (근처 보호자 후보 기준)", async () => {
+  await seedPending();
+  const send = (overrides) => setDoc(
+    doc(dbOf("mom"), `daily_pickups/${PICKUP_ID}/targets/neighbor`),
+    targetData("neighbor", overrides));
+
+  // 근거 하원 없이
+  await assertFails(send({ helper_pickup_id: "" }));
+  // 남이 맡은 하원을 근거로
+  await assertFails(send({ helper_pickup_id: ownPickupId("dad2") }));
+
+  await testEnv.withSecurityRulesDisabled(async (c) => {
+    const db = c.firestore();
+    // 다른 반
+    await setDoc(doc(db, "daily_pickups", "kid_other_class"),
+      basePickup({ child_id: "kid_x", guardian_id: "neighbor", class_id: "class_b" }));
+    // 다른 날짜
+    await setDoc(doc(db, "daily_pickups", "kid_other_day"),
+      basePickup({ child_id: "kid_y", guardian_id: "neighbor", pickup_date: "2000-01-01" }));
+    // 결석
+    await setDoc(doc(db, "daily_pickups", "kid_absent"),
+      basePickup({ child_id: "kid_z", guardian_id: "neighbor", status: 90 }));
+    // 본인도 대리 하원을 요청 중
+    await setDoc(doc(db, "daily_pickups", "kid_requesting"),
+      basePickup({ child_id: "kid_w", guardian_id: "neighbor", request_status: 10 }));
+  });
+  await assertFails(send({ helper_pickup_id: "kid_other_class" }));
+  await assertFails(send({ helper_pickup_id: "kid_other_day" }));
+  await assertFails(send({ helper_pickup_id: "kid_absent" }));
+  await assertFails(send({ helper_pickup_id: "kid_requesting" }));
+
+  // 정상 후보
+  await assertSucceeds(send({}));
 });
 
 test("B 7일 넘게 남은 하원이나 지난 하원에는 요청할 수 없다", async () => {
