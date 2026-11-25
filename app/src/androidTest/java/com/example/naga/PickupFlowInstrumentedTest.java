@@ -339,34 +339,50 @@ public class PickupFlowInstrumentedTest {
 
     @Test
     public void helper_concurrentAccepts_onlyOneSucceeds() throws Exception {
-        DailyPickup pA = await(pickupRepo.ensureTodayPickup(childA));
-        await(pickupRepo.ensureTodayPickup(childB));
-        DailyPickup pC = await(pickupRepo.ensureTodayPickup(childC));
+        // 두 호출이 실제로 겹치지 않을 수도 있어서, 데이터를 새로 만들어 3번 반복한다
+        for (int round = 1; round <= 3; round++) {
+            resetPickups();
 
-        PickupRequestRepository.NearbyGuardian candA =
-                find(await(requestRepo.findNearbyGuardians(pA, mom, MOM_HOME)), helper);
-        PickupRequestRepository.NearbyGuardian candC =
-                find(await(requestRepo.findNearbyGuardians(pC, mom2, MOM2_HOME)), helper);
-        await(requestRepo.sendRequest(pA.pickup_id, mom, "A 요청", candA));
-        await(requestRepo.sendRequest(pC.pickup_id, mom2, "C 요청", candC));
+            DailyPickup pA = await(pickupRepo.ensureTodayPickup(childA));
+            await(pickupRepo.ensureTodayPickup(childB));
+            DailyPickup pC = await(pickupRepo.ensureTodayPickup(childC));
 
-        // 두 수락을 기다리지 않고 동시에 보낸다
-        Task<Void> acceptA = requestRepo.acceptRequest(pA.pickup_id, helper);
-        Task<Void> acceptC = requestRepo.acceptRequest(pC.pickup_id, helper);
-        await(Tasks.whenAllComplete(acceptA, acceptC));
+            PickupRequestRepository.NearbyGuardian candA =
+                    find(await(requestRepo.findNearbyGuardians(pA, mom, MOM_HOME)), helper);
+            PickupRequestRepository.NearbyGuardian candC =
+                    find(await(requestRepo.findNearbyGuardians(pC, mom2, MOM2_HOME)), helper);
+            await(requestRepo.sendRequest(pA.pickup_id, mom, "A 요청", candA));
+            await(requestRepo.sendRequest(pC.pickup_id, mom2, "C 요청", candC));
 
-        int succeeded = (acceptA.isSuccessful() ? 1 : 0) + (acceptC.isSuccessful() ? 1 : 0);
-        assertEquals("동시에 눌러도 한 건만 수락돼야 해요", 1, succeeded);
+            // 두 수락을 기다리지 않고 동시에 보낸다
+            Task<Void> acceptA = requestRepo.acceptRequest(pA.pickup_id, helper);
+            Task<Void> acceptC = requestRepo.acceptRequest(pC.pickup_id, helper);
+            await(Tasks.whenAllComplete(acceptA, acceptC));
 
-        int assigned = 0;
-        for (String id : new String[]{pA.pickup_id, pC.pickup_id}) {
-            DailyPickup p = read(id);
-            if (helper.equals(p.guardian_id) && p.request_status != null
-                    && p.request_status == PickupStatus.REQUEST_ACCEPTED) {
-                assigned++;
+            int succeeded = (acceptA.isSuccessful() ? 1 : 0) + (acceptC.isSuccessful() ? 1 : 0);
+            assertEquals(round + "회차: 동시에 눌러도 한 건만 수락돼야 해요", 1, succeeded);
+
+            int assigned = 0;
+            for (String id : new String[]{pA.pickup_id, pC.pickup_id}) {
+                DailyPickup p = read(id);
+                if (helper.equals(p.guardian_id) && p.request_status != null
+                        && p.request_status == PickupStatus.REQUEST_ACCEPTED) {
+                    assigned++;
+                }
             }
+            assertEquals(round + "회차: DB에도 도우미가 맡은 대리 하원은 한 건이어야 해요", 1, assigned);
         }
-        assertEquals("DB에도 도우미가 맡은 대리 하원은 한 건이어야 해요", 1, assigned);
+    }
+
+    /** 반복 테스트용: 오늘 하원 문서·요청 대상·도우미 표시 문서를 지워 처음 상태로 */
+    private void resetPickups() throws Exception {
+        String today = PickupRepository.todayCompact();
+        for (String childId : new String[]{childA, childB, childC}) {
+            DocumentReference p = pickupRef(FirestorePaths.pickupId(childId, today));
+            PartCTestUtils.deleteAll(db, p.collection(FirestorePaths.TARGETS));
+            await(p.delete());
+        }
+        await(db.collection("helper_locks").document(helper + "_" + today).delete());
     }
 
     // ── ⑥ 1분 조건: 안 움직여도 시간이 지나면 Tmap 다시 호출 ──────
