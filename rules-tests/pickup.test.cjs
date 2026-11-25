@@ -411,23 +411,35 @@ test("B 요청 대상자: 같은 반·같은 날짜에 직접 데리러 오는 �
   await assertSucceeds(send({}));
 });
 
-test("B 7일 넘게 남은 하원이나 지난 하원에는 요청할 수 없다", async () => {
-  const later = new Date(Date.now() + 9 * 3600000 + 8 * 86400000).toISOString().slice(0, 10);
-  const laterId = `child_a_${later.replace(/-/g, "")}`;
-  await testEnv.withSecurityRulesDisabled(async (c) =>
-    setDoc(doc(c.firestore(), "daily_pickups", laterId), basePickup({ pickup_date: later })));
+// days 일 뒤 하원에 helper 에게 요청 보내기 (helper 도 그날 같은 반 하원 담당)
+async function requestDaysLater(days) {
+  const date = new Date(Date.now() + 9 * 3600000 + days * 86400000).toISOString().slice(0, 10);
+  const compact = date.replace(/-/g, "");
+  const pickupId = `child_a_${compact}`;
+  const helperPickupId = `kid_helper_${compact}`;
+  await testEnv.withSecurityRulesDisabled(async (c) => {
+    const db = c.firestore();
+    await setDoc(doc(db, "daily_pickups", pickupId), basePickup({ pickup_date: date }));
+    await setDoc(doc(db, "daily_pickups", helperPickupId),
+      basePickup({ child_id: "kid_helper", guardian_id: "helper", pickup_date: date }));
+  });
 
   const db = dbOf("mom");
   const batch = writeBatch(db);
-  batch.update(doc(db, "daily_pickups", laterId), {
+  batch.update(doc(db, "daily_pickups", pickupId), {
     request_status: 10,
     request_message: "부탁해요",
     requested_by: "mom",
     requested_at: serverTimestamp()
   });
-  batch.set(doc(db, `daily_pickups/${laterId}/targets/helper`),
-    targetData("helper", { pickup_date: later }));
-  await assertFails(batch.commit());
+  batch.set(doc(db, `daily_pickups/${pickupId}/targets/helper`),
+    targetData("helper", { pickup_date: date, helper_pickup_id: helperPickupId }));
+  return batch.commit();
+}
+
+test("B 요청 가능 날짜는 오늘 포함 7일(오늘 ~ 6일 뒤)까지", async () => {
+  await assertSucceeds(requestDaysLater(6));
+  await assertFails(requestDaysLater(7));
 });
 
 // ───────── 수락·거절 ─────────

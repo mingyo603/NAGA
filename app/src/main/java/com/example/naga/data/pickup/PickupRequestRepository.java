@@ -56,7 +56,7 @@ public class PickupRequestRepository {
     private static final TimeZone KST = TimeZone.getTimeZone("Asia/Seoul");
 
     /** 오늘부터 며칠 뒤 하원까지 요청할 수 있는지 */
-    public static final int REQUEST_DAYS_AHEAD = 7;
+    public static final int REQUEST_DAYS_AHEAD = 6;     // 오늘 포함 7일 (오늘 ~ 6일 뒤)
 
 
     /** 요청 후 이 시간(분) 동안 수락이 없으면 만료. 서버 함수(functions/index.js)와 같은 값 */
@@ -336,7 +336,7 @@ public class PickupRequestRepository {
                     }
                     if (!isRequestableDate(p.pickup_date)) {
                         throw new FirebaseFirestoreException(
-                                "오늘부터 " + REQUEST_DAYS_AHEAD + "일 뒤까지의 하원만 요청할 수 있어요",
+                                "오늘 포함 7일 이내의 하원만 요청할 수 있어요",
                                 FirebaseFirestoreException.Code.FAILED_PRECONDITION);
                     }
                     if (p.status != PickupStatus.WAITING) {
