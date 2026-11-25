@@ -435,7 +435,8 @@ public class HomeCalendarController {
                     R.id.btn_home_daily_cancel
             );
 
-            if (item.requestId == null) {
+            if (item.requestId == null
+                    || !ReceivedRequestStore.canCancelAcceptedRequest(item.requestId)) {
 
                 // 고정 테스트 일정은 실제 요청이 아니므로 취소 버튼 숨김
                 cancelButton.setVisibility(View.GONE);

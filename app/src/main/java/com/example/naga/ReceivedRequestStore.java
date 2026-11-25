@@ -216,7 +216,39 @@ public class ReceivedRequestStore {
 
     }
 
-        // 로컬 테스트용: 수락한 대리 하원 요청 취소
+
+    // 현재 로그인한 테스트 사용자가 이 요청을 취소할 수 있는지 확인
+    public static synchronized boolean canCancelAcceptedRequest(
+            String requestId
+    ) {
+
+        initializeTestData();
+
+        if (requestId == null) {
+            return false;
+        }
+
+        for (ReceivedRequest request : allRequests) {
+
+            if (!requestId.equals(request.id)) {
+                continue;
+            }
+
+            return request.requestStatus
+                    == DemoScenarioData.REQUEST_ACCEPTED
+                    && request.pickupStatus
+                    == DemoScenarioData.PICKUP_WAITING
+                    && DemoScenarioData.CURRENT_USER_UID.equals(
+                    request.guardianUid
+            )
+                    && request.originalGuardianUid != null;
+        }
+
+        return false;
+    }
+
+
+    // 로컬 테스트용: 수락한 대리 하원 요청 취소
         public static synchronized boolean cancelAcceptedRequest(
                 String requestId
         ) {
@@ -253,12 +285,6 @@ public class ReceivedRequestStore {
 
                 // 원래 보호자가 있는지 확인
                 if (request.originalGuardianUid == null) {
-                    return false;
-                }
-
-                // 이미 하원 예정 시간이 지났으면 취소 불가
-                if (request.pickupTimeMillis
-                        <= System.currentTimeMillis()) {
                     return false;
                 }
 
