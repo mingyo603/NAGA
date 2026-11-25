@@ -356,6 +356,23 @@ public class KindergartenRepositoryInstrumentedTest {
             assertEquals(1, classes.size());
             assertEquals(createdClassId, classes.get(0).class_id);
 
+            // 8. 동일한 이름은 공백을 포함해 다시 생성할 수 없어야 한다.
+            assertCreateClassFails(kgId, "  햇살반  ");
+            assertEquals(1, await(repository.getClasses(kgId)).size());
+
+            // 예전 자동 ID 방식으로 저장된 반도 중복 생성하면 안 된다.
+            DocumentReference legacyRef = kgRef.collection(FirestorePaths.CLASSES)
+                    .document("legacy_" + testId);
+            Map<String, Object> legacyData = new HashMap<>();
+            legacyData.put("name", "별님반");
+            legacyData.put("teacher_id", testUid);
+            await(legacyRef.set(legacyData));
+            try {
+                assertCreateClassFails(kgId, "별님반");
+            } finally {
+                safeDelete(legacyRef, cleanupErrors);
+            }
+
             // 8. 담당 교사 반 목록 조회
             List<KindergartenClass> teacherClasses = await(
                     repository.getClassesByTeacher(
@@ -429,6 +446,18 @@ public class KindergartenRepositoryInstrumentedTest {
                                 + cleanupErrors
                 );
             }
+        }
+    }
+
+    private void assertCreateClassFails(String kgId, String name) throws Exception {
+        try {
+            await(repository.createClass(kgId, name));
+            fail("같은 이름의 반 생성이 차단되어야 합니다: " + name);
+        } catch (ExecutionException e) {
+            assertNotNull(e.getCause());
+            assertTrue("예상과 다른 오류: " + e.getCause(),
+                    e.getCause().getMessage() != null
+                            && e.getCause().getMessage().contains("같은 이름의 반"));
         }
     }
 

@@ -16,6 +16,10 @@ import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.FirebaseFirestoreException;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Locale;
 import java.util.Date;
 import java.util.List;
 
@@ -241,51 +245,89 @@ public class KindergartenRepository {
         DocumentReference kgRef =
                 kindergartensCollection().document(trimmedKgId);
 
+        // 신규 반은 정규화된 이름으로 결정적인 문서 ID를 사용한다.
+        // 같은 원에서 동시에 생성해도 트랜잭션이 하나만 성공하도록 한다.
+        String classDocumentId = classIdForName(trimmedName);
         DocumentReference classRef =
-                classesCollection(trimmedKgId).document();
+                classesCollection(trimmedKgId).document(classDocumentId);
 
-        return db.runTransaction(transaction -> {
+        // 과거 자동 생성 ID로 저장한 반과의 중복도 사전에 확인한다.
+        // 이 조회만으로 동시 요청을 차단할 수는 없으므로,
+        // 신규 반은 아래의 결정적 ID와 트랜잭션으로 별도 보호한다.
+        return classesCollection(trimmedKgId)
+                .whereEqualTo("name", trimmedName)
+                .limit(1)
+                .get()
+                .onSuccessTask(existing -> {
+                    if (!existing.isEmpty()) {
+                        return error("같은 이름의 반이 이미 존재합니다.");
+                    }
 
-            User user = transaction.get(userRef).toObject(User.class);
+                    return db.runTransaction(transaction -> {
+                        User user = transaction.get(userRef).toObject(User.class);
 
-            if (user == null) {
-                throw new FirebaseFirestoreException(
-                        "사용자 정보를 찾을 수 없습니다.",
-                        FirebaseFirestoreException.Code.NOT_FOUND
-                );
+                        if (user == null) {
+                            throw new FirebaseFirestoreException(
+                                    "사용자 정보를 찾을 수 없습니다.",
+                                    FirebaseFirestoreException.Code.NOT_FOUND
+                            );
+                        }
+
+                        if (!UserRole.TEACHER.name().equals(user.role)) {
+                            throw new FirebaseFirestoreException(
+                                    "교사만 반을 만들 수 있습니다.",
+                                    FirebaseFirestoreException.Code.PERMISSION_DENIED
+                            );
+                        }
+
+                        if (!trimmedKgId.equals(user.kg_id)) {
+                            throw new FirebaseFirestoreException(
+                                    "소속된 유치원에만 반을 만들 수 있습니다.",
+                                    FirebaseFirestoreException.Code.PERMISSION_DENIED
+                            );
+                        }
+
+                        if (!transaction.get(kgRef).exists()) {
+                            throw new FirebaseFirestoreException(
+                                    "유치원 정보를 찾을 수 없습니다.",
+                                    FirebaseFirestoreException.Code.NOT_FOUND
+                            );
+                        }
+
+                        if (transaction.get(classRef).exists()) {
+                            throw new FirebaseFirestoreException(
+                                    "같은 이름의 반이 이미 존재합니다.",
+                                    FirebaseFirestoreException.Code.ALREADY_EXISTS
+                            );
+                        }
+
+                        KindergartenClass kindergartenClass =
+                                new KindergartenClass();
+                        kindergartenClass.name = trimmedName;
+                        kindergartenClass.teacher_id = uid;
+                        transaction.set(classRef, kindergartenClass);
+                        return classRef.getId();
+                    });
+                });
+    }
+
+    // Firestore 문서 ID는 반 이름의 SHA-256 해시로 결정한다.
+    // 새 반의 동시 생성 요청이 같은 문서에 충돌하도록 하기 위함이다.
+    private static String classIdForName(String name) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] bytes = digest.digest(
+                    name.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8)
+            );
+            StringBuilder id = new StringBuilder("class_name_");
+            for (byte b : bytes) {
+                id.append(Character.forDigit((b >>> 4) & 0xF, 16));
+                id.append(Character.forDigit(b & 0xF, 16));
             }
-
-            if (!UserRole.TEACHER.name().equals(user.role)) {
-                throw new FirebaseFirestoreException(
-                        "교사만 반을 만들 수 있습니다.",
-                        FirebaseFirestoreException.Code.PERMISSION_DENIED
-                );
-            }
-
-            if (!trimmedKgId.equals(user.kg_id)) {
-                throw new FirebaseFirestoreException(
-                        "소속된 유치원에만 반을 만들 수 있습니다.",
-                        FirebaseFirestoreException.Code.PERMISSION_DENIED
-                );
-            }
-
-            if (!transaction.get(kgRef).exists()) {
-                throw new FirebaseFirestoreException(
-                        "유치원 정보를 찾을 수 없습니다.",
-                        FirebaseFirestoreException.Code.NOT_FOUND
-                );
-            }
-
-            KindergartenClass kindergartenClass =
-                    new KindergartenClass();
-
-            kindergartenClass.name = trimmedName;
-            kindergartenClass.teacher_id = uid;
-
-            transaction.set(classRef, kindergartenClass);
-
-            return classRef.getId();
-        });
+            return id.toString();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256을 사용할 수 없습니다.", e);
+        }
     }
 
     // 우리 원 교사 목록 조회
