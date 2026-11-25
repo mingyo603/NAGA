@@ -318,6 +318,9 @@ public class AuthRepository {
             return Tasks.forException(e);
         }
 
+        // 인증 계정의 이메일을 저장 형식의 기준으로 사용한다.
+        userPrivate.email = currentUser.getEmail();
+
         WriteBatch batch = db.batch();
 
         batch.set(
@@ -331,7 +334,15 @@ public class AuthRepository {
                 userPrivate
         );
 
-        return batch.commit();
+        // 휴대폰 연결 직후 및 저장 재시도 시 최신 인증 정보를 사용한다.
+        return currentUser.getIdToken(true)
+                .onSuccessTask(token -> {
+                    FirebaseUser activeUser = firebaseAuth.getCurrentUser();
+                    if (activeUser == null || !uid.equals(activeUser.getUid())) {
+                        return error("로그인 계정이 변경되었습니다.");
+                    }
+                    return batch.commit();
+                });
     }
 
     // 기존 메서드 시그니처 유지
