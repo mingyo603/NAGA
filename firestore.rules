@@ -28,9 +28,19 @@ service cloud.firestore {
       return /databases/$(database)/documents/kindergartens/$(kgId)/teacher_requests/$(uid);
     }
 
+    // 반 문서 경로
+    function classPath(kgId, classId) {
+      return /databases/$(database)/documents/kindergartens/$(kgId)/classes/$(classId);
+    }
+
     // 아이 문서 경로
     function childPath(childId) {
       return /databases/$(database)/documents/children/$(childId);
+    }
+
+    // 사진 문서 경로
+    function photoPath(childId, photoId) {
+      return /databases/$(database)/documents/children/$(childId)/photos/$(photoId);
     }
 
     // 현재 사용자 정보
@@ -57,6 +67,16 @@ service cloud.firestore {
         && currentUser().role == 'TEACHER';
     }
 
+    // 해당 반 담당 교사 확인
+    function isClassTeacher(kgId, classId) {
+      return isTeacher(kgId)
+        && classId is string
+        && classId != ''
+        && exists(classPath(kgId, classId))
+        && get(classPath(kgId, classId)).data.teacher_id
+          == request.auth.uid;
+    }
+
     // 아이 보호자 확인
     function isGuardian(childData) {
       return isSignedIn()
@@ -66,11 +86,47 @@ service cloud.firestore {
     // 아이 정보 조회 권한
     function canReadChild(childData) {
       return isGuardian(childData)
-        || isTeacher(childData.kg_id);
+        || isClassTeacher(
+          childData.kg_id,
+          childData.class_id
+        );
     }
 
-    // 아이 정보 수정 권한
-    function canUpdateChild() {
+    // 대표 사진 변경의 유효성 확인
+    function validMainPhotoChange(childId) {
+      let oldPhotoId = resource.data.get(
+        'main_photo_id', null
+      );
+
+      let newPhotoId = request.resource.data.get(
+        'main_photo_id', null
+      );
+
+      return oldPhotoId == newPhotoId
+        || (
+          newPhotoId == null
+          && (
+            oldPhotoId in [null, '']
+            || (
+              oldPhotoId is string
+              && !existsAfter(
+                photoPath(childId, oldPhotoId)
+              )
+            )
+          )
+        )
+        || (
+          oldPhotoId in [null, '']
+          && newPhotoId is string
+          && newPhotoId != ''
+          && existsAfter(
+            photoPath(childId, newPhotoId)
+          )
+        );
+    }
+
+    // 아이 기본정보 수정 권한
+    function canUpdateChild(childId) {
       return isGuardian(resource.data)
         && currentUser().role == 'PARENT'
         && request.resource.data.diff(resource.data)
@@ -81,15 +137,34 @@ service cloud.firestore {
             'main_photo_id'
           ])
         && request.resource.data.name is string
-        && request.resource.data.name.size() > 0;
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 100
+        && validMainPhotoChange(childId);
     }
 
     // 아이 사진 관리 권한
     function canManageChildPhotos(childId) {
       return isSignedIn()
         && exists(childPath(childId))
-        && isGuardian(get(childPath(childId)).data)
+        && isGuardian(
+          get(childPath(childId)).data
+        )
         && currentUser().role == 'PARENT';
+    }
+
+    // 사진 문서의 필드 및 타입 확인
+    function validPhotoData(data) {
+      return data.keys().hasOnly([
+          'image_ref',
+          'registered_at'
+        ])
+        && data.keys().hasAll([
+          'image_ref',
+          'registered_at'
+        ])
+        && data.image_ref is string
+        && data.image_ref.size() > 0
+        && data.registered_at is timestamp;
     }
 
     // 초대코드 유효성 확인
@@ -100,7 +175,7 @@ service cloud.firestore {
         && data.invite_code_expires_at > request.time;
     }
 
-    // 기존 기관에 임의로 소속되는 것을 방지
+    // 새 기관 생성에 따른 교사 소속 변경
     function canLinkNewKindergarten(uid) {
       let kgId = request.resource.data.get('kg_id', '');
 
@@ -158,7 +233,10 @@ service cloud.firestore {
       allow list: if false;
 
       allow create: if isOwner(uid)
-        && request.resource.data.role in ['PARENT', 'TEACHER']
+        && request.resource.data.role in [
+          'PARENT',
+          'TEACHER'
+        ]
         && hasNoKindergarten(request.resource.data);
 
       allow update: if (
@@ -218,7 +296,8 @@ service cloud.firestore {
         && request.resource.data.geo is latlng
         && validInviteCode(request.resource.data)
         && getAfter(userPath(request.auth.uid)).data.kg_id == kgId
-        && getAfter(userPath(request.auth.uid)).data.role == 'TEACHER';
+        && getAfter(userPath(request.auth.uid)).data.role
+          == 'TEACHER';
 
       allow update: if isTeacher(kgId)
         && request.resource.data.diff(resource.data)
@@ -232,14 +311,14 @@ service cloud.firestore {
 
       // 반 관리
       match /classes/{classId} {
+
         allow read: if isMember(kgId);
 
         allow create: if isTeacher(kgId)
           && request.resource.data.name is string
           && request.resource.data.name.size() > 0
-          && request.resource.data.get(
-            'teacher_id', request.auth.uid
-          ) == request.auth.uid;
+          && request.resource.data.teacher_id
+            == request.auth.uid;
 
         allow update, delete: if false;
       }
@@ -250,7 +329,7 @@ service cloud.firestore {
         allow read: if isOwner(uid)
           || isTeacher(kgId);
 
-        // 초대코드 검증은 신뢰할 수 있는 서버에서 처리
+        // 가입 신청은 서버에서 처리
         allow create: if false;
 
         // 교사 가입 승인 및 거절
@@ -265,8 +344,10 @@ service cloud.firestore {
               'decided_at',
               'decided_by'
             ])
-          && request.resource.data.decided_by == request.auth.uid
-          && request.resource.data.decided_at == request.time
+          && request.resource.data.decided_by
+            == request.auth.uid
+          && request.resource.data.decided_at
+            == request.time
           && get(userPath(uid)).data.role == 'TEACHER'
           && (
             (
@@ -302,11 +383,11 @@ service cloud.firestore {
 
       allow read: if canReadChild(resource.data);
 
-      // 가입 신청은 서버 검증 후 처리
+      // 가입 신청은 Cloud Functions에서 처리
       allow create: if false;
 
       // 보호자는 아이 기본정보만 수정 가능
-      allow update: if canUpdateChild();
+      allow update: if canUpdateChild(childId);
 
       allow delete: if false;
 
@@ -317,11 +398,36 @@ service cloud.firestore {
           get(childPath(childId)).data
         );
 
-        allow create, update: if canManageChildPhotos(childId)
-          && request.resource.data.photo_url is string
-          && request.resource.data.photo_url.size() > 0;
+        // 사진 등록과 대표 사진 지정은 동시에 처리
+        allow create: if canManageChildPhotos(childId)
+          && validPhotoData(request.resource.data)
+          && request.resource.data.registered_at
+            == request.time
+          && get(childPath(childId)).data.get(
+            'main_photo_id', null
+          ) in [null, '']
+          && getAfter(childPath(childId)).data.main_photo_id
+            == photoId;
 
-        allow delete: if canManageChildPhotos(childId);
+        // 등록 시각은 유지하고 사진 참조만 변경 가능
+        allow update: if canManageChildPhotos(childId)
+          && validPhotoData(request.resource.data)
+          && request.resource.data.diff(resource.data)
+            .affectedKeys().hasOnly(['image_ref'])
+          && get(childPath(childId)).data.main_photo_id
+            == photoId;
+
+        // 대표 사진 삭제 시 대표 사진 ID도 함께 초기화
+        allow delete: if canManageChildPhotos(childId)
+          && (
+            get(childPath(childId)).data.get(
+              'main_photo_id', null
+            ) != photoId
+            ||
+            getAfter(childPath(childId)).data.get(
+              'main_photo_id', null
+            ) == null
+          );
       }
     }
 
@@ -341,6 +447,7 @@ service cloud.firestore {
 
     // 채팅방
     match /chat_rooms/{roomId} {
+
       allow read: if isSignedIn()
         && request.auth.uid in resource.data.participants;
 
@@ -348,6 +455,7 @@ service cloud.firestore {
 
       // 채팅 메시지
       match /messages/{msgId} {
+
         allow read: if isSignedIn()
           && request.auth.uid in
             get(
