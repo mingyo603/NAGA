@@ -11,21 +11,35 @@ import android.text.TextWatcher;
 import android.text.method.HideReturnsTransformationMethod;
 import android.text.method.PasswordTransformationMethod;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.example.naga.R;
+import com.google.android.gms.tasks.Task;
 import com.google.android.material.button.MaterialButton;
+import com.google.firebase.auth.AuthCredential;
+import com.google.firebase.auth.EmailAuthProvider;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
+import com.google.firebase.auth.PhoneAuthCredential;
+import com.google.firebase.auth.PhoneAuthProvider;
+import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.SetOptions;
 
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 public class EditProfileTActivity extends AppCompatActivity {
 
@@ -56,14 +70,30 @@ public class EditProfileTActivity extends AppCompatActivity {
 
     CountDownTimer countDownTimer;
 
+    FirebaseAuth firebaseAuth;
+    FirebaseFirestore firestore;
+    FirebaseUser firebaseUser;
+
+    String originalPhone = "";
+    String originalEmail = "";
+    String originalName = "";
+
+    String verificationId = "";
+    String verifiedPhone = "";
+
+    PhoneAuthProvider.ForceResendingToken resendToken;
+    PhoneAuthCredential phoneCredential;
+
     boolean isCodeSent = false;
     boolean isVerified = false;
+
     boolean passwordVisible = false;
     boolean passwordConfirmVisible = false;
 
-    int originalBottomPadding;
+    boolean isLoadingProfile = false;
+    boolean isSaving = false;
 
-    final String TEST_CODE = "123456";
+    int originalBottomPadding;
 
     final int ORANGE = 0xFFFFB300;
     final int GRAY = 0xFFD6D6D6;
@@ -78,16 +108,19 @@ public class EditProfileTActivity extends AppCompatActivity {
         setContentView(R.layout.edit_profile_teacher);
 
         getWindow().setSoftInputMode(
-                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         );
 
-        preferences = getSharedPreferences("teacher_profile", MODE_PRIVATE);
+        preferences = getSharedPreferences(
+                "teacher_profile",
+                MODE_PRIVATE
+        );
+
+        firebaseAuth = FirebaseAuth.getInstance();
+        firestore = FirebaseFirestore.getInstance();
+        firebaseUser = firebaseAuth.getCurrentUser();
 
         bindViews();
-        loadExistingInformation();
-
-        icBack.setOnClickListener(v -> finish());
-
         setInitialMessages();
         setupPasswordEyes();
 
@@ -104,14 +137,17 @@ public class EditProfileTActivity extends AppCompatActivity {
         setupAutoScrollInputs();
         setupKeyboardScroll();
 
+        icBack.setOnClickListener(v -> finish());
+
         btnResend.setOnClickListener(v -> sendCode());
         btnVerify.setOnClickListener(v -> verifyCode());
         btnSave.setOnClickListener(v -> saveProfile());
 
-        updateSaveButton();
+        loadExistingInformation();
     }
 
     void bindViews() {
+
         scrollView = findViewById(R.id.scrollView);
 
         icBack = findViewById(R.id.ic_back);
@@ -128,14 +164,16 @@ public class EditProfileTActivity extends AppCompatActivity {
         btnSave = findViewById(R.id.btn_save);
 
         btnShowPassword = findViewById(R.id.iv_password_eye);
-        btnShowPasswordConfirm = findViewById(R.id.iv_password_confirm_eye);
+        btnShowPasswordConfirm =
+                findViewById(R.id.iv_password_confirm_eye);
 
         tvNameError = findViewById(R.id.tv_name_error);
         tvPhoneError = findViewById(R.id.tv_phone_error);
         tvCodeError = findViewById(R.id.tv_code_error);
         tvEmailError = findViewById(R.id.tv_email_error);
         tvPasswordError = findViewById(R.id.tv_password_error);
-        tvPasswordConfirmError = findViewById(R.id.tv_password_confirm_error);
+        tvPasswordConfirmError =
+                findViewById(R.id.tv_password_confirm_error);
         tvTimer = findViewById(R.id.tv_timer);
 
         etPhone.setFilters(new InputFilter[]{
@@ -147,22 +185,113 @@ public class EditProfileTActivity extends AppCompatActivity {
         });
     }
 
-    // 기존 이름과 이메일을 불러옵니다.
-    // 휴대폰 번호와 비밀번호는 새로 입력하도록 비워 둡니다.
+    // 기존 회원정보 불러오기
     void loadExistingInformation() {
-        String name = preferences.getString("name", "김민지");
-        String email = preferences.getString("email", "teacher@gmail.com");
 
-        etName.setText(name);
-        etEmail.setText(email);
+        if (firebaseUser == null) {
+            Toast.makeText(
+                    this,
+                    "로그인 정보를 확인할 수 없습니다.",
+                    Toast.LENGTH_SHORT
+            ).show();
+            finish();
+            return;
+        }
 
-        etPhone.setText("");
-        etCode.setText("");
-        etPassword.setText("");
-        etPasswordConfirm.setText("");
+        isLoadingProfile = true;
+
+        originalEmail = firebaseUser.getEmail() == null
+                ? ""
+                : firebaseUser.getEmail();
+
+        etEmail.setText(originalEmail);
+
+        firestore.collection("users")
+                .document(firebaseUser.getUid())
+                .get()
+                .addOnSuccessListener(userSnapshot -> {
+
+                    if (userSnapshot.exists()) {
+
+                        originalName =
+                                userSnapshot.getString("name") == null
+                                        ? ""
+                                        : userSnapshot.getString("name");
+
+                        etName.setText(originalName);
+                    }
+
+                    firestore.collection("users")
+                            .document(firebaseUser.getUid())
+                            .collection("private")
+                            .document("info")
+                            .get()
+                            .addOnSuccessListener(privateSnapshot -> {
+
+                                String savedPhone =
+                                        privateSnapshot.getString("phone");
+
+                                String authPhone =
+                                        firebaseUser.getPhoneNumber();
+
+                                originalPhone = authPhone != null
+                                        ? normalizePhone(authPhone)
+                                        : normalizePhone(savedPhone);
+
+                                etPhone.setText(originalPhone);
+
+                                isLoadingProfile = false;
+
+                                updatePhoneMessage();
+                                updateSaveButton();
+                            })
+                            .addOnFailureListener(e -> {
+                                isLoadingProfile = false;
+                                showLoadError(e);
+                            });
+                })
+                .addOnFailureListener(e -> {
+                    isLoadingProfile = false;
+                    showLoadError(e);
+                });
+    }
+
+    void showLoadError(Exception e) {
+        Toast.makeText(
+                this,
+                "회원정보를 불러오지 못했습니다: " + e.getMessage(),
+                Toast.LENGTH_LONG
+        ).show();
+    }
+
+    String normalizePhone(String phone) {
+
+        if (phone == null) {
+            return "";
+        }
+
+        String number = phone.replaceAll("[^0-9]", "");
+
+        if (number.startsWith("82")) {
+            number = "0" + number.substring(2);
+        }
+
+        return number;
+    }
+
+    String toFirebasePhone(String phone) {
+
+        String number = normalizePhone(phone);
+
+        if (number.startsWith("010")) {
+            return "+82" + number.substring(1);
+        }
+
+        return "+" + number;
     }
 
     void setInitialMessages() {
+
         hideMessage(tvNameError);
         hideMessage(tvPhoneError);
         hideMessage(tvCodeError);
@@ -195,19 +324,27 @@ public class EditProfileTActivity extends AppCompatActivity {
 
     // 이름 검사
     void setupNameInput() {
+
         etName.addTextChangedListener(new TextWatcher() {
             @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            public void beforeTextChanged(
+                    CharSequence s, int start, int count, int after) {
             }
 
             @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            public void onTextChanged(
+                    CharSequence s, int start, int before, int count) {
+
                 String name = s.toString().trim();
 
                 if (name.isEmpty()) {
-                    hideMessage(tvNameError);
+                    showMessage(tvNameError, "이름을 입력해주세요.", RED);
                 } else {
-                    showMessage(tvNameError, "이름이 입력되었습니다.", GREEN);
+                    showMessage(
+                            tvNameError,
+                            "이름이 입력되었습니다.",
+                            GREEN
+                    );
                 }
 
                 updateSaveButton();
@@ -217,28 +354,67 @@ public class EditProfileTActivity extends AppCompatActivity {
             public void afterTextChanged(Editable s) {
             }
         });
-
-        if (!etName.getText().toString().trim().isEmpty()) {
-            showMessage(tvNameError, "이름이 입력되었습니다.", GREEN);
-        }
     }
 
-    // 휴대폰 번호 검사
+    // 기존 전화번호와 같은지 확인
+    boolean isPhoneUnchanged() {
+
+        String phone = normalizePhone(
+                etPhone.getText().toString().trim()
+        );
+
+        return !originalPhone.isEmpty()
+                && phone.equals(originalPhone);
+    }
+
+    boolean isPhoneVerifiedForCurrentInput() {
+
+        String phone = normalizePhone(
+                etPhone.getText().toString().trim()
+        );
+
+        return isVerified
+                && !verifiedPhone.isEmpty()
+                && phone.equals(verifiedPhone);
+    }
+
+    boolean isPhoneReady() {
+        return isPhoneUnchanged()
+                || isPhoneVerifiedForCurrentInput();
+    }
+
+    // 전화번호 검사
     void setupPhoneInput() {
+
         etPhone.addTextChangedListener(new TextWatcher() {
             @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            public void beforeTextChanged(
+                    CharSequence s, int start, int count, int after) {
             }
 
             @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            public void onTextChanged(
+                    CharSequence s, int start, int before, int count) {
+
+                if (isLoadingProfile) {
+                    return;
+                }
+
                 String phone = s.toString().trim();
+
+                if (isPhoneUnchanged()) {
+                    resetVerification();
+                    updatePhoneMessage();
+                    updateSaveButton();
+                    return;
+                }
 
                 resetVerification();
 
                 if (phone.isEmpty()) {
                     hideMessage(tvPhoneError);
                     setButtonEnabled(btnResend, false);
+
                 } else if (!phone.startsWith("010")) {
                     showMessage(
                             tvPhoneError,
@@ -246,6 +422,7 @@ public class EditProfileTActivity extends AppCompatActivity {
                             RED
                     );
                     setButtonEnabled(btnResend, false);
+
                 } else if (phone.length() < 11) {
                     showMessage(
                             tvPhoneError,
@@ -253,6 +430,7 @@ public class EditProfileTActivity extends AppCompatActivity {
                             RED
                     );
                     setButtonEnabled(btnResend, false);
+
                 } else if (isValidPhone(phone)) {
                     showMessage(
                             tvPhoneError,
@@ -260,6 +438,7 @@ public class EditProfileTActivity extends AppCompatActivity {
                             GREEN
                     );
                     setButtonEnabled(btnResend, true);
+
                 } else {
                     showMessage(
                             tvPhoneError,
@@ -278,30 +457,46 @@ public class EditProfileTActivity extends AppCompatActivity {
         });
     }
 
+    void updatePhoneMessage() {
+
+        if (isPhoneUnchanged()) {
+            showMessage(
+                    tvPhoneError,
+                    "기존에 인증된 전화번호입니다.",
+                    GREEN
+            );
+            setButtonEnabled(btnResend, false);
+        }
+    }
+
     boolean isValidPhone(String phone) {
         return phone.matches("^010[0-9]{8}$");
     }
 
     // 인증번호 입력 검사
     void setupCodeInput() {
+
         etCode.addTextChangedListener(new TextWatcher() {
             @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            public void beforeTextChanged(
+                    CharSequence s, int start, int count, int after) {
             }
 
             @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            public void onTextChanged(
+                    CharSequence s, int start, int before, int count) {
+
                 String code = s.toString().trim();
 
                 if (!isCodeSent || isVerified) {
                     setButtonEnabled(btnVerify, false);
-                    hideMessage(tvCodeError);
                     return;
                 }
 
                 if (code.isEmpty()) {
                     hideMessage(tvCodeError);
                     setButtonEnabled(btnVerify, false);
+
                 } else if (code.length() < 6) {
                     showMessage(
                             tvCodeError,
@@ -309,6 +504,7 @@ public class EditProfileTActivity extends AppCompatActivity {
                             RED
                     );
                     setButtonEnabled(btnVerify, false);
+
                 } else {
                     showMessage(
                             tvCodeError,
@@ -325,8 +521,9 @@ public class EditProfileTActivity extends AppCompatActivity {
         });
     }
 
-    // 테스트 인증번호 전송
+    // 실제 Firebase SMS 인증번호 전송
     void sendCode() {
+
         String phone = etPhone.getText().toString().trim();
 
         if (!isValidPhone(phone)) {
@@ -338,47 +535,128 @@ public class EditProfileTActivity extends AppCompatActivity {
             return;
         }
 
-        if (countDownTimer != null) {
-            countDownTimer.cancel();
-            countDownTimer = null;
+        if (firebaseUser == null) {
+            Toast.makeText(
+                    this,
+                    "로그인 정보를 확인할 수 없습니다.",
+                    Toast.LENGTH_SHORT
+            ).show();
+            return;
         }
 
-        isCodeSent = true;
-        isVerified = false;
+        resetVerification();
 
-        btnResend.setText("재전송");
-        btnVerify.setText("인증 완료");
+        String firebasePhone = toFirebasePhone(phone);
 
-        etCode.setText("");
+        PhoneAuthProvider.OnVerificationStateChangedCallbacks callbacks =
+                new PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
 
-        hideMessage(tvCodeError);
-        setButtonEnabled(btnVerify, false);
+                    @Override
+                    public void onVerificationCompleted(
+                            PhoneAuthCredential credential) {
 
-        tvTimer.setVisibility(View.VISIBLE);
-        tvTimer.setText("05:00");
+                        phoneCredential = credential;
+                        verifiedPhone = normalizePhone(phone);
+                        isVerified = true;
+                        isCodeSent = false;
 
-        startTimer();
+                        if (countDownTimer != null) {
+                            countDownTimer.cancel();
+                        }
 
-        Toast.makeText(
+                        tvTimer.setVisibility(View.GONE);
+
+                        showMessage(
+                                tvCodeError,
+                                "휴대폰 인증이 완료되었습니다.",
+                                GREEN
+                        );
+
+                        btnVerify.setText("인증 성공");
+                        setButtonEnabled(btnVerify, false);
+                        setButtonEnabled(btnResend, false);
+
+                        updateSaveButton();
+                    }
+
+                    @Override
+                    public void onVerificationFailed(
+                            com.google.firebase.FirebaseException e) {
+
+                        isCodeSent = false;
+
+                        showMessage(
+                                tvCodeError,
+                                "인증번호 전송 실패: " + e.getMessage(),
+                                RED
+                        );
+
+                        setButtonEnabled(btnVerify, false);
+                        updateSaveButton();
+                    }
+
+                    @Override
+                    public void onCodeSent(
+                            String id,
+                            PhoneAuthProvider.ForceResendingToken token) {
+
+                        verificationId = id;
+                        resendToken = token;
+
+                        isCodeSent = true;
+                        isVerified = false;
+
+                        btnResend.setText("재전송");
+
+                        showMessage(
+                                tvCodeError,
+                                "문자로 받은 인증번호를 입력해주세요.",
+                                GREEN
+                        );
+
+                        setButtonEnabled(btnVerify, false);
+
+                        tvTimer.setVisibility(View.VISIBLE);
+                        tvTimer.setText("05:00");
+
+                        startTimer();
+
+                        Toast.makeText(
+                                EditProfileTActivity.this,
+                                "인증번호를 전송했습니다.",
+                                Toast.LENGTH_SHORT
+                        ).show();
+                    }
+                };
+
+        PhoneAuthProvider.getInstance().verifyPhoneNumber(
+                firebasePhone,
+                60,
+                TimeUnit.SECONDS,
                 this,
-                "인증번호가 전송되었습니다. (테스트 번호: 123456)",
-                Toast.LENGTH_SHORT
-        ).show();
-
-        updateSaveButton();
+                callbacks
+        );
     }
 
-    // 5분 타이머
+    // 5분 인증 타이머
     void startTimer() {
+
         if (countDownTimer != null) {
             countDownTimer.cancel();
         }
 
-        countDownTimer = new CountDownTimer(5 * 60 * 1000, 1000) {
+        countDownTimer = new CountDownTimer(
+                5 * 60 * 1000,
+                1000
+        ) {
             @Override
             public void onTick(long millisUntilFinished) {
-                int minutes = (int) (millisUntilFinished / 1000) / 60;
-                int seconds = (int) (millisUntilFinished / 1000) % 60;
+
+                int minutes =
+                        (int) (millisUntilFinished / 1000) / 60;
+
+                int seconds =
+                        (int) (millisUntilFinished / 1000) % 60;
 
                 tvTimer.setText(
                         String.format(
@@ -392,8 +670,8 @@ public class EditProfileTActivity extends AppCompatActivity {
 
             @Override
             public void onFinish() {
+
                 isCodeSent = false;
-                isVerified = false;
 
                 tvTimer.setVisibility(View.GONE);
 
@@ -409,11 +687,12 @@ public class EditProfileTActivity extends AppCompatActivity {
         }.start();
     }
 
-    // 인증번호 확인
+    // 실제 인증번호 확인
     void verifyCode() {
+
         String code = etCode.getText().toString().trim();
 
-        if (!isCodeSent) {
+        if (!isCodeSent || verificationId.isEmpty()) {
             showMessage(
                     tvCodeError,
                     "먼저 인증번호를 전송해주세요.",
@@ -431,40 +710,43 @@ public class EditProfileTActivity extends AppCompatActivity {
             return;
         }
 
-        if (code.equals(TEST_CODE)) {
-            isVerified = true;
-            isCodeSent = false;
+        phoneCredential =
+                PhoneAuthProvider.getCredential(
+                        verificationId,
+                        code
+                );
 
-            if (countDownTimer != null) {
-                countDownTimer.cancel();
-                countDownTimer = null;
-            }
+        verifiedPhone = normalizePhone(
+                etPhone.getText().toString().trim()
+        );
 
-            tvTimer.setVisibility(View.GONE);
+        isVerified = true;
+        isCodeSent = false;
 
-            showMessage(
-                    tvCodeError,
-                    "휴대폰 인증이 완료되었습니다.",
-                    GREEN
-            );
-
-            btnVerify.setText("인증 성공");
-            setButtonEnabled(btnVerify, false);
-            setButtonEnabled(btnResend, false);
-
-        } else {
-            showMessage(
-                    tvCodeError,
-                    "인증번호가 일치하지 않습니다.",
-                    RED
-            );
+        if (countDownTimer != null) {
+            countDownTimer.cancel();
+            countDownTimer = null;
         }
+
+        tvTimer.setVisibility(View.GONE);
+
+        showMessage(
+                tvCodeError,
+                "휴대폰 인증이 완료되었습니다.",
+                GREEN
+        );
+
+        btnVerify.setText("인증 성공");
+
+        setButtonEnabled(btnVerify, false);
+        setButtonEnabled(btnResend, false);
 
         updateSaveButton();
     }
 
     // 인증 초기화
     void resetVerification() {
+
         if (countDownTimer != null) {
             countDownTimer.cancel();
             countDownTimer = null;
@@ -472,6 +754,10 @@ public class EditProfileTActivity extends AppCompatActivity {
 
         isCodeSent = false;
         isVerified = false;
+
+        verificationId = "";
+        verifiedPhone = "";
+        phoneCredential = null;
 
         if (etCode != null) {
             etCode.setText("");
@@ -495,29 +781,37 @@ public class EditProfileTActivity extends AppCompatActivity {
         }
     }
 
-    // 이메일 형식 검사
+    // 이메일 검사
     boolean isValidEmail(String email) {
-        return android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches();
+        return android.util.Patterns.EMAIL_ADDRESS
+                .matcher(email)
+                .matches();
     }
 
     void setupEmailInput() {
+
         etEmail.addTextChangedListener(new TextWatcher() {
             @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            public void beforeTextChanged(
+                    CharSequence s, int start, int count, int after) {
             }
 
             @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            public void onTextChanged(
+                    CharSequence s, int start, int before, int count) {
+
                 String email = s.toString().trim();
 
                 if (email.isEmpty()) {
                     hideMessage(tvEmailError);
+
                 } else if (isValidEmail(email)) {
                     showMessage(
                             tvEmailError,
-                            "사용 가능한 이메일 형식입니다.",
+                            "이메일 형식이 올바릅니다.",
                             GREEN
                     );
+
                 } else {
                     showMessage(
                             tvEmailError,
@@ -533,35 +827,32 @@ public class EditProfileTActivity extends AppCompatActivity {
             public void afterTextChanged(Editable s) {
             }
         });
-
-        if (isValidEmail(etEmail.getText().toString().trim())) {
-            showMessage(
-                    tvEmailError,
-                    "사용 가능한 이메일 형식입니다.",
-                    GREEN
-            );
-        }
     }
 
-    // 비밀번호에 사용할 수 있는 문자 검사
+    // 비밀번호 검사
     boolean containsOnlyAllowedCharacters(String password) {
-        return password.matches("[A-Za-z0-9!@#$%^&*()_+=\\-\\[\\]{}|\\\\:;\"'<>,.?/~`]+");
+        return password.matches(
+                "[A-Za-z0-9!@#$%^&*()_+=\\-\\[\\]{}|\\\\:;\"'<>,.?/~`]+"
+        );
     }
 
-    // 비밀번호 형식 검사
     boolean isValidPassword(String password) {
         return password.length() >= 8
                 && containsOnlyAllowedCharacters(password);
     }
 
     void setupPasswordInput() {
+
         TextWatcher passwordWatcher = new TextWatcher() {
             @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            public void beforeTextChanged(
+                    CharSequence s, int start, int count, int after) {
             }
 
             @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            public void onTextChanged(
+                    CharSequence s, int start, int before, int count) {
+
                 checkPasswordMessages();
                 updateSaveButton();
             }
@@ -575,25 +866,29 @@ public class EditProfileTActivity extends AppCompatActivity {
         etPasswordConfirm.addTextChangedListener(passwordWatcher);
     }
 
-    // 비밀번호 및 확인 문구 검사
     void checkPasswordMessages() {
+
         String password = etPassword.getText().toString();
-        String confirmPassword = etPasswordConfirm.getText().toString();
+        String confirmPassword =
+                etPasswordConfirm.getText().toString();
 
         if (password.isEmpty()) {
             hideMessage(tvPasswordError);
+
         } else if (isValidPassword(password)) {
             showMessage(
                     tvPasswordError,
                     "사용 가능한 비밀번호입니다.",
                     GREEN
             );
+
         } else if (!containsOnlyAllowedCharacters(password)) {
             showMessage(
                     tvPasswordError,
                     "영문 대소문자, 숫자, 특수문자만 사용할 수 있습니다.",
                     RED
             );
+
         } else {
             showMessage(
                     tvPasswordError,
@@ -604,13 +899,16 @@ public class EditProfileTActivity extends AppCompatActivity {
 
         if (password.isEmpty() && confirmPassword.isEmpty()) {
             hideMessage(tvPasswordConfirmError);
+
         } else if (isValidPassword(password)
                 && password.equals(confirmPassword)) {
+
             showMessage(
                     tvPasswordConfirmError,
                     "비밀번호가 일치합니다.",
                     GREEN
             );
+
         } else {
             showMessage(
                     tvPasswordConfirmError,
@@ -622,10 +920,12 @@ public class EditProfileTActivity extends AppCompatActivity {
 
     // 비밀번호 표시 / 숨김
     void setupPasswordEyes() {
+
         btnShowPassword.setImageResource(R.drawable.ic_eye_off);
         btnShowPasswordConfirm.setImageResource(R.drawable.ic_eye_off);
 
         btnShowPassword.setOnClickListener(v -> {
+
             int cursor = etPassword.getSelectionStart();
 
             if (passwordVisible) {
@@ -634,6 +934,7 @@ public class EditProfileTActivity extends AppCompatActivity {
                 );
                 btnShowPassword.setImageResource(R.drawable.ic_eye_off);
                 passwordVisible = false;
+
             } else {
                 etPassword.setTransformationMethod(
                         HideReturnsTransformationMethod.getInstance()
@@ -650,19 +951,25 @@ public class EditProfileTActivity extends AppCompatActivity {
         });
 
         btnShowPasswordConfirm.setOnClickListener(v -> {
+
             int cursor = etPasswordConfirm.getSelectionStart();
 
             if (passwordConfirmVisible) {
                 etPasswordConfirm.setTransformationMethod(
                         PasswordTransformationMethod.getInstance()
                 );
-                btnShowPasswordConfirm.setImageResource(R.drawable.ic_eye_off);
+                btnShowPasswordConfirm.setImageResource(
+                        R.drawable.ic_eye_off
+                );
                 passwordConfirmVisible = false;
+
             } else {
                 etPasswordConfirm.setTransformationMethod(
                         HideReturnsTransformationMethod.getInstance()
                 );
-                btnShowPasswordConfirm.setImageResource(R.drawable.ic_eye);
+                btnShowPasswordConfirm.setImageResource(
+                        R.drawable.ic_eye
+                );
                 passwordConfirmVisible = true;
             }
 
@@ -674,42 +981,54 @@ public class EditProfileTActivity extends AppCompatActivity {
         });
     }
 
-    // 모든 입력 조건 확인
+    // 저장 버튼 활성화
     void updateSaveButton() {
-        if (btnSave == null) {
+
+        if (btnSave == null || isLoadingProfile || isSaving) {
             return;
         }
 
         String name = etName.getText().toString().trim();
         String phone = etPhone.getText().toString().trim();
         String email = etEmail.getText().toString().trim();
+
         String password = etPassword.getText().toString();
-        String confirmPassword = etPasswordConfirm.getText().toString();
+        String confirmPassword =
+                etPasswordConfirm.getText().toString();
 
-        boolean passwordEmpty = password.isEmpty() && confirmPassword.isEmpty();
+        boolean passwordEmpty =
+                password.isEmpty() && confirmPassword.isEmpty();
 
-        boolean passwordValid = passwordEmpty ||
-                (isValidPassword(password) && password.equals(confirmPassword));
+        boolean passwordValid = passwordEmpty
+                || (isValidPassword(password)
+                && password.equals(confirmPassword));
 
         boolean canSave =
                 !name.isEmpty()
                         && isValidPhone(phone)
-                        && isVerified
+                        && isPhoneReady()
                         && isValidEmail(email)
                         && passwordValid;
 
         setButtonEnabled(btnSave, canSave);
     }
 
-    // 저장
+    // 저장 시작
     void saveProfile() {
+
         updateSaveButton();
+
+        if (isSaving) {
+            return;
+        }
 
         String name = etName.getText().toString().trim();
         String phone = etPhone.getText().toString().trim();
         String email = etEmail.getText().toString().trim();
+
         String password = etPassword.getText().toString();
-        String confirmPassword = etPasswordConfirm.getText().toString();
+        String confirmPassword =
+                etPasswordConfirm.getText().toString();
 
         if (name.isEmpty()) {
             showMessage(tvNameError, "이름을 입력해주세요.", RED);
@@ -727,10 +1046,10 @@ public class EditProfileTActivity extends AppCompatActivity {
             return;
         }
 
-        if (!isVerified) {
+        if (!isPhoneReady()) {
             showMessage(
                     tvCodeError,
-                    "휴대폰 인증을 완료해주세요.",
+                    "변경한 전화번호의 인증을 완료해주세요.",
                     RED
             );
             return;
@@ -746,9 +1065,11 @@ public class EditProfileTActivity extends AppCompatActivity {
             return;
         }
 
-        boolean passwordEmpty = password.isEmpty() && confirmPassword.isEmpty();
+        boolean passwordEmpty =
+                password.isEmpty() && confirmPassword.isEmpty();
 
         if (!passwordEmpty) {
+
             if (!isValidPassword(password)) {
                 showMessage(
                         tvPasswordError,
@@ -770,30 +1091,432 @@ public class EditProfileTActivity extends AppCompatActivity {
             }
         }
 
-        if (!btnSave.isEnabled()) {
+        if (firebaseUser == null) {
+            Toast.makeText(
+                    this,
+                    "로그인 정보를 확인할 수 없습니다.",
+                    Toast.LENGTH_SHORT
+            ).show();
             return;
         }
 
-        // 이름, 휴대폰 번호, 이메일 저장
-        preferences.edit()
-                .putString("name", name)
-                .putString("phone", phone)
-                .putString("email", email)
-                .apply();
+        boolean phoneChanged = !isPhoneUnchanged();
 
-        // 실제 비밀번호 변경은 Firebase 인증 연동 시 처리해야 합니다.
-        Toast.makeText(
-                this,
-                "정보가 저장되었습니다.",
-                Toast.LENGTH_SHORT
-        ).show();
+        boolean emailChanged =
+                !email.equalsIgnoreCase(originalEmail);
 
-        setResult(RESULT_OK);
-        finish();
+        boolean passwordChanged = !passwordEmpty;
+
+        boolean needsReauthentication =
+                phoneChanged || emailChanged || passwordChanged;
+
+        if (needsReauthentication) {
+            showCurrentPasswordDialog(
+                    name,
+                    phone,
+                    email,
+                    password,
+                    phoneChanged,
+                    emailChanged,
+                    passwordChanged
+            );
+        } else {
+            saveNameAndPhone(name, phone);
+        }
+    }
+
+    // 현재 비밀번호 입력 다이얼로그
+    void showCurrentPasswordDialog(
+            String name,
+            String phone,
+            String email,
+            String newPassword,
+            boolean phoneChanged,
+            boolean emailChanged,
+            boolean passwordChanged) {
+
+        EditText passwordInput = new EditText(this);
+        passwordInput.setSingleLine(true);
+        passwordInput.setHint("현재 비밀번호");
+        passwordInput.setInputType(
+                android.text.InputType.TYPE_CLASS_TEXT
+                        | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        );
+
+        int padding = (int) (20 * getResources()
+                .getDisplayMetrics().density);
+
+        passwordInput.setPadding(
+                padding,
+                padding,
+                padding,
+                padding
+        );
+
+        new AlertDialog.Builder(this)
+                .setTitle("본인 확인")
+                .setMessage(
+                        "회원정보를 변경하려면 현재 비밀번호를 입력해주세요."
+                )
+                .setView(passwordInput)
+                .setNegativeButton("취소", (dialog, which) -> {
+                })
+                .setPositiveButton("확인", (dialog, which) -> {
+
+                    String currentPassword =
+                            passwordInput.getText().toString();
+
+                    if (currentPassword.isEmpty()) {
+                        Toast.makeText(
+                                this,
+                                "현재 비밀번호를 입력해주세요.",
+                                Toast.LENGTH_SHORT
+                        ).show();
+                        return;
+                    }
+
+                    reauthenticateAndSave(
+                            currentPassword,
+                            name,
+                            phone,
+                            email,
+                            newPassword,
+                            phoneChanged,
+                            emailChanged,
+                            passwordChanged
+                    );
+                })
+                .show();
+    }
+
+    // Firebase 이메일/비밀번호 재인증
+    void reauthenticateAndSave(
+            String currentPassword,
+            String name,
+            String phone,
+            String email,
+            String newPassword,
+            boolean phoneChanged,
+            boolean emailChanged,
+            boolean passwordChanged) {
+
+        firebaseUser = firebaseAuth.getCurrentUser();
+
+        if (firebaseUser == null || firebaseUser.getEmail() == null) {
+            Toast.makeText(
+                    this,
+                    "이메일 로그인 계정을 확인할 수 없습니다.",
+                    Toast.LENGTH_LONG
+            ).show();
+            return;
+        }
+
+        AuthCredential credential =
+                EmailAuthProvider.getCredential(
+                        firebaseUser.getEmail(),
+                        currentPassword
+                );
+
+        isSaving = true;
+        setButtonEnabled(btnSave, false);
+
+        firebaseUser.reauthenticate(credential)
+                .addOnSuccessListener(unused -> {
+
+                    if (phoneChanged) {
+                        updateFirebasePhone(
+                                name,
+                                phone,
+                                email,
+                                newPassword,
+                                emailChanged,
+                                passwordChanged
+                        );
+                    } else {
+                        updateEmailAndPassword(
+                                name,
+                                phone,
+                                email,
+                                newPassword,
+                                emailChanged,
+                                passwordChanged
+                        );
+                    }
+                })
+                .addOnFailureListener(e -> {
+
+                    isSaving = false;
+                    updateSaveButton();
+
+                    Toast.makeText(
+                            this,
+                            "현재 비밀번호가 올바르지 않습니다.",
+                            Toast.LENGTH_LONG
+                    ).show();
+                });
+    }
+
+    // Firebase Authentication 전화번호 변경
+    void updateFirebasePhone(
+            String name,
+            String phone,
+            String email,
+            String newPassword,
+            boolean emailChanged,
+            boolean passwordChanged) {
+
+        if (phoneCredential == null
+                || !isPhoneVerifiedForCurrentInput()) {
+
+            isSaving = false;
+            updateSaveButton();
+
+            Toast.makeText(
+                    this,
+                    "전화번호 인증을 다시 진행해주세요.",
+                    Toast.LENGTH_LONG
+            ).show();
+            return;
+        }
+
+        firebaseUser = firebaseAuth.getCurrentUser();
+
+        if (firebaseUser == null) {
+            isSaving = false;
+            updateSaveButton();
+            return;
+        }
+
+        firebaseUser.updatePhoneNumber(phoneCredential)
+                .addOnSuccessListener(unused -> {
+
+                    phoneCredential = null;
+
+                    updateEmailAndPassword(
+                            name,
+                            phone,
+                            email,
+                            newPassword,
+                            emailChanged,
+                            passwordChanged
+                    );
+                })
+                .addOnFailureListener(e -> {
+
+                    isSaving = false;
+                    updateSaveButton();
+
+                    Toast.makeText(
+                            this,
+                            "Firebase 전화번호 변경 실패: "
+                                    + e.getMessage(),
+                            Toast.LENGTH_LONG
+                    ).show();
+                });
+    }
+
+    // 이메일 인증 링크 전송 및 비밀번호 변경
+    void updateEmailAndPassword(
+            String name,
+            String phone,
+            String email,
+            String newPassword,
+            boolean emailChanged,
+            boolean passwordChanged) {
+
+        firebaseUser = firebaseAuth.getCurrentUser();
+
+        if (firebaseUser == null) {
+            isSaving = false;
+            updateSaveButton();
+            return;
+        }
+
+        if (emailChanged) {
+
+            firebaseUser.verifyBeforeUpdateEmail(email)
+                    .addOnSuccessListener(unused -> {
+
+                        Toast.makeText(
+                                this,
+                                "새 이메일로 인증 링크를 보냈습니다. "
+                                        + "메일의 링크를 눌러 변경을 완료해주세요.",
+                                Toast.LENGTH_LONG
+                        ).show();
+
+                        updatePasswordAndSave(
+                                name,
+                                phone,
+                                email,
+                                newPassword,
+                                true,
+                                passwordChanged
+                        );
+                    })
+                    .addOnFailureListener(e -> {
+
+                        isSaving = false;
+                        updateSaveButton();
+
+                        Toast.makeText(
+                                this,
+                                "이메일 변경 요청 실패: "
+                                        + e.getMessage(),
+                                Toast.LENGTH_LONG
+                        ).show();
+                    });
+
+        } else {
+
+            updatePasswordAndSave(
+                    name,
+                    phone,
+                    email,
+                    newPassword,
+                    false,
+                    passwordChanged
+            );
+        }
+    }
+
+    // 비밀번호 변경 후 Firestore 저장
+    void updatePasswordAndSave(
+            String name,
+            String phone,
+            String email,
+            String newPassword,
+            boolean emailChangeRequested,
+            boolean passwordChanged) {
+
+        firebaseUser = firebaseAuth.getCurrentUser();
+
+        if (firebaseUser == null) {
+            isSaving = false;
+            updateSaveButton();
+            return;
+        }
+
+        if (passwordChanged) {
+
+            firebaseUser.updatePassword(newPassword)
+                    .addOnSuccessListener(unused -> {
+
+                        saveNameAndPhone(
+                                name,
+                                phone,
+                                emailChangeRequested
+                                        ? null
+                                        : email
+                        );
+                    })
+                    .addOnFailureListener(e -> {
+
+                        isSaving = false;
+                        updateSaveButton();
+
+                        Toast.makeText(
+                                this,
+                                "비밀번호 변경 실패: " + e.getMessage(),
+                                Toast.LENGTH_LONG
+                        ).show();
+                    });
+
+        } else {
+
+            saveNameAndPhone(
+                    name,
+                    phone,
+                    emailChangeRequested ? null : email
+            );
+        }
+    }
+
+    // Firestore에 이름과 전화번호 저장
+    void saveNameAndPhone(String name, String phone) {
+        saveNameAndPhone(name, phone, null);
+    }
+
+    void saveNameAndPhone(
+            String name,
+            String phone,
+            String email) {
+
+        firebaseUser = firebaseAuth.getCurrentUser();
+
+        if (firebaseUser == null) {
+            isSaving = false;
+            updateSaveButton();
+            return;
+        }
+
+        String uid = firebaseUser.getUid();
+
+        Map<String, Object> userData = new HashMap<>();
+        userData.put("name", name);
+
+        Map<String, Object> privateData = new HashMap<>();
+        privateData.put("phone", normalizePhone(phone));
+
+        if (email != null) {
+            privateData.put("email", email);
+        }
+
+        firestore.collection("users")
+                .document(uid)
+                .set(userData, SetOptions.merge())
+                .addOnSuccessListener(unused -> {
+
+                    firestore.collection("users")
+                            .document(uid)
+                            .collection("private")
+                            .document("info")
+                            .set(privateData, SetOptions.merge())
+                            .addOnSuccessListener(unused2 -> {
+
+                                isSaving = false;
+
+                                preferences.edit()
+                                        .putString("name", name)
+                                        .putString("phone", normalizePhone(phone))
+                                        .apply();
+
+                                Toast.makeText(
+                                        this,
+                                        "회원정보가 저장되었습니다.",
+                                        Toast.LENGTH_SHORT
+                                ).show();
+
+                                setResult(RESULT_OK);
+                                finish();
+                            })
+                            .addOnFailureListener(e -> {
+
+                                isSaving = false;
+                                updateSaveButton();
+
+                                Toast.makeText(
+                                        this,
+                                        "회원정보 저장 실패: " + e.getMessage(),
+                                        Toast.LENGTH_LONG
+                                ).show();
+                            });
+                })
+                .addOnFailureListener(e -> {
+
+                    isSaving = false;
+                    updateSaveButton();
+
+                    Toast.makeText(
+                            this,
+                            "회원정보 저장 실패: " + e.getMessage(),
+                            Toast.LENGTH_LONG
+                    ).show();
+                });
     }
 
     // 키보드 자동 스크롤
     void setupAutoScrollInputs() {
+
         setupAutoScroll(etName);
         setupAutoScroll(etPhone);
         setupAutoScroll(etCode);
@@ -803,6 +1526,7 @@ public class EditProfileTActivity extends AppCompatActivity {
     }
 
     void setupAutoScroll(EditText editText) {
+
         editText.setOnFocusChangeListener((v, hasFocus) -> {
             if (hasFocus) {
                 scrollToFocusedView(editText);
@@ -811,39 +1535,47 @@ public class EditProfileTActivity extends AppCompatActivity {
     }
 
     void setupKeyboardScroll() {
+
         originalBottomPadding = scrollView.getPaddingBottom();
         scrollView.setClipToPadding(false);
 
-        ViewCompat.setOnApplyWindowInsetsListener(scrollView, (view, insets) -> {
-            Insets imeInsets = insets.getInsets(
-                    WindowInsetsCompat.Type.ime()
-            );
+        ViewCompat.setOnApplyWindowInsetsListener(
+                scrollView,
+                (view, insets) -> {
 
-            int keyboardHeight = imeInsets.bottom;
+                    Insets imeInsets = insets.getInsets(
+                            WindowInsetsCompat.Type.ime()
+                    );
 
-            view.setPadding(
-                    view.getPaddingLeft(),
-                    view.getPaddingTop(),
-                    view.getPaddingRight(),
-                    originalBottomPadding + keyboardHeight
-            );
+                    int keyboardHeight = imeInsets.bottom;
 
-            if (keyboardHeight > 0) {
-                View focusedView = getCurrentFocus();
+                    view.setPadding(
+                            view.getPaddingLeft(),
+                            view.getPaddingTop(),
+                            view.getPaddingRight(),
+                            originalBottomPadding + keyboardHeight
+                    );
 
-                if (focusedView != null) {
-                    scrollToFocusedView(focusedView);
+                    if (keyboardHeight > 0) {
+
+                        View focusedView = getCurrentFocus();
+
+                        if (focusedView != null) {
+                            scrollToFocusedView(focusedView);
+                        }
+                    }
+
+                    return insets;
                 }
-            }
-
-            return insets;
-        });
+        );
 
         ViewCompat.requestApplyInsets(scrollView);
     }
 
     void scrollToFocusedView(View focusedView) {
+
         scrollView.postDelayed(() -> {
+
             if (focusedView == null || !focusedView.hasFocus()) {
                 return;
             }
@@ -857,7 +1589,8 @@ public class EditProfileTActivity extends AppCompatActivity {
             );
 
             int visibleTop =
-                    scrollView.getScrollY() + scrollView.getPaddingTop();
+                    scrollView.getScrollY()
+                            + scrollView.getPaddingTop();
 
             int visibleBottom =
                     scrollView.getScrollY()
@@ -868,11 +1601,17 @@ public class EditProfileTActivity extends AppCompatActivity {
                     .getDisplayMetrics().density);
 
             if (rect.bottom > visibleBottom - margin) {
-                int distance = rect.bottom - visibleBottom + margin;
+
+                int distance =
+                        rect.bottom - visibleBottom + margin;
+
                 scrollView.smoothScrollBy(0, distance);
 
             } else if (rect.top < visibleTop + margin) {
-                int distance = rect.top - visibleTop - margin;
+
+                int distance =
+                        rect.top - visibleTop - margin;
+
                 scrollView.smoothScrollBy(0, distance);
             }
 

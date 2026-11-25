@@ -4,10 +4,10 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.text.method.HideReturnsTransformationMethod;
 import android.text.method.PasswordTransformationMethod;
-import android.view.View;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.TextView;
+import android.content.pm.ApplicationInfo;
 
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -32,50 +32,53 @@ public class LoginActivity extends AppCompatActivity {
         setContentView(R.layout.login);
 
         tvSignUp = findViewById(R.id.tvSignUp);
-
-        // ===== 테스트 로그인 시작 =====
-        etId = findViewById(R.id.etId);
-        etId.setInputType(
-                android.text.InputType.TYPE_CLASS_TEXT |
-                        android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
-        );
-
         etPassword = findViewById(R.id.etPassword);
 
-        findViewById(R.id.btnLogin).setOnClickListener(v -> {
+        // ===== 테스트 로그인 시작 =====
+        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
 
-            String id = etId.getText().toString().trim();
-            String pw = etPassword.getText().toString();
+            etId = findViewById(R.id.etId);
 
-            // 학부모 계정
-            if (id.equals("p") && pw.equals("1")) {
+            etId.setInputType(
+                    android.text.InputType.TYPE_CLASS_TEXT |
+                            android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            );
 
-                startActivity(new Intent(
-                        LoginActivity.this,
-                        JoinCenterActivity.class
-                ));
+            findViewById(R.id.btnLogin).setOnClickListener(v -> {
 
-                // 교사 계정
-            } else if (id.equals("t") && pw.equals("1")) {
+                String id = etId.getText().toString().trim();
+                String pw = etPassword.getText().toString();
 
-                startActivity(new Intent(
-                        LoginActivity.this,
-                        SelectRoleActivity.class
-                ));
+                // 학부모 계정
+                if (id.equals("p") && pw.equals("1")) {
 
-                // 교사 메인 계정
-            } else if (id.equals("m") && pw.equals("1")) {
+                    startActivity(new Intent(
+                            LoginActivity.this,
+                            JoinCenterActivity.class
+                    ));
 
-                startActivity(new Intent(
-                        LoginActivity.this,
-                        MainTeacherActivity.class
-                ));
+                    // 교사 계정
+                } else if (id.equals("t") && pw.equals("1")) {
 
-            } else {
-                // 로그인 실패
-                etPassword.setError("아이디 또는 비밀번호를 확인해주세요.");
-            }
-        });
+                    startActivity(new Intent(
+                            LoginActivity.this,
+                            SelectRoleActivity.class
+                    ));
+
+                    // 교사 메인 계정
+                } else if (id.equals("m") && pw.equals("1")) {
+
+                    startActivity(new Intent(
+                            LoginActivity.this,
+                            MainTeacherActivity.class
+                    ));
+
+                } else {
+                    // 로그인 실패
+                    etPassword.setError("아이디 또는 비밀번호를 확인해주세요.");
+                }
+            });
+        }
         // ===== 테스트 로그인 끝 =====
 
         // 아이디 찾기
@@ -112,7 +115,6 @@ public class LoginActivity extends AppCompatActivity {
         });
 
         // 비밀번호 표시 / 숨기기
-        etPassword = findViewById(R.id.etPassword);
         btnShowPassword = findViewById(R.id.btnShowPassword);
 
         btnShowPassword.setOnClickListener(v -> {

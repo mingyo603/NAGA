@@ -16,7 +16,7 @@ import androidx.core.view.WindowInsetsCompat;
 
 import com.example.naga.R;
 
-public class BottomNavigationActivity {
+public class TeacherBottomNavHelper {
 
     public static final int HOME = 0;
     public static final int CHILDREN = 1;
@@ -57,7 +57,12 @@ public class BottomNavigationActivity {
         if (navHome != null) {
             navHome.setOnClickListener(v -> {
                 if (selectedTab != HOME) {
-                    navigate(activity, MainTeacherActivity.class, selectedTab, HOME);
+                    navigate(
+                            activity,
+                            MainTeacherActivity.class,
+                            selectedTab,
+                            HOME
+                    );
                 }
             });
         }
@@ -65,7 +70,12 @@ public class BottomNavigationActivity {
         if (navChildren != null) {
             navChildren.setOnClickListener(v -> {
                 if (selectedTab != CHILDREN) {
-                    navigate(activity, JoinRequestActivity.class, selectedTab, CHILDREN);
+                    navigate(
+                            activity,
+                            JoinRequestActivity.class,
+                            selectedTab,
+                            CHILDREN
+                    );
                 }
             });
         }
@@ -73,7 +83,12 @@ public class BottomNavigationActivity {
         if (navMypage != null) {
             navMypage.setOnClickListener(v -> {
                 if (selectedTab != MYPAGE) {
-                    navigate(activity, TeacherMypageActivity.class, selectedTab, MYPAGE);
+                    navigate(
+                            activity,
+                            TeacherMypageActivity.class,
+                            selectedTab,
+                            MYPAGE
+                    );
                 }
             });
         }
@@ -85,16 +100,28 @@ public class BottomNavigationActivity {
             int currentTab,
             int targetTab
     ) {
+
         Intent intent = new Intent(activity, target);
+
+        // 기존 화면이 있다면 재사용하고
+        // 해당 화면 위에 쌓인 화면은 제거
+        intent.addFlags(
+                Intent.FLAG_ACTIVITY_CLEAR_TOP |
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+        );
+
         activity.startActivity(intent);
 
         if (targetTab > currentTab) {
+
             // 오른쪽 탭으로 이동
             activity.overridePendingTransition(
                     R.anim.slide_in_right,
                     R.anim.slide_out_left
             );
+
         } else {
+
             // 왼쪽 탭으로 이동
             activity.overridePendingTransition(
                     R.anim.slide_in_left,
@@ -119,10 +146,12 @@ public class BottomNavigationActivity {
             iconId = R.id.icon_home;
             labelId = R.id.label_home;
             indicatorId = R.id.indicator_home;
+
         } else if (tab == CHILDREN) {
             iconId = R.id.icon_children;
             labelId = R.id.label_children;
             indicatorId = R.id.indicator_children;
+
         } else {
             iconId = R.id.icon_mypage;
             labelId = R.id.label_mypage;

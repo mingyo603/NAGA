@@ -303,19 +303,8 @@ public class SignupTermsTActivity extends AppCompatActivity {
                         && cbTermLocation.isChecked()
                         && cbTermAge.isChecked();
 
-        // 실제 알림 권한 확인
-        boolean notificationGranted =
-                Build.VERSION.SDK_INT < 33
-                        || ContextCompat.checkSelfPermission(
-                        this,
-                        Manifest.permission.POST_NOTIFICATIONS
-                ) == PackageManager.PERMISSION_GRANTED;
-
-        // 모든 필수 조건 확인
-        boolean canSignup =
-                allRequiredChecked
-                        && switchNotification.isChecked()
-                        && notificationGranted;
+        // 약관 4개 동의 여부만 확인
+        boolean canSignup = allRequiredChecked;
 
         // 버튼 활성화 / 비활성화
         btnAgreeSignup.setEnabled(canSignup);

@@ -496,7 +496,7 @@ public class SignupInputActivity extends AppCompatActivity {
                 } else if (isValidEmail(email)) {
                     showMessage(
                             tvEmailError,
-                            "사용 가능한 이메일 형식입니다.",
+                            "올바른 이메일 형식입니다.",
                             GREEN
                     );
                 } else {
@@ -763,6 +763,12 @@ public class SignupInputActivity extends AppCompatActivity {
                     SignupInputActivity.this,
                     SignupTermsActivity.class
             );
+
+            intent.putExtra("name", etName.getText().toString().trim());
+            intent.putExtra("phone", etPhone.getText().toString().trim());
+            intent.putExtra("email", etEmail.getText().toString().trim());
+            intent.putExtra("password", etPassword.getText().toString());
+            intent.putExtra("address", etAddress.getText().toString().trim());
 
             startActivity(intent);
         }
