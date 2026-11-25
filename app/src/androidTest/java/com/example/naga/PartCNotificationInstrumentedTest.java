@@ -24,6 +24,7 @@ import com.example.naga.data.noti.NotificationRepository;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.ListenerRegistration;
+import com.google.firebase.firestore.Query;
 import com.google.firebase.firestore.QuerySnapshot;
 
 import org.junit.After;
@@ -89,6 +90,8 @@ public class PartCNotificationInstrumentedTest {
         awaitFailure(sender.send(uid, NotiType.CHAT, "", "본문", null, null));
         awaitFailure(sender.send(null, NotiType.CHAT, "제목", "본문", null, null));
         awaitFailure(sender.send(uid, null, "제목", "본문", null, null));
+        awaitFailure("이동 대상(refType)이 있으면 refId도 필요",
+                sender.send(uid, NotiType.PICKUP_REQUEST, "제목", "본문", RefType.PICKUP, " "));
 
         assertTrue(await(FirestorePaths.notifications(db, uid).get()).isEmpty());
     }
@@ -136,19 +139,11 @@ public class PartCNotificationInstrumentedTest {
         await(sender.send(uid, NotiType.PICKUP_REQUEST, "예전 알림", null, null, null));
 
         List<String> popped = Collections.synchronizedList(new ArrayList<>());
-        ListenerRegistration reg = repo.listenNewForPopup(uid, new DataListener<Notification>() {
-            @Override
-            public void onChanged(Notification value) {
-                popped.add(value.title);
-            }
-
-            @Override
-            public void onError(Exception e) {
-                popped.add("ERROR: " + e.getMessage());
-            }
-        });
+        ListenerRegistration reg = repo.listenNewForPopup(uid, collector(popped));
 
         try {
+            // 설정을 아직 못 받았을 수도 있는 시점에 꺼 둔 종류가 도착 → 팝업되면 안 됨
+            await(sender.send(uid, NotiType.CHAT, "바로 온 채팅", null, null, null));
             Thread.sleep(3000);   // 설정·목록 구독이 자리 잡을 때까지
             await(sender.send(uid, NotiType.CHAT, "채팅 알림", null, null, null));
             await(sender.send(uid, NotiType.PICKUP_ACCEPTED, "수락 알림", null, null, null));
@@ -159,6 +154,43 @@ public class PartCNotificationInstrumentedTest {
 
         assertEquals("새 알림 중 켜진 종류(수락)만 팝업돼야 해요. 실제: " + popped,
                 Collections.singletonList("수락 알림"), new ArrayList<>(popped));
-        assertFalse(popped.contains("예전 알림"));
+    }
+
+    @Test(timeout = 120000)
+    public void popup_olderNotificationEnteringWindow_notPopped() throws Exception {
+        // 알림 11개 (구독은 최근 10개만 봄)
+        for (int i = 1; i <= 11; i++) {
+            await(sender.send(uid, NotiType.HANDOVER, "예전 " + i, null, null, null));
+            Thread.sleep(200);
+        }
+
+        List<String> popped = Collections.synchronizedList(new ArrayList<>());
+        ListenerRegistration reg = repo.listenNewForPopup(uid, collector(popped));
+        try {
+            Thread.sleep(4000);
+            // 가장 최근 알림을 지우면 11번째로 오래된 알림이 범위 안으로 들어옴 → 팝업되면 안 됨
+            QuerySnapshot newest = await(FirestorePaths.notifications(db, uid)
+                    .orderBy("created_at", Query.Direction.DESCENDING).limit(1).get());
+            await(newest.getDocuments().get(0).getReference().delete());
+            Thread.sleep(4000);
+        } finally {
+            reg.remove();
+        }
+
+        assertTrue("예전 알림이 다시 팝업되면 안 돼요. 실제: " + popped, popped.isEmpty());
+    }
+
+    private static DataListener<Notification> collector(List<String> popped) {
+        return new DataListener<Notification>() {
+            @Override
+            public void onChanged(Notification value) {
+                popped.add(value.title);
+            }
+
+            @Override
+            public void onError(Exception e) {
+                popped.add("ERROR: " + e.getMessage());
+            }
+        };
     }
 }
