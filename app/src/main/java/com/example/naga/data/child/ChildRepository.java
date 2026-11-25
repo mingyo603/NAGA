@@ -1,5 +1,7 @@
 package com.example.naga.data.child;
 
+import android.util.Log;
+
 import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.Child;
 import com.example.naga.data.common.model.ChildStatus;
@@ -7,6 +9,9 @@ import com.example.naga.data.common.model.KindergartenClass;
 import com.example.naga.data.common.model.ChildGuardian;
 import com.example.naga.data.common.model.User;
 import com.example.naga.data.common.model.UserRole;
+import com.example.naga.data.common.model.NotiType;
+import com.example.naga.data.common.model.RefType;
+import com.example.naga.data.noti.FirestoreNotificationSender;
 
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
@@ -27,6 +32,8 @@ import java.util.Map;
 import java.util.Set;
 
 public class ChildRepository {
+
+    private static final String TAG = "ChildRepository";
 
     private final FirebaseAuth firebaseAuth;
     private final FirebaseFirestore db;
@@ -150,9 +157,30 @@ public class ChildRepository {
                 requestChild.main_photo_id = null;
                 requestChild.guardians = new HashMap<>(child.guardians);
                 requestChild.guardian_ids = new ArrayList<>(uniqueIds);
-                return createChild(requestChild);
+                return createChild(requestChild).onSuccessTask(childId ->
+                        notifyTeacherJoinRequest(requestChild.kg_id, requestChild.class_id,
+                                requestChild.name, childId)
+                                .continueWith(t -> childId));   // 알림이 실패해도 가입 요청은 성공
             });
         });
+    }
+
+    /** 반 담당 교사에게 원생 가입 요청 알림. 실패해도 로그만 남긴다 */
+    private Task<Void> notifyTeacherJoinRequest(String kgId, String classId, String childName, String childId) {
+        return db.collection(FirestorePaths.KINDERGARTENS).document(kgId)
+                .collection(FirestorePaths.CLASSES).document(classId).get()
+                .onSuccessTask(snap -> {
+                    KindergartenClass kc = snap.toObject(KindergartenClass.class);
+                    if (kc == null || isBlank(kc.teacher_id)) return Tasks.<Void>forResult(null);
+                    return new FirestoreNotificationSender(db)
+                            .send(kc.teacher_id, NotiType.JOIN_REQUEST,
+                                    "원생 가입 요청", childName + " 보호자가 원생 가입을 요청했어요",
+                                    RefType.CHILD, childId);
+                })
+                .continueWith(t -> {
+                    if (!t.isSuccessful()) Log.w(TAG, "원생 가입 요청 알림 실패", t.getException());
+                    return (Void) null;
+                });
     }
 
     // 아이 조회: 보호자 또는 해당 반 담당 교사만 가능하다.

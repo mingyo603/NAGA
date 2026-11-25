@@ -1,10 +1,16 @@
 package com.example.naga.data.kindergarten;
 
+import android.util.Log;
+
 import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.Kindergarten;
 import com.example.naga.data.common.model.TeacherRequest;
 import com.example.naga.data.common.model.User;
 import com.example.naga.data.common.model.UserRole;
+import com.example.naga.data.common.model.NotiType;
+import com.example.naga.data.common.model.RefType;
+import com.example.naga.data.common.repository.NotificationSender;
+import com.example.naga.data.noti.FirestoreNotificationSender;
 
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
@@ -42,6 +48,8 @@ public class TeacherEnrollmentRepository {
     public static final int PENDING = 0;
     public static final int APPROVED = 1;
     public static final int REJECTED = 2;
+
+    private static final String TAG = "TeacherEnrollmentRepo";
 
     private final FirebaseAuth auth;
     private final FirebaseFirestore db;
@@ -178,7 +186,29 @@ public class TeacherEnrollmentRepository {
                         tx.set(requestDocument, request);
 
                         return null;
-                    });
+                    }).onSuccessTask(v -> notifyTeachersJoinRequest(kgId, uid));
+                });
+    }
+
+    /** 그 원의 교사 전원에게 교사 가입 신청 알림. 실패해도 로그만 남긴다 (신청은 성공) */
+    private Task<Void> notifyTeachersJoinRequest(String kgId, String applicantUid) {
+        NotificationSender sender = new FirestoreNotificationSender(db);
+        return db.collection(FirestorePaths.USERS)
+                .whereEqualTo("kg_id", kgId)
+                .whereEqualTo("role", UserRole.TEACHER.name())
+                .get()
+                .onSuccessTask(snap -> {
+                    List<Task<Void>> sends = new ArrayList<>();
+                    for (QueryDocumentSnapshot doc : snap) {
+                        sends.add(sender.send(doc.getId(), NotiType.JOIN_REQUEST,
+                                "교사 가입 신청", "새 선생님이 원 가입을 신청했어요",
+                                RefType.TEACHER_REQUEST, applicantUid));
+                    }
+                    return Tasks.whenAll(sends);
+                })
+                .continueWith(t -> {
+                    if (!t.isSuccessful()) Log.w(TAG, "교사 가입 신청 알림 실패", t.getException());
+                    return (Void) null;
                 });
     }
 
