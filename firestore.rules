@@ -13,11 +13,34 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
+    // 사용자 문서 경로
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    // 기관 문서 경로
+    function kindergartenPath(kgId) {
+      return /databases/$(database)/documents/kindergartens/$(kgId);
+    }
+
+    // 교사 가입 신청 문서 경로
+    function teacherRequestPath(kgId, uid) {
+      return /databases/$(database)/documents/kindergartens/$(kgId)/teacher_requests/$(uid);
+    }
+
+    // 아이 문서 경로
+    function childPath(childId) {
+      return /databases/$(database)/documents/children/$(childId);
+    }
+
     // 현재 사용자 정보
     function currentUser() {
-      return get(
-        /databases/$(database)/documents/users/$(request.auth.uid)
-      ).data;
+      return get(userPath(request.auth.uid)).data;
+    }
+
+    // 기관 미소속 여부
+    function hasNoKindergarten(userData) {
+      return userData.get('kg_id', null) in [null, ''];
     }
 
     // 기관 소속 확인
@@ -46,23 +69,110 @@ service cloud.firestore {
         || isTeacher(childData.kg_id);
     }
 
+    // 아이 정보 수정 권한
+    function canUpdateChild() {
+      return isGuardian(resource.data)
+        && currentUser().role == 'PARENT'
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'name',
+            'birth_date',
+            'gender',
+            'main_photo_id'
+          ])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0;
+    }
+
+    // 아이 사진 관리 권한
+    function canManageChildPhotos(childId) {
+      return isSignedIn()
+        && exists(childPath(childId))
+        && isGuardian(get(childPath(childId)).data)
+        && currentUser().role == 'PARENT';
+    }
+
+    // 초대코드 유효성 확인
+    function validInviteCode(data) {
+      return data.invite_code is string
+        && data.invite_code.matches('[0-9]{6}')
+        && data.invite_code_expires_at is timestamp
+        && data.invite_code_expires_at > request.time;
+    }
+
+    // 기존 기관에 임의로 소속되는 것을 방지
+    function canLinkNewKindergarten(uid) {
+      let kgId = request.resource.data.get('kg_id', '');
+
+      return isOwner(uid)
+        && resource.data.role == 'TEACHER'
+        && hasNoKindergarten(resource.data)
+        && kgId is string
+        && kgId != ''
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly(['kg_id'])
+        && !exists(kindergartenPath(kgId))
+        && existsAfter(kindergartenPath(kgId));
+    }
+
+    // 가입 승인에 따른 교사 소속 변경
+    function canApproveTeacherMembership(uid) {
+      let kgId = request.resource.data.get('kg_id', '');
+
+      return isSignedIn()
+        && request.auth.uid != uid
+        && kgId is string
+        && kgId != ''
+        && isTeacher(kgId)
+        && resource.data.role == 'TEACHER'
+        && hasNoKindergarten(resource.data)
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly(['kg_id'])
+        && exists(teacherRequestPath(kgId, uid))
+        && get(teacherRequestPath(kgId, uid)).data.status == 0
+        && get(teacherRequestPath(kgId, uid)).data.user_id == uid
+        && getAfter(teacherRequestPath(kgId, uid)).data.status == 1
+        && getAfter(teacherRequestPath(kgId, uid)).data.decided_by
+          == request.auth.uid
+        && getAfter(teacherRequestPath(kgId, uid)).data.decided_at
+          == request.time;
+    }
+
+    // 승인 대기 중인 교사 정보 조회
+    function canReadTeacherApplicant(uid) {
+      let kgId = currentUser().get('kg_id', '');
+
+      return isSignedIn()
+        && resource.data.role == 'TEACHER'
+        && isTeacher(kgId)
+        && exists(teacherRequestPath(kgId, uid))
+        && get(teacherRequestPath(kgId, uid)).data.status == 0;
+    }
+
     // 사용자 정보
     match /users/{uid} {
-      allow read: if isOwner(uid);
+
+      allow get: if isOwner(uid)
+        || canReadTeacherApplicant(uid);
+
+      allow list: if false;
 
       allow create: if isOwner(uid)
         && request.resource.data.role in ['PARENT', 'TEACHER']
-        && request.resource.data.get('kg_id', null) in [null, ''];
+        && hasNoKindergarten(request.resource.data);
 
-      allow update: if isOwner(uid)
+      allow update: if (
+        isOwner(uid)
         && request.resource.data.diff(resource.data)
-          .affectedKeys()
-          .hasOnly([
+          .affectedKeys().hasOnly([
             'name',
             'profile_img',
             'home_geo',
             'accepts_requests'
-          ]);
+          ])
+      )
+      || canLinkNewKindergarten(uid)
+      || canApproveTeacherMembership(uid);
 
       allow delete: if false;
 
@@ -87,9 +197,28 @@ service cloud.firestore {
 
     // 기관 정보
     match /kindergartens/{kgId} {
+
       allow read: if isMember(kgId);
 
-      allow create, delete: if false;
+      // 기관 생성과 교사 소속 연결을 동시에 처리
+      allow create: if isSignedIn()
+        && currentUser().role == 'TEACHER'
+        && hasNoKindergarten(currentUser())
+        && request.resource.data.keys().hasOnly([
+          'name',
+          'address',
+          'geo',
+          'invite_code',
+          'invite_code_expires_at'
+        ])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.address is string
+        && request.resource.data.address.size() > 0
+        && request.resource.data.geo is latlng
+        && validInviteCode(request.resource.data)
+        && getAfter(userPath(request.auth.uid)).data.kg_id == kgId
+        && getAfter(userPath(request.auth.uid)).data.role == 'TEACHER';
 
       allow update: if isTeacher(kgId)
         && request.resource.data.diff(resource.data)
@@ -97,10 +226,9 @@ service cloud.firestore {
             'invite_code',
             'invite_code_expires_at'
           ])
-        && request.resource.data.invite_code is string
-        && request.resource.data.invite_code.matches('[0-9]{6}')
-        && request.resource.data.invite_code_expires_at is timestamp
-        && request.resource.data.invite_code_expires_at > request.time;
+        && validInviteCode(request.resource.data);
+
+      allow delete: if false;
 
       // 반 관리
       match /classes/{classId} {
@@ -108,17 +236,53 @@ service cloud.firestore {
 
         allow create: if isTeacher(kgId)
           && request.resource.data.name is string
-          && request.resource.data.name.size() > 0;
+          && request.resource.data.name.size() > 0
+          && request.resource.data.get(
+            'teacher_id', request.auth.uid
+          ) == request.auth.uid;
 
         allow update, delete: if false;
       }
 
       // 교사 가입 신청
       match /teacher_requests/{uid} {
+
         allow read: if isOwner(uid)
           || isTeacher(kgId);
 
-        allow create, update, delete: if false;
+        // 초대코드 검증은 신뢰할 수 있는 서버에서 처리
+        allow create: if false;
+
+        // 교사 가입 승인 및 거절
+        allow update: if isTeacher(kgId)
+          && request.auth.uid != uid
+          && resource.data.user_id == uid
+          && resource.data.status == 0
+          && request.resource.data.status in [1, 2]
+          && request.resource.data.diff(resource.data)
+            .affectedKeys().hasOnly([
+              'status',
+              'decided_at',
+              'decided_by'
+            ])
+          && request.resource.data.decided_by == request.auth.uid
+          && request.resource.data.decided_at == request.time
+          && get(userPath(uid)).data.role == 'TEACHER'
+          && (
+            (
+              request.resource.data.status == 1
+              && hasNoKindergarten(get(userPath(uid)).data)
+              && getAfter(userPath(uid)).data.kg_id == kgId
+            )
+            ||
+            (
+              request.resource.data.status == 2
+              && getAfter(userPath(uid)).data
+                == get(userPath(uid)).data
+            )
+          );
+
+        allow delete: if false;
       }
 
       // 명예의 전당 통계
@@ -127,21 +291,37 @@ service cloud.firestore {
       }
     }
 
+    // 본인의 교사 가입 신청 내역 조회
+    match /{path=**}/teacher_requests/{uid} {
+      allow list: if isSignedIn()
+        && resource.data.user_id == request.auth.uid;
+    }
+
     // 아이 정보
     match /children/{childId} {
+
       allow read: if canReadChild(resource.data);
 
-      allow create, update, delete: if false;
+      // 가입 신청은 서버 검증 후 처리
+      allow create: if false;
+
+      // 보호자는 아이 기본정보만 수정 가능
+      allow update: if canUpdateChild();
+
+      allow delete: if false;
 
       // 아이 사진 정보
       match /photos/{photoId} {
+
         allow read: if canReadChild(
-          get(
-            /databases/$(database)/documents/children/$(childId)
-          ).data
+          get(childPath(childId)).data
         );
 
-        allow create, update, delete: if false;
+        allow create, update: if canManageChildPhotos(childId)
+          && request.resource.data.photo_url is string
+          && request.resource.data.photo_url.size() > 0;
+
+        allow delete: if canManageChildPhotos(childId);
       }
     }
 
