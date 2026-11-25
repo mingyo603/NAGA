@@ -17,15 +17,17 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.example.naga.R;
+import com.example.naga.data.auth.AuthRepository;
 import com.google.android.material.button.MaterialButton;
+import com.google.firebase.FirebaseException;
+import com.google.firebase.auth.PhoneAuthCredential;
+import com.google.firebase.auth.PhoneAuthProvider;
 
 import java.util.Locale;
 
@@ -40,12 +42,9 @@ public class SignupInputTActivity extends AppCompatActivity {
     EditText etEmail;
     EditText etPassword;
     EditText etPasswordConfirm;
-    EditText etAddress;
-    EditText etAddressDetail;
 
     MaterialButton btnResend;
     MaterialButton btnVerify;
-    MaterialButton btnSearchAddress;
     MaterialButton btnNext;
 
     ImageView btnShowPassword;
@@ -58,7 +57,6 @@ public class SignupInputTActivity extends AppCompatActivity {
     TextView tvEmailError;
     TextView tvPasswordError;
     TextView tvPasswordConfirmError;
-    TextView tvAddressError;
     TextView tvTimer;
 
     CountDownTimer countDownTimer;
@@ -67,21 +65,24 @@ public class SignupInputTActivity extends AppCompatActivity {
     boolean isVerified = false;
     boolean passwordVisible = false;
     boolean passwordConfirmVisible = false;
+    boolean isSendingCode = false;
 
-    ActivityResultLauncher<Intent> addressSearchLauncher;
+    String verificationId = "";
+    PhoneAuthCredential phoneCredential;
 
-    final String TEST_CODE = "123456";
+    AuthRepository authRepository;
 
     final int ORANGE = 0xFFFFB300;
     final int GRAY = 0xFFD6D6D6;
     final int GREEN = 0xFF3BA55C;
     final int RED = 0xFFE53935;
-    final int DARK_GRAY = 0xFF757575;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.signup_input_teacher);
+
+        authRepository = new AuthRepository();
 
         bindViews();
 
@@ -111,6 +112,7 @@ public class SignupInputTActivity extends AppCompatActivity {
     }
 
     void bindViews() {
+
         scrollView = findViewById(R.id.scrollView);
 
         icBack = findViewById(R.id.ic_back);
@@ -147,6 +149,7 @@ public class SignupInputTActivity extends AppCompatActivity {
     }
 
     void setInitialMessages() {
+
         tvNameError.setVisibility(View.GONE);
         tvPhoneError.setVisibility(View.GONE);
         tvCodeError.setVisibility(View.GONE);
@@ -159,40 +162,49 @@ public class SignupInputTActivity extends AppCompatActivity {
         tvTimer.setText("05:00");
     }
 
-    // 안내 문구 표시
     void showMessage(TextView textView, String message, int color) {
         textView.setText(message);
         textView.setTextColor(color);
         textView.setVisibility(View.VISIBLE);
     }
 
-    // 안내 문구 숨기기
     void hideMessage(TextView textView) {
         textView.setVisibility(View.GONE);
     }
 
-    // 버튼 활성화 및 색상
     void setButtonEnabled(MaterialButton button, boolean enabled) {
+
         button.setEnabled(enabled);
+
         button.setBackgroundTintList(
                 ColorStateList.valueOf(enabled ? ORANGE : GRAY)
         );
     }
 
-    // 이름 검사
     void setupNameInput() {
+
         etName.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
 
             @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            public void beforeTextChanged(
+                    CharSequence s, int start, int count, int after
+            ) {}
+
+            @Override
+            public void onTextChanged(
+                    CharSequence s, int start, int before, int count
+            ) {
+
                 String name = s.toString().trim();
 
                 if (name.isEmpty()) {
                     hideMessage(tvNameError);
                 } else {
-                    showMessage(tvNameError, "이름이 입력되었습니다.", GREEN);
+                    showMessage(
+                            tvNameError,
+                            "이름이 입력되었습니다.",
+                            GREEN
+                    );
                 }
 
                 updateNextButton();
@@ -203,48 +215,67 @@ public class SignupInputTActivity extends AppCompatActivity {
         });
     }
 
-    // 휴대폰 번호 검사
     void setupPhoneInput() {
+
         etPhone.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
 
             @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            public void beforeTextChanged(
+                    CharSequence s, int start, int count, int after
+            ) {}
+
+            @Override
+            public void onTextChanged(
+                    CharSequence s, int start, int before, int count
+            ) {
+
                 String phone = s.toString().trim();
 
                 resetVerification();
 
                 if (phone.isEmpty()) {
+
                     hideMessage(tvPhoneError);
                     setButtonEnabled(btnResend, false);
+
                 } else if (!phone.startsWith("010")) {
+
                     showMessage(
                             tvPhoneError,
                             "010으로 시작하는 전화번호를 입력해주세요.",
                             RED
                     );
+
                     setButtonEnabled(btnResend, false);
+
                 } else if (phone.length() < 11) {
+
                     showMessage(
                             tvPhoneError,
                             "전화번호 11자리를 입력해주세요.",
                             RED
                     );
+
                     setButtonEnabled(btnResend, false);
+
                 } else if (isValidPhone(phone)) {
+
                     showMessage(
                             tvPhoneError,
                             "전화번호 형식이 올바릅니다.",
                             GREEN
                     );
+
                     setButtonEnabled(btnResend, true);
+
                 } else {
+
                     showMessage(
                             tvPhoneError,
                             "올바른 전화번호를 입력해주세요.",
                             RED
                     );
+
                     setButtonEnabled(btnResend, false);
                 }
 
@@ -257,17 +288,23 @@ public class SignupInputTActivity extends AppCompatActivity {
     }
 
     boolean isValidPhone(String phone) {
-        return phone.matches("^010[0-9]{8}$");
+        return phone != null && phone.matches("^010[0-9]{8}$");
     }
 
-    // 인증번호 입력 검사
     void setupCodeInput() {
+
         etCode.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
 
             @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            public void beforeTextChanged(
+                    CharSequence s, int start, int count, int after
+            ) {}
+
+            @Override
+            public void onTextChanged(
+                    CharSequence s, int start, int before, int count
+            ) {
+
                 String code = s.toString().trim();
 
                 if (!isCodeSent || isVerified) {
@@ -277,21 +314,28 @@ public class SignupInputTActivity extends AppCompatActivity {
                 }
 
                 if (code.isEmpty()) {
+
                     hideMessage(tvCodeError);
                     setButtonEnabled(btnVerify, false);
+
                 } else if (code.length() < 6) {
+
                     showMessage(
                             tvCodeError,
                             "인증번호 6자리를 입력해주세요.",
                             RED
                     );
+
                     setButtonEnabled(btnVerify, false);
+
                 } else {
+
                     showMessage(
                             tvCodeError,
                             "인증번호 6자리를 입력했습니다.",
                             GREEN
                     );
+
                     setButtonEnabled(btnVerify, true);
                 }
             }
@@ -301,16 +345,22 @@ public class SignupInputTActivity extends AppCompatActivity {
         });
     }
 
-    // 인증번호 전송
     void sendCode() {
+
         String phone = etPhone.getText().toString().trim();
 
         if (!isValidPhone(phone)) {
+
             showMessage(
                     tvPhoneError,
                     "010으로 시작하는 전화번호 11자리를 입력해주세요.",
                     RED
             );
+
+            return;
+        }
+
+        if (isSendingCode) {
             return;
         }
 
@@ -319,40 +369,158 @@ public class SignupInputTActivity extends AppCompatActivity {
             countDownTimer = null;
         }
 
-        isCodeSent = true;
+        isSendingCode = true;
+        isCodeSent = false;
         isVerified = false;
+        verificationId = "";
+        phoneCredential = null;
 
-        btnResend.setText("재전송");
-        btnVerify.setText("인증 완료");
-
-        etCode.setText("");
-
-        hideMessage(tvCodeError);
+        btnResend.setText("전송 중");
+        setButtonEnabled(btnResend, false);
         setButtonEnabled(btnVerify, false);
 
-        tvTimer.setVisibility(View.VISIBLE);
-        tvTimer.setText("05:00");
+        etCode.setText("");
+        hideMessage(tvCodeError);
 
-        startTimer();
+        PhoneAuthProvider.OnVerificationStateChangedCallbacks callbacks =
+                new PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
 
-        Toast.makeText(
-                this,
-                "인증번호가 전송되었습니다. (테스트 번호: 123456)",
-                Toast.LENGTH_SHORT
-        ).show();
+                    @Override
+                    public void onVerificationCompleted(
+                            PhoneAuthCredential credential
+                    ) {
 
-        updateNextButton();
+                        phoneCredential = credential;
+                        isVerified = true;
+                        isCodeSent = false;
+                        isSendingCode = false;
+
+                        if (countDownTimer != null) {
+                            countDownTimer.cancel();
+                            countDownTimer = null;
+                        }
+
+                        tvTimer.setVisibility(View.GONE);
+
+                        showMessage(
+                                tvCodeError,
+                                "휴대폰 인증이 완료되었습니다.",
+                                GREEN
+                        );
+
+                        btnVerify.setText("인증 성공");
+                        btnResend.setText("재전송");
+
+                        setButtonEnabled(btnVerify, false);
+                        setButtonEnabled(btnResend, true);
+
+                        updateNextButton();
+                    }
+
+                    @Override
+                    public void onVerificationFailed(FirebaseException e) {
+
+                        isSendingCode = false;
+                        isCodeSent = false;
+                        isVerified = false;
+                        phoneCredential = null;
+
+                        btnResend.setText("전송");
+
+                        setButtonEnabled(btnResend, true);
+                        setButtonEnabled(btnVerify, false);
+
+                        String message =
+                                e != null && e.getMessage() != null
+                                        ? e.getMessage()
+                                        : "인증번호 발송에 실패했습니다.";
+
+                        showMessage(tvPhoneError, message, RED);
+
+                        Toast.makeText(
+                                SignupInputTActivity.this,
+                                "휴대폰 인증 요청에 실패했습니다.",
+                                Toast.LENGTH_SHORT
+                        ).show();
+
+                        updateNextButton();
+                    }
+
+                    @Override
+                    public void onCodeSent(
+                            String id,
+                            PhoneAuthProvider.ForceResendingToken token
+                    ) {
+
+                        super.onCodeSent(id, token);
+
+                        verificationId = id;
+                        isCodeSent = true;
+                        isSendingCode = false;
+
+                        btnResend.setText("재전송");
+                        setButtonEnabled(btnResend, true);
+
+                        showMessage(
+                                tvPhoneError,
+                                "인증번호를 전송했습니다.",
+                                GREEN
+                        );
+
+                        tvTimer.setVisibility(View.VISIBLE);
+                        startTimer();
+
+                        Toast.makeText(
+                                SignupInputTActivity.this,
+                                "인증번호가 문자로 전송되었습니다.",
+                                Toast.LENGTH_SHORT
+                        ).show();
+
+                        updateNextButton();
+                    }
+
+                    @Override
+                    public void onCodeAutoRetrievalTimeOut(String id) {
+                        verificationId = id;
+                    }
+                };
+
+        try {
+
+            authRepository.sendPhoneVerificationCode(
+                    this,
+                    phone,
+                    callbacks
+            );
+
+        } catch (Exception e) {
+
+            isSendingCode = false;
+
+            btnResend.setText("전송");
+            setButtonEnabled(btnResend, true);
+
+            showMessage(
+                    tvPhoneError,
+                    e.getMessage() == null
+                            ? "인증번호 발송에 실패했습니다."
+                            : e.getMessage(),
+                    RED
+            );
+        }
     }
 
-    // 5분 타이머
     void startTimer() {
+
         if (countDownTimer != null) {
             countDownTimer.cancel();
         }
 
         countDownTimer = new CountDownTimer(5 * 60 * 1000, 1000) {
+
             @Override
             public void onTick(long millisUntilFinished) {
+
                 int minutes = (int) (millisUntilFinished / 1000) / 60;
                 int seconds = (int) (millisUntilFinished / 1000) % 60;
 
@@ -368,14 +536,16 @@ public class SignupInputTActivity extends AppCompatActivity {
 
             @Override
             public void onFinish() {
+
                 isCodeSent = false;
                 isVerified = false;
+                phoneCredential = null;
 
                 tvTimer.setVisibility(View.GONE);
 
                 showMessage(
                         tvCodeError,
-                        "인증번호가 만료되었습니다. 다시 전송해주세요.",
+                        "인증 입력 시간이 만료되었습니다. 다시 전송해주세요.",
                         RED
                 );
 
@@ -385,29 +555,39 @@ public class SignupInputTActivity extends AppCompatActivity {
         }.start();
     }
 
-    // 인증번호 확인
     void verifyCode() {
+
         String code = etCode.getText().toString().trim();
 
-        if (!isCodeSent) {
+        if (!isCodeSent || verificationId.isEmpty()) {
+
             showMessage(
                     tvCodeError,
                     "먼저 인증번호를 전송해주세요.",
                     RED
             );
+
             return;
         }
 
         if (code.length() != 6) {
+
             showMessage(
                     tvCodeError,
                     "인증번호 6자리를 입력해주세요.",
                     RED
             );
+
             return;
         }
 
-        if (code.equals(TEST_CODE)) {
+        try {
+
+            phoneCredential = authRepository.createPhoneCredential(
+                    verificationId,
+                    code
+            );
+
             isVerified = true;
             isCodeSent = false;
 
@@ -427,11 +607,16 @@ public class SignupInputTActivity extends AppCompatActivity {
             btnVerify.setText("인증 성공");
             setButtonEnabled(btnVerify, false);
 
+        } catch (Exception e) {
 
-        } else {
+            phoneCredential = null;
+            isVerified = false;
+
             showMessage(
                     tvCodeError,
-                    "인증번호가 일치하지 않습니다.",
+                    e.getMessage() == null
+                            ? "인증번호를 확인해주세요."
+                            : e.getMessage(),
                     RED
             );
         }
@@ -439,8 +624,8 @@ public class SignupInputTActivity extends AppCompatActivity {
         updateNextButton();
     }
 
-    // 인증 초기화
     void resetVerification() {
+
         if (countDownTimer != null) {
             countDownTimer.cancel();
             countDownTimer = null;
@@ -448,6 +633,9 @@ public class SignupInputTActivity extends AppCompatActivity {
 
         isCodeSent = false;
         isVerified = false;
+        isSendingCode = false;
+        verificationId = "";
+        phoneCredential = null;
 
         if (etCode != null) {
             etCode.setText("");
@@ -471,29 +659,43 @@ public class SignupInputTActivity extends AppCompatActivity {
         }
     }
 
-    // 이메일 형식 검사
     boolean isValidEmail(String email) {
-        return android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches();
+
+        return android.util.Patterns.EMAIL_ADDRESS
+                .matcher(email)
+                .matches();
     }
 
     void setupEmailInput() {
+
         etEmail.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
 
             @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            public void beforeTextChanged(
+                    CharSequence s, int start, int count, int after
+            ) {}
+
+            @Override
+            public void onTextChanged(
+                    CharSequence s, int start, int before, int count
+            ) {
+
                 String email = s.toString().trim();
 
                 if (email.isEmpty()) {
+
                     hideMessage(tvEmailError);
+
                 } else if (isValidEmail(email)) {
+
                     showMessage(
                             tvEmailError,
-                            "사용 가능한 이메일 형식입니다.",
+                            "올바른 이메일 형식입니다.",
                             GREEN
                     );
+
                 } else {
+
                     showMessage(
                             tvEmailError,
                             "올바른 이메일 형식으로 입력해주세요.",
@@ -509,24 +711,33 @@ public class SignupInputTActivity extends AppCompatActivity {
         });
     }
 
-    // 비밀번호에 사용할 수 있는 문자 검사
     boolean containsOnlyAllowedCharacters(String password) {
-        return password.matches("[A-Za-z0-9!@#$%^&*()_+=\\-\\[\\]{}|\\\\:;\"'<>,.?/~`]+");
+
+        return password.matches(
+                "^[A-Za-z0-9!@#$%^&*()_+=\\-\\[\\]{}|\\\\:;\"'<>,.?/~`]+$"
+        );
     }
 
-    // 비밀번호 형식 검사
     boolean isValidPassword(String password) {
+
         return password.length() >= 8
                 && containsOnlyAllowedCharacters(password);
     }
 
     void setupPasswordInput() {
+
         TextWatcher passwordWatcher = new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
 
             @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            public void beforeTextChanged(
+                    CharSequence s, int start, int count, int after
+            ) {}
+
+            @Override
+            public void onTextChanged(
+                    CharSequence s, int start, int before, int count
+            ) {
+
                 checkPasswordMessages();
                 updateNextButton();
             }
@@ -539,26 +750,33 @@ public class SignupInputTActivity extends AppCompatActivity {
         etPasswordConfirm.addTextChangedListener(passwordWatcher);
     }
 
-    // 비밀번호 및 확인 문구 검사
     void checkPasswordMessages() {
+
         String password = etPassword.getText().toString();
         String confirmPassword = etPasswordConfirm.getText().toString();
 
         if (password.isEmpty()) {
+
             hideMessage(tvPasswordError);
+
         } else if (isValidPassword(password)) {
+
             showMessage(
                     tvPasswordError,
                     "사용 가능한 비밀번호입니다.",
                     GREEN
             );
+
         } else if (!containsOnlyAllowedCharacters(password)) {
+
             showMessage(
                     tvPasswordError,
                     "영문 대소문자, 숫자, 특수문자만 사용할 수 있습니다.",
                     RED
             );
+
         } else {
+
             showMessage(
                     tvPasswordError,
                     "영문 대소문자, 숫자, 특수문자 사용 가능 (8자 이상)",
@@ -567,15 +785,20 @@ public class SignupInputTActivity extends AppCompatActivity {
         }
 
         if (confirmPassword.isEmpty()) {
+
             hideMessage(tvPasswordConfirmError);
+
         } else if (isValidPassword(password)
                 && password.equals(confirmPassword)) {
+
             showMessage(
                     tvPasswordConfirmError,
                     "비밀번호가 일치합니다.",
                     GREEN
             );
+
         } else {
+
             showMessage(
                     tvPasswordConfirmError,
                     "비밀번호가 일치하지 않습니다.",
@@ -584,24 +807,30 @@ public class SignupInputTActivity extends AppCompatActivity {
         }
     }
 
-    // 비밀번호 표시 / 숨김
     void setupPasswordEyes() {
+
         btnShowPassword.setImageResource(R.drawable.ic_eye_off);
         btnShowPasswordConfirm.setImageResource(R.drawable.ic_eye_off);
 
         btnShowPassword.setOnClickListener(v -> {
+
             int cursor = etPassword.getSelectionStart();
 
             if (passwordVisible) {
+
                 etPassword.setTransformationMethod(
                         PasswordTransformationMethod.getInstance()
                 );
+
                 btnShowPassword.setImageResource(R.drawable.ic_eye_off);
                 passwordVisible = false;
+
             } else {
+
                 etPassword.setTransformationMethod(
                         HideReturnsTransformationMethod.getInstance()
                 );
+
                 btnShowPassword.setImageResource(R.drawable.ic_eye);
                 passwordVisible = true;
             }
@@ -614,18 +843,24 @@ public class SignupInputTActivity extends AppCompatActivity {
         });
 
         btnShowPasswordConfirm.setOnClickListener(v -> {
+
             int cursor = etPasswordConfirm.getSelectionStart();
 
             if (passwordConfirmVisible) {
+
                 etPasswordConfirm.setTransformationMethod(
                         PasswordTransformationMethod.getInstance()
                 );
+
                 btnShowPasswordConfirm.setImageResource(R.drawable.ic_eye_off);
                 passwordConfirmVisible = false;
+
             } else {
+
                 etPasswordConfirm.setTransformationMethod(
                         HideReturnsTransformationMethod.getInstance()
                 );
+
                 btnShowPasswordConfirm.setImageResource(R.drawable.ic_eye);
                 passwordConfirmVisible = true;
             }
@@ -638,8 +873,8 @@ public class SignupInputTActivity extends AppCompatActivity {
         });
     }
 
-    // 모든 입력 조건 확인
     void updateNextButton() {
+
         if (btnNext == null) {
             return;
         }
@@ -654,6 +889,7 @@ public class SignupInputTActivity extends AppCompatActivity {
                 !name.isEmpty()
                         && isValidPhone(phone)
                         && isVerified
+                        && phoneCredential != null
                         && isValidEmail(email)
                         && isValidPassword(password)
                         && password.equals(confirmPassword);
@@ -661,62 +897,80 @@ public class SignupInputTActivity extends AppCompatActivity {
         setButtonEnabled(btnNext, canNext);
     }
 
-    // 다음 화면 이동
     void goNext() {
+
         updateNextButton();
 
-        if (!isVerified) {
+        if (!isVerified || phoneCredential == null) {
+
             showMessage(
                     tvCodeError,
                     "휴대폰 인증을 완료해주세요.",
                     RED
             );
+
             return;
         }
 
         if (!isValidEmail(etEmail.getText().toString().trim())) {
+
             showMessage(
                     tvEmailError,
                     "올바른 이메일 형식으로 입력해주세요.",
                     RED
             );
+
             etEmail.requestFocus();
             return;
         }
 
         if (!isValidPassword(etPassword.getText().toString())) {
+
             showMessage(
                     tvPasswordError,
                     "영문 대소문자, 숫자, 특수문자 사용 가능 (8자 이상)",
                     RED
             );
+
             etPassword.requestFocus();
             return;
         }
 
         if (!etPassword.getText().toString().equals(
-                etPasswordConfirm.getText().toString())) {
+                etPasswordConfirm.getText().toString()
+        )) {
+
             showMessage(
                     tvPasswordConfirmError,
                     "비밀번호가 일치하지 않습니다.",
                     RED
             );
+
             etPasswordConfirm.requestFocus();
             return;
         }
 
-        if (btnNext.isEnabled()) {
-            Intent intent = new Intent(
-                    SignupInputTActivity.this,
-                    SignupTermsTActivity.class
-            );
-
-            startActivity(intent);
+        if (!btnNext.isEnabled()) {
+            return;
         }
+
+        Intent intent = new Intent(
+                SignupInputTActivity.this,
+                SignupTermsTActivity.class
+        );
+
+        intent.putExtra("name", etName.getText().toString().trim());
+        intent.putExtra("phone", etPhone.getText().toString().trim());
+        intent.putExtra("email", etEmail.getText().toString().trim());
+        intent.putExtra("password", etPassword.getText().toString());
+
+        intent.putExtra("phoneCredential", phoneCredential);
+
+        startActivity(intent);
     }
 
-    // 키보드 자동 스크롤
     void setupAutoScrollInputs() {
+
         setupAutoScroll(etName);
         setupAutoScroll(etPhone);
         setupAutoScroll(etCode);
@@ -726,7 +980,9 @@ public class SignupInputTActivity extends AppCompatActivity {
     }
 
     void setupAutoScroll(EditText editText) {
+
         editText.setOnFocusChangeListener((v, hasFocus) -> {
+
             if (hasFocus) {
                 scrollToFocusedView(editText);
             }
@@ -734,44 +990,53 @@ public class SignupInputTActivity extends AppCompatActivity {
     }
 
     void setupKeyboardScroll() {
+
         originalBottomPadding = scrollView.getPaddingBottom();
         scrollView.setClipToPadding(false);
 
-        ViewCompat.setOnApplyWindowInsetsListener(scrollView, (view, insets) -> {
-            Insets imeInsets = insets.getInsets(
-                    WindowInsetsCompat.Type.ime()
-            );
+        ViewCompat.setOnApplyWindowInsetsListener(
+                scrollView,
+                (view, insets) -> {
 
-            int keyboardHeight = imeInsets.bottom;
+                    Insets imeInsets = insets.getInsets(
+                            WindowInsetsCompat.Type.ime()
+                    );
 
-            view.setPadding(
-                    view.getPaddingLeft(),
-                    view.getPaddingTop(),
-                    view.getPaddingRight(),
-                    originalBottomPadding + keyboardHeight
-            );
+                    int keyboardHeight = imeInsets.bottom;
 
-            if (keyboardHeight > 0) {
-                View focusedView = getCurrentFocus();
+                    view.setPadding(
+                            view.getPaddingLeft(),
+                            view.getPaddingTop(),
+                            view.getPaddingRight(),
+                            originalBottomPadding + keyboardHeight
+                    );
 
-                if (focusedView != null) {
-                    scrollToFocusedView(focusedView);
+                    if (keyboardHeight > 0) {
+
+                        View focusedView = getCurrentFocus();
+
+                        if (focusedView != null) {
+                            scrollToFocusedView(focusedView);
+                        }
+                    }
+
+                    return insets;
                 }
-            }
-
-            return insets;
-        });
+        );
 
         ViewCompat.requestApplyInsets(scrollView);
     }
 
     void scrollToFocusedView(View focusedView) {
+
         scrollView.postDelayed(() -> {
+
             if (focusedView == null || !focusedView.hasFocus()) {
                 return;
             }
 
             Rect rect = new Rect();
+
             focusedView.getDrawingRect(rect);
 
             scrollView.offsetDescendantRectToMyCoords(
@@ -791,11 +1056,15 @@ public class SignupInputTActivity extends AppCompatActivity {
                     .getDisplayMetrics().density);
 
             if (rect.bottom > visibleBottom - margin) {
+
                 int distance = rect.bottom - visibleBottom + margin;
+
                 scrollView.smoothScrollBy(0, distance);
 
             } else if (rect.top < visibleTop + margin) {
+
                 int distance = rect.top - visibleTop - margin;
+
                 scrollView.smoothScrollBy(0, distance);
             }
 
@@ -804,11 +1073,12 @@ public class SignupInputTActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
-        super.onDestroy();
 
         if (countDownTimer != null) {
             countDownTimer.cancel();
             countDownTimer = null;
         }
+
+        super.onDestroy();
     }
 }

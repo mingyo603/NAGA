@@ -18,14 +18,21 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.view.ViewCompat;
 
 import com.example.naga.R;
+import com.example.naga.data.child.ChildRepository;
+import com.example.naga.data.common.model.Kindergarten;
+import com.example.naga.data.common.model.KindergartenClass;
+import com.example.naga.data.kindergarten.KindergartenRepository;
+import com.google.android.gms.tasks.Task;
 import com.google.android.material.card.MaterialCardView;
 
-import java.util.Locale;
+import java.util.ArrayList;
+import java.util.List;
 
 public class JoinCenterActivity extends AppCompatActivity {
 
@@ -49,53 +56,28 @@ public class JoinCenterActivity extends AppCompatActivity {
     String selectedCenterName = "";
 
     String childId = "";
+    String enteredInviteCode = "";
 
-    // 코드 입력 중 중복 TextWatcher 실행 방지
     boolean isUpdatingCode = false;
+    boolean isLookingUp = false;
+    boolean isSubmitting = false;
 
-    // ===== 테스트용 원 데이터 시작 =====
-
-    String TEST_CENTER_CODE_1 = "SKY247";
-    String TEST_CENTER_CODE_2 = "SUN135";
-
-    String[][] TEST_CENTERS = {
-            {
-                    "center_001",
-                    "하늘유치원",
-                    "서울시 강남구 햇살로 12"
-            },
-            {
-                    "center_002",
-                    "햇살어린이집",
-                    "서울시 송파구 올림픽로 25"
-            }
-    };
-
-    String[][] TEST_CLASSES_1 = {
-            {"class_001", "햇살반 (만 5세)"},
-            {"class_002", "새싹반 (만 4세)"},
-            {"class_003", "꽃잎반 (만 3세)"}
-    };
-
-    String[][] TEST_CLASSES_2 = {
-            {"class_004", "구름반 (만 5세)"},
-            {"class_005", "바다반 (만 4세)"},
-            {"class_006", "별님반 (만 3세)"}
-    };
-
-    String[][] currentClasses = TEST_CLASSES_1;
-
-    // ===== 테스트용 원 데이터 끝 =====
+    List<KindergartenClass> currentClasses = new ArrayList<>();
 
     final int orange = 0xFFFFB21E;
     final int gray = 0xFFCCCCCC;
+
+    KindergartenRepository kindergartenRepository;
+    ChildRepository childRepository;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.center_join);
 
-        // 코드 입력창 연결
+        kindergartenRepository = new KindergartenRepository();
+        childRepository = new ChildRepository();
+
         codeInputs[0] = findViewById(R.id.et_code_1);
         codeInputs[1] = findViewById(R.id.et_code_2);
         codeInputs[2] = findViewById(R.id.et_code_3);
@@ -103,12 +85,10 @@ public class JoinCenterActivity extends AppCompatActivity {
         codeInputs[4] = findViewById(R.id.et_code_5);
         codeInputs[5] = findViewById(R.id.et_code_6);
 
-        // 원 정보 연결
         cardCenterInfo = findViewById(R.id.card_center_info);
         tvCenterName = findViewById(R.id.tv_center_name);
         tvCenterAddress = findViewById(R.id.tv_center_address);
 
-        // 반 선택 연결
         tvClassLabel = findViewById(R.id.tv_class_label);
         cardClassSelect = findViewById(R.id.card_class_select);
         tvSelectedClass = findViewById(R.id.tv_selected_class);
@@ -116,76 +96,68 @@ public class JoinCenterActivity extends AppCompatActivity {
         cardNotice = findViewById(R.id.card_notice);
         btnRequestJoin = findViewById(R.id.btn_request_join);
 
-        // 등록된 테스트 아이 ID 가져오기
-        SharedPreferences preferences =
-                getSharedPreferences("child_info", MODE_PRIVATE);
+        // 실제 아이 ID 전달값 또는 저장된 값 사용
+        childId = getIntent().getStringExtra("childId");
 
-        childId = preferences.getString(
-                "childId",
-                "test_child_001"
-        );
+        if (childId == null || childId.trim().isEmpty()) {
+            SharedPreferences preferences =
+                    getSharedPreferences("child_info", MODE_PRIVATE);
+
+            childId = preferences.getString("childId", "");
+        }
+
+        if (childId != null) {
+            childId = childId.trim();
+        }
 
         hideCenterInfo();
         setRequestButtonEnabled(false);
 
-        // 코드 입력창 설정
         setupCodeInputs();
 
-        // 반 선택 목록
         cardClassSelect.setOnClickListener(v -> showClassList());
 
-        // 가입 요청
-        btnRequestJoin.setOnClickListener(v -> {
-
-            if (selectedClass.isEmpty()
-                    || selectedCenterId.isEmpty()) {
-                return;
-            }
-
-            Intent intent = new Intent(
-                    JoinCenterActivity.this,
-                    JoinCenterWaitingActivity.class
-            );
-
-            intent.putExtra("centerId", selectedCenterId);
-            intent.putExtra("centerName", selectedCenterName);
-
-            intent.putExtra("classId", selectedClassId);
-            intent.putExtra("selectedClass", selectedClass);
-
-            intent.putExtra("childId", childId);
-
-            startActivity(intent);
-        });
+        btnRequestJoin.setOnClickListener(v -> submitEnrollment());
     }
 
-    // ===== 코드 입력창 설정 =====
-
+    // 코드 입력창 설정
     void setupCodeInputs() {
 
         for (int i = 0; i < codeInputs.length; i++) {
 
             final int position = i;
 
-            // 대문자 변환 필터
+            // 숫자만 입력 허용
             codeInputs[i].setFilters(new InputFilter[]{
-                    (source, start, end, dest, dstart, dend) ->
-                            source.toString().toUpperCase(Locale.KOREA)
+                    (source, start, end, dest, dstart, dend) -> {
+                        StringBuilder filtered = new StringBuilder();
+
+                        for (int j = start; j < end; j++) {
+                            char c = source.charAt(j);
+
+                            if (c >= '0' && c <= '9') {
+                                filtered.append(c);
+                            }
+                        }
+
+                        String result = filtered.toString();
+
+                        if (result.equals(source.subSequence(start, end).toString())) {
+                            return null;
+                        }
+
+                        return result;
+                    }
             });
 
-            // 입력창 배경
-            codeInputs[i].setBackground(
-                    createCodeBackground(false)
-            );
+            codeInputs[i].setBackground(createCodeBackground(false));
 
-            // 포커스에 따른 테두리 변경
             codeInputs[i].setOnFocusChangeListener((v, hasFocus) -> {
                 codeInputs[position].setBackground(
                         createCodeBackground(hasFocus)
                 );
             });
 
-            // 입력값 변경 감지
             codeInputs[i].addTextChangedListener(new TextWatcher() {
 
                 @Override
@@ -211,27 +183,21 @@ public class JoinCenterActivity extends AppCompatActivity {
                         return;
                     }
 
-                    String input = s.toString()
-                            .toUpperCase(Locale.KOREA);
+                    String input = s.toString();
 
-                    // 여러 글자가 입력되면 붙여넣기로 처리
                     if (input.length() > 1) {
-
                         distributePastedCode(input, position);
                         return;
                     }
 
-                    // 한 글자 입력 시 다음 칸으로 이동
                     if (input.length() == 1 && position < 5) {
                         codeInputs[position + 1].requestFocus();
                     }
 
-                    // 어느 칸이 변경되든 전체 코드 다시 확인
                     refreshCenterCode();
                 }
             });
 
-            // 백스페이스를 누르면 이전 칸으로 이동
             codeInputs[i].setOnKeyListener((v, keyCode, event) -> {
 
                 if (keyCode == KeyEvent.KEYCODE_DEL
@@ -253,27 +219,21 @@ public class JoinCenterActivity extends AppCompatActivity {
         }
     }
 
-    // ===== 붙여넣은 코드 6칸에 분배 =====
-
+    // 붙여넣은 코드 분배
     void distributePastedCode(String input, int startPosition) {
 
-        // 영문 대문자와 숫자만 허용
-        String code = input.replaceAll("[^A-Z0-9]", "");
+        String code = input.replaceAll("[^0-9]", "");
 
-        // 입력된 칸부터 최대 6칸까지 분배
         int availableLength = 6 - startPosition;
         int inputLength = Math.min(code.length(), availableLength);
 
         isUpdatingCode = true;
 
-        // 입력 시작 위치부터 기존 값 삭제
         for (int i = startPosition; i < 6; i++) {
             codeInputs[i].setText("");
         }
 
-        // 한 글자씩 분배
         for (int i = 0; i < inputLength; i++) {
-
             codeInputs[startPosition + i].setText(
                     String.valueOf(code.charAt(i))
             );
@@ -281,7 +241,6 @@ public class JoinCenterActivity extends AppCompatActivity {
 
         isUpdatingCode = false;
 
-        // 마지막 입력 위치로 포커스 이동
         int focusPosition = Math.min(
                 startPosition + inputLength,
                 5
@@ -289,85 +248,159 @@ public class JoinCenterActivity extends AppCompatActivity {
 
         codeInputs[focusPosition].requestFocus();
 
-        // 전체 코드 다시 확인
         refreshCenterCode();
     }
 
-    // ===== 현재 입력된 원 코드 확인 =====
-
+    // 현재 입력된 초대코드 확인
     void refreshCenterCode() {
 
         StringBuilder inputCode = new StringBuilder();
 
         for (EditText editText : codeInputs) {
-
             inputCode.append(
-                    editText.getText().toString()
-                            .trim()
-                            .toUpperCase(Locale.KOREA)
+                    editText.getText().toString().trim()
             );
         }
 
         String enteredCode = inputCode.toString();
 
-        // 6자리가 모두 입력되지 않았다면 원 정보 숨기기
         if (enteredCode.length() != 6) {
-
+            enteredInviteCode = "";
             hideCenterInfo();
             return;
         }
 
-        // 6자리가 입력되면 원 코드 조회
+        if (!enteredCode.matches("[0-9]{6}")) {
+            hideCenterInfo();
+            return;
+        }
+
+        if (enteredCode.equals(enteredInviteCode)) {
+            return;
+        }
+
+        enteredInviteCode = enteredCode;
+
         checkCenterCode(enteredCode);
     }
 
-    // ===== 테스트용 원 코드 확인 =====
-
+    // 실제 서버에서 초대코드로 원 조회
     void checkCenterCode(String enteredCode) {
 
-        if (enteredCode.equals(TEST_CENTER_CODE_1)) {
+        isLookingUp = true;
 
-            showCenterInfo(
-                    TEST_CENTERS[0],
-                    TEST_CLASSES_1
-            );
+        hideCenterInfo();
 
-        } else if (enteredCode.equals(TEST_CENTER_CODE_2)) {
+        kindergartenRepository
+                .getKindergartenByInviteCode(enteredCode)
+                .addOnSuccessListener(kindergarten -> {
 
-            showCenterInfo(
-                    TEST_CENTERS[1],
-                    TEST_CLASSES_2
-            );
+                    if (!enteredCode.equals(getCurrentInviteCode())) {
+                        return;
+                    }
 
-        } else {
+                    if (kindergarten == null
+                            || kindergarten.kg_id == null
+                            || kindergarten.kg_id.trim().isEmpty()) {
 
-            hideCenterInfo();
+                        showLookupError("일치하는 원이 없습니다.");
+                        return;
+                    }
 
-            cardCenterInfo.setVisibility(View.VISIBLE);
-            tvCenterName.setText("일치하는 원이 없습니다.");
-            tvCenterAddress.setVisibility(View.GONE);
-        }
+                    loadCenterClasses(
+                            enteredCode,
+                            kindergarten
+                    );
+                })
+                .addOnFailureListener(e -> {
+
+                    if (!enteredCode.equals(getCurrentInviteCode())) {
+                        return;
+                    }
+
+                    showLookupError("초대코드를 확인할 수 없습니다.");
+                });
     }
 
-    // ===== 원 정보 표시 =====
+    // 실제 서버에서 해당 원의 반 목록 조회
+    void loadCenterClasses(
+            String enteredCode,
+            Kindergarten kindergarten) {
 
+        kindergartenRepository
+                .getClassesByInviteCode(enteredCode)
+                .addOnSuccessListener(classes -> {
+
+                    if (!enteredCode.equals(getCurrentInviteCode())) {
+                        return;
+                    }
+
+                    isLookingUp = false;
+
+                    if (classes == null || classes.isEmpty()) {
+                        showLookupError("등록된 반이 없습니다.");
+                        return;
+                    }
+
+                    showCenterInfo(kindergarten, classes);
+                })
+                .addOnFailureListener(e -> {
+
+                    if (!enteredCode.equals(getCurrentInviteCode())) {
+                        return;
+                    }
+
+                    showLookupError("반 정보를 불러오지 못했습니다.");
+                });
+    }
+
+    // 현재 입력된 초대코드 가져오기
+    String getCurrentInviteCode() {
+
+        StringBuilder code = new StringBuilder();
+
+        for (EditText editText : codeInputs) {
+            code.append(editText.getText().toString().trim());
+        }
+
+        return code.toString();
+    }
+
+    // 조회 실패 표시
+    void showLookupError(String message) {
+
+        isLookingUp = false;
+
+        hideCenterInfo();
+
+        cardCenterInfo.setVisibility(View.VISIBLE);
+        tvCenterName.setText(message);
+        tvCenterAddress.setVisibility(View.GONE);
+
+        Toast.makeText(
+                this,
+                message,
+                Toast.LENGTH_SHORT
+        ).show();
+    }
+
+    // 원 정보 표시
     void showCenterInfo(
-            String[] center,
-            String[][] classes) {
+            Kindergarten kindergarten,
+            List<KindergartenClass> classes) {
 
-        selectedCenterId = center[0];
-        selectedCenterName = center[1];
+        selectedCenterId = kindergarten.kg_id;
+        selectedCenterName = kindergarten.name;
 
-        currentClasses = classes;
+        currentClasses = new ArrayList<>(classes);
 
-        // 새 원 코드 조회 시 반 선택 초기화
         selectedClass = "";
         selectedClassId = "";
 
         tvSelectedClass.setText("");
 
-        tvCenterName.setText(center[1]);
-        tvCenterAddress.setText(center[2]);
+        tvCenterName.setText(kindergarten.name);
+        tvCenterAddress.setText(kindergarten.address);
 
         cardCenterInfo.setVisibility(View.VISIBLE);
 
@@ -382,8 +415,7 @@ public class JoinCenterActivity extends AppCompatActivity {
         setRequestButtonEnabled(false);
     }
 
-    // ===== 원 정보 숨기기 =====
-
+    // 원 정보 숨기기
     void hideCenterInfo() {
 
         cardCenterInfo.setVisibility(View.GONE);
@@ -402,13 +434,14 @@ public class JoinCenterActivity extends AppCompatActivity {
         selectedCenterId = "";
         selectedCenterName = "";
 
+        currentClasses.clear();
+
         tvSelectedClass.setText("");
 
         setRequestButtonEnabled(false);
     }
 
-    // ===== 코드 입력창 배경 =====
-
+    // 코드 입력창 배경
     GradientDrawable createCodeBackground(boolean focused) {
 
         GradientDrawable drawable = new GradientDrawable();
@@ -431,12 +464,12 @@ public class JoinCenterActivity extends AppCompatActivity {
         return drawable;
     }
 
-    // ===== 반 선택 목록 =====
-
+    // 반 선택 목록
     void showClassList() {
 
         if (cardCenterInfo.getVisibility() != View.VISIBLE
-                || selectedCenterId.isEmpty()) {
+                || selectedCenterId.isEmpty()
+                || currentClasses.isEmpty()) {
             return;
         }
 
@@ -462,10 +495,12 @@ public class JoinCenterActivity extends AppCompatActivity {
         popupWindow.setOutsideTouchable(true);
         popupWindow.setElevation(dp(8));
 
-        for (int i = 0; i < currentClasses.length; i++) {
+        for (int i = 0; i < currentClasses.size(); i++) {
 
-            final String classId = currentClasses[i][0];
-            final String className = currentClasses[i][1];
+            KindergartenClass kindergartenClass = currentClasses.get(i);
+
+            final String classId = kindergartenClass.class_id;
+            final String className = kindergartenClass.name;
 
             boolean isSelected = className.equals(selectedClass);
 
@@ -539,7 +574,7 @@ public class JoinCenterActivity extends AppCompatActivity {
                     )
             );
 
-            if (i < currentClasses.length - 1) {
+            if (i < currentClasses.size() - 1) {
 
                 View divider = new View(this);
                 divider.setBackgroundColor(0xFFF5F0E5);
@@ -563,11 +598,78 @@ public class JoinCenterActivity extends AppCompatActivity {
         );
     }
 
-    // ===== 가입 요청 버튼 활성화 / 비활성화 =====
+    // 실제 원 가입 신청
+    void submitEnrollment() {
 
+        if (isSubmitting) {
+            return;
+        }
+
+        if (childId == null || childId.trim().isEmpty()) {
+            Toast.makeText(
+                    this,
+                    "등록된 아이 정보를 찾을 수 없습니다.",
+                    Toast.LENGTH_LONG
+            ).show();
+            return;
+        }
+
+        if (selectedCenterId.isEmpty()
+                || selectedClassId.isEmpty()
+                || enteredInviteCode.isEmpty()) {
+            return;
+        }
+
+        isSubmitting = true;
+        setRequestButtonEnabled(false);
+
+        childRepository.requestEnrollment(
+                childId,
+                selectedCenterId,
+                selectedClassId,
+                enteredInviteCode
+        ).addOnSuccessListener(unused -> {
+
+            isSubmitting = false;
+
+            Intent intent = new Intent(
+                    JoinCenterActivity.this,
+                    JoinCenterWaitingActivity.class
+            );
+
+            intent.putExtra("centerId", selectedCenterId);
+            intent.putExtra("centerName", selectedCenterName);
+
+            intent.putExtra("classId", selectedClassId);
+            intent.putExtra("selectedClass", selectedClass);
+
+            intent.putExtra("childId", childId);
+
+            startActivity(intent);
+
+        }).addOnFailureListener(e -> {
+
+            isSubmitting = false;
+            setRequestButtonEnabled(true);
+
+            String message = e.getMessage();
+
+            if (message == null || message.trim().isEmpty()) {
+                message = "가입 신청에 실패했습니다.";
+            }
+
+            Toast.makeText(
+                    JoinCenterActivity.this,
+                    message,
+                    Toast.LENGTH_LONG
+            ).show();
+        });
+    }
+
+    // 가입 요청 버튼 활성화 / 비활성화
     void setRequestButtonEnabled(boolean enabled) {
 
-        btnRequestJoin.setEnabled(enabled);
+        btnRequestJoin.setEnabled(enabled && !isSubmitting);
 
         ViewCompat.setBackgroundTintList(
                 btnRequestJoin,
@@ -575,8 +677,7 @@ public class JoinCenterActivity extends AppCompatActivity {
         );
     }
 
-    // ===== dp 변환 =====
-
+    // dp 변환
     int dp(float value) {
 
         return (int) (

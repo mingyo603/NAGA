@@ -19,13 +19,12 @@ import androidx.appcompat.widget.SwitchCompat;
 
 import com.example.naga.R;
 import com.example.naga.data.auth.AuthRepository;
-import com.example.naga.data.common.FirestorePaths;
+import com.example.naga.data.common.model.NotiType;
+import com.example.naga.data.common.model.UserPrivate;
 import com.example.naga.data.user.UserRepository;
 import com.example.naga.ui.auth.LoginActivity;
 
 import com.google.firebase.auth.FirebaseAuth;
-import com.google.firebase.firestore.FirebaseFirestore;
-import com.google.firebase.firestore.SetOptions;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -50,12 +49,22 @@ public class TeacherMypageActivity extends AppCompatActivity {
     boolean isLoggingOut = false;
     boolean isLoadingAlarmSettings = false;
     boolean isWithdrawing = false;
+    boolean isSavingAlarmSettings = false;
 
-    FirebaseFirestore db;
     AuthRepository authRepository;
     UserRepository userRepository;
 
     String userId;
+
+    // private/info의 기존 알림 설정을 유지하기 위한 Map
+    Map<String, Boolean> notificationSettings = new HashMap<>();
+
+    // 교사 알림 종류
+    final String PICKUP_ALARM_TYPE =
+            NotiType.PICKUP_GUARDIAN_CHANGED.name();
+
+    final String JOIN_ALARM_TYPE =
+            NotiType.JOIN_REQUEST.name();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -67,7 +76,6 @@ public class TeacherMypageActivity extends AppCompatActivity {
                 TeacherBottomNavHelper.MYPAGE
         );
 
-        db = FirebaseFirestore.getInstance();
         authRepository = new AuthRepository();
         userRepository = new UserRepository();
 
@@ -92,18 +100,19 @@ public class TeacherMypageActivity extends AppCompatActivity {
         setupSwitch(switchPickupAlarm);
         setupSwitch(switchJoinAlarm);
 
+        // 기존 private/info 알림 설정 불러오기
         loadAlarmSettings();
 
         // 하원 알림 변경
         switchPickupAlarm.setOnCheckedChangeListener(
                 (buttonView, isChecked) -> {
 
-                    if (isLoadingAlarmSettings) {
+                    if (isLoadingAlarmSettings || isSavingAlarmSettings) {
                         return;
                     }
 
                     saveAlarmSetting(
-                            "pickupAlarmEnabled",
+                            PICKUP_ALARM_TYPE,
                             isChecked,
                             switchPickupAlarm
                     );
@@ -114,12 +123,12 @@ public class TeacherMypageActivity extends AppCompatActivity {
         switchJoinAlarm.setOnCheckedChangeListener(
                 (buttonView, isChecked) -> {
 
-                    if (isLoadingAlarmSettings) {
+                    if (isLoadingAlarmSettings || isSavingAlarmSettings) {
                         return;
                     }
 
                     saveAlarmSetting(
-                            "joinAlarmEnabled",
+                            JOIN_ALARM_TYPE,
                             isChecked,
                             switchJoinAlarm
                     );
@@ -219,15 +228,19 @@ public class TeacherMypageActivity extends AppCompatActivity {
         );
     }
 
-    // Firestore에서 알림 설정 불러오기
+    // private/info에서 알림 설정 불러오기
     void loadAlarmSettings() {
 
         if (userId == null) {
+
             Toast.makeText(
                     this,
                     "로그인이 필요합니다.",
                     Toast.LENGTH_SHORT
             ).show();
+
+            switchPickupAlarm.setEnabled(false);
+            switchJoinAlarm.setEnabled(false);
             return;
         }
 
@@ -236,80 +249,39 @@ public class TeacherMypageActivity extends AppCompatActivity {
         switchPickupAlarm.setEnabled(false);
         switchJoinAlarm.setEnabled(false);
 
-        db.collection(FirestorePaths.USERS)
-                .document(userId)
-                .get()
-                .addOnSuccessListener(document -> {
+        userRepository.getUserPrivate(userId)
+                .addOnSuccessListener(userPrivate -> {
 
                     if (isFinishing() || isDestroyed()) {
                         return;
                     }
 
-                    if (!document.exists()) {
-
-                        isLoadingAlarmSettings = false;
-
-                        Toast.makeText(
-                                this,
-                                "사용자 정보를 찾을 수 없습니다.",
-                                Toast.LENGTH_SHORT
-                        ).show();
-
-                        switchPickupAlarm.setEnabled(false);
-                        switchJoinAlarm.setEnabled(false);
+                    if (userPrivate == null) {
+                        handleAlarmLoadFailure();
                         return;
                     }
 
-                    Boolean pickupValue =
-                            document.getBoolean("pickupAlarmEnabled");
+                    // 기존 알림 설정 전체를 복사한다.
+                    notificationSettings = new HashMap<>();
 
-                    Boolean joinValue =
-                            document.getBoolean("joinAlarmEnabled");
+                    if (userPrivate.notification_settings != null) {
+                        notificationSettings.putAll(
+                                userPrivate.notification_settings
+                        );
+                    }
 
-                    // 기존 설정이 없는 경우 기본값 true
-                    boolean pickupEnabled =
-                            pickupValue == null || pickupValue;
+                    // 설정이 없는 경우 기본값은 true
+                    boolean pickupEnabled = getAlarmSetting(
+                            PICKUP_ALARM_TYPE
+                    );
 
-                    boolean joinEnabled =
-                            joinValue == null || joinValue;
+                    boolean joinEnabled = getAlarmSetting(
+                            JOIN_ALARM_TYPE
+                    );
 
+                    // 리스너가 실행되지 않도록 로딩 상태 유지
                     switchPickupAlarm.setChecked(pickupEnabled);
                     switchJoinAlarm.setChecked(joinEnabled);
-
-                    // 기존 사용자에게 기본 설정 저장
-                    Map<String, Object> defaultSettings =
-                            new HashMap<>();
-
-                    if (pickupValue == null) {
-                        defaultSettings.put(
-                                "pickupAlarmEnabled",
-                                true
-                        );
-                    }
-
-                    if (joinValue == null) {
-                        defaultSettings.put(
-                                "joinAlarmEnabled",
-                                true
-                        );
-                    }
-
-                    if (!defaultSettings.isEmpty()) {
-
-                        db.collection(FirestorePaths.USERS)
-                                .document(userId)
-                                .set(
-                                        defaultSettings,
-                                        SetOptions.merge()
-                                )
-                                .addOnFailureListener(e ->
-                                        Toast.makeText(
-                                                this,
-                                                "기본 알림 설정 저장에 실패했습니다.",
-                                                Toast.LENGTH_SHORT
-                                        ).show()
-                                );
-                    }
 
                     isLoadingAlarmSettings = false;
 
@@ -322,80 +294,129 @@ public class TeacherMypageActivity extends AppCompatActivity {
                         return;
                     }
 
-                    isLoadingAlarmSettings = false;
-
-                    switchPickupAlarm.setEnabled(false);
-                    switchJoinAlarm.setEnabled(false);
-
-                    Toast.makeText(
-                            this,
-                            "알림 설정을 불러오지 못했습니다.",
-                            Toast.LENGTH_SHORT
-                    ).show();
+                    handleAlarmLoadFailure();
                 });
     }
 
-    // 알림 설정 Firestore에 저장
+    // 알림 설정값 확인
+    boolean getAlarmSetting(String notiType) {
+
+        Boolean enabled = notificationSettings.get(notiType);
+
+        // 기존 설정이 없으면 기본값 true
+        return enabled == null || enabled;
+    }
+
+    // 알림 설정 저장
     void saveAlarmSetting(
-            String fieldName,
+            String notiType,
             boolean isEnabled,
             SwitchCompat switchView
     ) {
 
         if (userId == null) {
+
             Toast.makeText(
                     this,
                     "로그인이 필요합니다.",
                     Toast.LENGTH_SHORT
             ).show();
 
+            restoreAlarmSwitch(
+                    switchView,
+                    !isEnabled
+            );
+
             return;
         }
 
-        // 저장 실패 시 원래 상태로 되돌리기 위한 값
-        boolean previousValue = !isEnabled;
+        if (isSavingAlarmSettings) {
+            return;
+        }
 
-        Map<String, Object> settings = new HashMap<>();
-        settings.put(fieldName, isEnabled);
+        // 기존 값 백업
+        Map<String, Boolean> previousSettings =
+                new HashMap<>(notificationSettings);
 
-        switchView.setEnabled(false);
+        // 기존 설정 Map에서 해당 알림 종류만 변경
+        notificationSettings.put(notiType, isEnabled);
 
-        db.collection(FirestorePaths.USERS)
-                .document(userId)
-                .set(settings, SetOptions.merge())
-                .addOnSuccessListener(unused -> {
+        isSavingAlarmSettings = true;
 
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
+        switchPickupAlarm.setEnabled(false);
+        switchJoinAlarm.setEnabled(false);
 
-                    switchView.setEnabled(true);
+        // UserRepository의 기존 알림 설정 API 사용
+        userRepository.updateNotificationSettings(
+                userId,
+                new HashMap<>(notificationSettings)
+        ).addOnSuccessListener(unused -> {
 
-                    Toast.makeText(
-                            this,
-                            "알림 설정이 저장되었습니다.",
-                            Toast.LENGTH_SHORT
-                    ).show();
-                })
-                .addOnFailureListener(e -> {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
 
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
+            isSavingAlarmSettings = false;
 
-                    // 저장 실패 시 이전 상태로 복구
-                    isLoadingAlarmSettings = true;
-                    switchView.setChecked(previousValue);
-                    isLoadingAlarmSettings = false;
+            switchPickupAlarm.setEnabled(true);
+            switchJoinAlarm.setEnabled(true);
 
-                    switchView.setEnabled(true);
+            Toast.makeText(
+                    this,
+                    "알림 설정이 저장되었습니다.",
+                    Toast.LENGTH_SHORT
+            ).show();
+        }).addOnFailureListener(e -> {
 
-                    Toast.makeText(
-                            this,
-                            "알림 설정 저장에 실패했습니다.",
-                            Toast.LENGTH_SHORT
-                    ).show();
-                });
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+
+            // 저장 실패 시 기존 설정 복구
+            notificationSettings = previousSettings;
+
+            restoreAlarmSwitch(
+                    switchView,
+                    !isEnabled
+            );
+
+            isSavingAlarmSettings = false;
+
+            switchPickupAlarm.setEnabled(true);
+            switchJoinAlarm.setEnabled(true);
+
+            Toast.makeText(
+                    this,
+                    "알림 설정 저장에 실패했습니다.",
+                    Toast.LENGTH_SHORT
+            ).show();
+        });
+    }
+
+    // 알림 설정 조회 실패 처리
+    void handleAlarmLoadFailure() {
+
+        isLoadingAlarmSettings = false;
+
+        switchPickupAlarm.setEnabled(false);
+        switchJoinAlarm.setEnabled(false);
+
+        Toast.makeText(
+                this,
+                "알림 설정을 불러오지 못했습니다.",
+                Toast.LENGTH_SHORT
+        ).show();
+    }
+
+    // 스위치 상태 복구
+    void restoreAlarmSwitch(
+            SwitchCompat switchView,
+            boolean checked
+    ) {
+
+        isLoadingAlarmSettings = true;
+        switchView.setChecked(checked);
+        isLoadingAlarmSettings = false;
     }
 
     // 로그아웃 확인창

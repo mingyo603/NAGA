@@ -12,14 +12,20 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import android.content.res.ColorStateList;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.example.naga.R;
+import com.example.naga.data.kindergarten.KindergartenManagementRepository;
 import com.example.naga.ui.auth.AddressSearchActivity;
+import com.google.android.gms.tasks.Task;
 import com.google.android.material.button.MaterialButton;
+import com.google.firebase.firestore.GeoPoint;
 
 public class CreateCenterActivity extends AppCompatActivity {
 
@@ -37,17 +43,26 @@ public class CreateCenterActivity extends AppCompatActivity {
     String centerName = "";
     String centerAddress = "";
 
+    Double centerLatitude = null;
+    Double centerLongitude = null;
+
     ActivityResultLauncher<Intent> addressSearchLauncher;
+
+    KindergartenManagementRepository kindergartenManagementRepository;
+
+    boolean isCreating = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.center_create);
 
-        // 키보드가 올라오면 화면 크기 조정
         getWindow().setSoftInputMode(
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         );
+
+        kindergartenManagementRepository =
+                new KindergartenManagementRepository();
 
         // 화면 연결
         icBack = findViewById(R.id.ic_back);
@@ -69,17 +84,54 @@ public class CreateCenterActivity extends AppCompatActivity {
 
                         Intent data = result.getData();
 
-                        String address = data.getStringExtra("address");
+                        String address =
+                                data.getStringExtra("address");
 
-                        if (address != null && !address.trim().isEmpty()) {
-
-                            centerAddress = address;
-
-                            tvCenterAddress.setText(centerAddress);
-                            tvCenterAddress.setTextColor(0xFF333333);
-
-                            checkInput();
+                        if (address == null || address.trim().isEmpty()) {
+                            Toast.makeText(
+                                    this,
+                                    "주소를 확인할 수 없습니다.",
+                                    Toast.LENGTH_SHORT
+                            ).show();
+                            return;
                         }
+
+                        if (!data.hasExtra("latitude")
+                                || !data.hasExtra("longitude")) {
+
+                            Toast.makeText(
+                                    this,
+                                    "주소의 위치 좌표를 확인할 수 없습니다.",
+                                    Toast.LENGTH_SHORT
+                            ).show();
+                            return;
+                        }
+
+                        double latitude =
+                                data.getDoubleExtra("latitude", 0);
+
+                        double longitude =
+                                data.getDoubleExtra("longitude", 0);
+
+                        if (latitude < -90 || latitude > 90
+                                || longitude < -180 || longitude > 180) {
+
+                            Toast.makeText(
+                                    this,
+                                    "올바르지 않은 주소 좌표입니다.",
+                                    Toast.LENGTH_SHORT
+                            ).show();
+                            return;
+                        }
+
+                        centerAddress = address.trim();
+                        centerLatitude = latitude;
+                        centerLongitude = longitude;
+
+                        tvCenterAddress.setText(centerAddress);
+                        tvCenterAddress.setTextColor(0xFF333333);
+
+                        checkInput();
                     }
                 }
         );
@@ -87,7 +139,7 @@ public class CreateCenterActivity extends AppCompatActivity {
         // 처음에는 원 개설 버튼 비활성화
         btnCreateCenter.setEnabled(false);
         btnCreateCenter.setBackgroundTintList(
-                android.content.res.ColorStateList.valueOf(0xFFCCCCCC)
+                ColorStateList.valueOf(0xFFCCCCCC)
         );
 
         // 뒤로가기
@@ -163,25 +215,7 @@ public class CreateCenterActivity extends AppCompatActivity {
         btnSearchAddress.setOnClickListener(v -> openAddressSearch());
 
         // 원 개설 버튼
-        btnCreateCenter.setOnClickListener(v -> {
-
-            centerName = etCenterName.getText().toString().trim();
-
-            if (centerName.isEmpty() || centerAddress.isEmpty()) {
-                return;
-            }
-
-            // 다음 화면으로 이동
-            Intent intent = new Intent(
-                    CreateCenterActivity.this,
-                    CreateCompleteActivity.class
-            );
-
-            intent.putExtra("centerName", centerName);
-            intent.putExtra("centerAddress", centerAddress);
-
-            startActivity(intent);
-        });
+        btnCreateCenter.setOnClickListener(v -> createCenter());
     }
 
     // 주소 검색 화면으로 이동
@@ -207,6 +241,115 @@ public class CreateCenterActivity extends AppCompatActivity {
         addressSearchLauncher.launch(intent);
     }
 
+    // 실제 원 생성
+    void createCenter() {
+
+        if (isCreating) {
+            return;
+        }
+
+        centerName = etCenterName.getText().toString().trim();
+
+        if (centerName.isEmpty()) {
+            Toast.makeText(
+                    this,
+                    "원 이름을 입력해주세요.",
+                    Toast.LENGTH_SHORT
+            ).show();
+            return;
+        }
+
+        if (centerAddress.isEmpty()
+                || centerLatitude == null
+                || centerLongitude == null) {
+
+            Toast.makeText(
+                    this,
+                    "원 주소를 검색해주세요.",
+                    Toast.LENGTH_SHORT
+            ).show();
+            return;
+        }
+
+        GeoPoint geoPoint = new GeoPoint(
+                centerLatitude,
+                centerLongitude
+        );
+
+        isCreating = true;
+
+        btnCreateCenter.setEnabled(false);
+        btnCreateCenter.setText("원 개설 중...");
+
+        Task<String> task =
+                kindergartenManagementRepository.createKindergarten(
+                        centerName,
+                        centerAddress,
+                        geoPoint
+                );
+
+        task.addOnSuccessListener(kgId -> {
+
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+
+            if (kgId == null || kgId.trim().isEmpty()) {
+
+                isCreating = false;
+                btnCreateCenter.setText("원 개설");
+                checkInput();
+
+                Toast.makeText(
+                        this,
+                        "원 생성 결과를 확인할 수 없습니다.",
+                        Toast.LENGTH_LONG
+                ).show();
+
+                return;
+            }
+
+            Toast.makeText(
+                    this,
+                    "원이 성공적으로 개설되었습니다.",
+                    Toast.LENGTH_SHORT
+            ).show();
+
+            // 다음 화면으로 이동
+            Intent intent = new Intent(
+                    CreateCenterActivity.this,
+                    CreateCompleteActivity.class
+            );
+
+            intent.putExtra("centerName", centerName);
+            intent.putExtra("centerAddress", centerAddress);
+            intent.putExtra("kg_id", kgId);
+
+            startActivity(intent);
+
+        }).addOnFailureListener(e -> {
+
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+
+            isCreating = false;
+
+            btnCreateCenter.setText("원 개설");
+            checkInput();
+
+            String message = e.getMessage();
+
+            Toast.makeText(
+                    this,
+                    message == null || message.trim().isEmpty()
+                            ? "원 개설에 실패했습니다. 다시 시도해주세요."
+                            : "원 개설 실패: " + message,
+                    Toast.LENGTH_LONG
+            ).show();
+        });
+    }
+
     // 입력 상태 확인
     void checkInput() {
 
@@ -214,23 +357,27 @@ public class CreateCenterActivity extends AppCompatActivity {
                 !etCenterName.getText().toString().trim().isEmpty();
 
         boolean isAddressEntered =
-                !centerAddress.isEmpty();
+                !centerAddress.isEmpty()
+                        && centerLatitude != null
+                        && centerLongitude != null;
 
         boolean isAllEntered =
                 isNameEntered && isAddressEntered;
 
-        btnCreateCenter.setEnabled(isAllEntered);
+        boolean isEnabled = isAllEntered && !isCreating;
 
-        if (isAllEntered) {
+        btnCreateCenter.setEnabled(isEnabled);
+
+        if (isEnabled) {
 
             btnCreateCenter.setBackgroundTintList(
-                    android.content.res.ColorStateList.valueOf(0xFFFFB21E)
+                    ColorStateList.valueOf(0xFFFFB21E)
             );
 
         } else {
 
             btnCreateCenter.setBackgroundTintList(
-                    android.content.res.ColorStateList.valueOf(0xFFCCCCCC)
+                    ColorStateList.valueOf(0xFFCCCCCC)
             );
         }
     }
