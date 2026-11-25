@@ -32,6 +32,7 @@ import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.GeoPoint;
+import com.google.android.gms.tasks.Task;
 
 import org.junit.After;
 import org.junit.Before;
@@ -189,6 +190,10 @@ public class PickupFlowInstrumentedTest {
         assertEquals(PickupStatus.ARRIVED_HOME, read(pA.pickup_id).status);
         assertFalse("귀가 완료하면 위치 문서가 지워져야 해요", await(locRef().get()).exists());
         assertEquals(1, helpCount.get());
+
+        // 9. 귀가 완료를 한 번 더 눌러도 실패하고, 명예의 전당은 1회 그대로
+        awaitFailure(locationRepo.arriveHome(pA.pickup_id, helper));
+        assertEquals("중복 귀가 완료로 명예의 전당이 두 번 기록되면 안 돼요", 1, helpCount.get());
     }
 
     // ── ② 대리 하원은 한 번에 한 곳만 ────────────────────
@@ -314,6 +319,83 @@ public class PickupFlowInstrumentedTest {
         DocumentSnapshot afterMove = await(locRef().get());
         assertEquals(Long.valueOf(4), afterMove.getLong("eta_min"));
         assertEquals(Long.valueOf(800), afterMove.getLong("remaining_m"));
+    }
+
+    // ── ⑤ 진짜 동시 수락: 한 건만 성공 ──────────────────
+
+    @Test
+    public void helper_concurrentAccepts_onlyOneSucceeds() throws Exception {
+        DailyPickup pA = await(pickupRepo.ensureTodayPickup(childA));
+        await(pickupRepo.ensureTodayPickup(childB));
+        DailyPickup pC = await(pickupRepo.ensureTodayPickup(childC));
+
+        PickupRequestRepository.NearbyGuardian candA =
+                find(await(requestRepo.findNearbyGuardians(pA, mom, MOM_HOME)), helper);
+        PickupRequestRepository.NearbyGuardian candC =
+                find(await(requestRepo.findNearbyGuardians(pC, mom2, MOM2_HOME)), helper);
+        await(requestRepo.sendRequest(pA.pickup_id, mom, "A 요청", candA));
+        await(requestRepo.sendRequest(pC.pickup_id, mom2, "C 요청", candC));
+
+        // 두 수락을 기다리지 않고 동시에 보낸다
+        Task<Void> acceptA = requestRepo.acceptRequest(pA.pickup_id, helper);
+        Task<Void> acceptC = requestRepo.acceptRequest(pC.pickup_id, helper);
+        await(Tasks.whenAllComplete(acceptA, acceptC));
+
+        int succeeded = (acceptA.isSuccessful() ? 1 : 0) + (acceptC.isSuccessful() ? 1 : 0);
+        assertEquals("동시에 눌러도 한 건만 수락돼야 해요", 1, succeeded);
+
+        int assigned = 0;
+        for (String id : new String[]{pA.pickup_id, pC.pickup_id}) {
+            DailyPickup p = read(id);
+            if (helper.equals(p.guardian_id) && p.request_status != null
+                    && p.request_status == PickupStatus.REQUEST_ACCEPTED) {
+                assigned++;
+            }
+        }
+        assertEquals("DB에도 도우미가 맡은 대리 하원은 한 건이어야 해요", 1, assigned);
+    }
+
+    // ── ⑥ 1분 조건: 안 움직여도 시간이 지나면 Tmap 다시 호출 ──────
+
+    @Test
+    public void movingLocation_callsTmapAgainAfterInterval() throws Exception {
+        AtomicInteger routeCalls = new AtomicInteger();
+        RouteFinder countingRoutes = (from, to, mode) -> {
+            int n = routeCalls.incrementAndGet();
+            return Tasks.forResult(new Route(n == 1 ? 600 : 240, n == 1 ? 2000 : 800, Collections.emptyList()));
+        };
+        LocationRepository loc = new LocationRepository(db, (kg, uid) -> Tasks.forResult(null), countingRoutes);
+        loc.setEtaIntervalMs(2000);     // 테스트에서는 1분 대신 2초
+
+        handedOverProxy(loc);
+
+        // 1) 인계 후 첫 위치 → Tmap 1번
+        GeoPoint p0 = new GeoPoint(37.56650, 126.97800);
+        await(loc.updateLocation(helper, p0));
+        assertEquals(1, routeCalls.get());
+
+        // 2) 바로 다시 보냄 (안 움직임, 2초 안 지남) → 안 부름
+        await(loc.updateLocation(helper, p0));
+        assertEquals("시간도 안 지나고 안 움직였으면 Tmap을 다시 부르면 안 돼요", 1, routeCalls.get());
+
+        // 3) 2초 넘게 기다린 뒤 같은 자리에서 보냄 → 시간 조건으로 다시 부름
+        Thread.sleep(2500);
+        await(loc.updateLocation(helper, p0));
+        assertEquals("간격이 지나면 안 움직여도 Tmap을 다시 불러야 해요", 2, routeCalls.get());
+        assertEquals(Long.valueOf(4), await(locRef().get()).getLong("eta_min"));
+    }
+
+    /** 요청 → 수락 → 출발 → 교사 확인(30)까지 진행한 대리 하원 */
+    private DailyPickup handedOverProxy(LocationRepository loc) throws Exception {
+        DailyPickup pA = await(pickupRepo.ensureTodayPickup(childA));
+        await(pickupRepo.ensureTodayPickup(childB));
+        PickupRequestRepository.NearbyGuardian cand =
+                find(await(requestRepo.findNearbyGuardians(pA, mom, MOM_HOME)), helper);
+        await(requestRepo.sendRequest(pA.pickup_id, mom, "테스트 요청", cand));
+        await(requestRepo.acceptRequest(pA.pickup_id, helper));
+        await(loc.depart(helper, KG_GEO, TravelMode.WALK));
+        await(pickupRepo.completeHandover(pA.pickup_id, teacher));
+        return pA;
     }
 
     // ── 도구 ────────────────────────────────────────
