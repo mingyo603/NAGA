@@ -161,7 +161,7 @@ before(async () => {
 
     await setDoc(doc(db, "kindergartens/kg_a"), {
       name: "Kindergarten A",
-      invite_code: "123456",
+      invite_code: "AB12C3",
       invite_code_expires_at: Timestamp.fromMillis(
         Date.now() + 3600000
       )
@@ -258,7 +258,7 @@ test("171. Invalid code cannot reveal class existence", async () => {
 test("172. Valid code with nonexistent class denied", async () => {
   const result = await enroll("valid", {
     class_id: "missing_class",
-    invite_code: "123456"
+    invite_code: "AB12C3"
   });
 
   assertError(result, "NOT_FOUND");
@@ -274,7 +274,7 @@ test("173. Invalid code requests are rate limited", async () => {
   }
 
   const blocked = await enroll("invalid_code", {
-    invite_code: "123456"
+    invite_code: "AB12C3"
   });
 
   assertError(blocked, "RESOURCE_EXHAUSTED");
@@ -288,7 +288,7 @@ test("174. Missing code requests are rate limited", async () => {
   }
 
   const blocked = await enroll("missing_limit", {
-    invite_code: "123456"
+    invite_code: "AB12C3"
   });
 
   assertError(blocked, "RESOURCE_EXHAUSTED");
@@ -304,7 +304,7 @@ test("175. Malformed code requests are rate limited", async () => {
   }
 
   const blocked = await enroll("malformed_limit", {
-    invite_code: "123456"
+    invite_code: "AB12C3"
   });
 
   assertError(blocked, "RESOURCE_EXHAUSTED");
@@ -315,7 +315,7 @@ test("176. Invite verification and enrollment share attempt limit", async () => 
     const result = await callFunction(
       "verifyKindergartenInviteCode",
       {
-        invite_code: "123456"
+        invite_code: "AB12C3"
       },
       "shared_limit"
     );
@@ -336,7 +336,7 @@ test("176. Invite verification and enrollment share attempt limit", async () => 
   }
 
   const blocked = await enroll("shared_limit", {
-    invite_code: "123456"
+    invite_code: "AB12C3"
   });
 
   assertError(blocked, "RESOURCE_EXHAUSTED");
@@ -363,7 +363,7 @@ test("177. Existing member enrollment does not require invite", async () => {
 
 test("178. Valid first enrollment remains allowed", async () => {
   const result = await enroll("valid", {
-    invite_code: "123456"
+    invite_code: "AB12C3"
   });
 
   assert.equal(
