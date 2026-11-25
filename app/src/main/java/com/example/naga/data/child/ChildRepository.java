@@ -25,6 +25,7 @@ import com.google.firebase.firestore.QuerySnapshot;
 import com.google.firebase.firestore.DocumentSnapshot;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -102,7 +103,138 @@ public class ChildRepository {
                 );
     }
 
-    // 보호자: 원생 가입 요청. 보호자 정보와 실제 반 존재 여부를 확인한다.
+    // ── 새 흐름: 아이 등록과 원 가입을 분리 ─────────────────
+    // 1. 회원가입 때 아이 1명 등록 (AuthRepository.registerWithVerifiedPhone) 또는 가입 후 addChild()
+    //    → 원 미가입(3), kg_id·class_id 없음
+    // 2. 초대 코드 → 반 선택 → requestEnrollment(아이별) → 승인 대기(0)
+    // 3. 교사가 승인(1) 또는 거절(2). 거절된 아이는 다시 requestEnrollment 가능
+
+    /** 새 아이 입력값 확인 (회원가입·아이 추가 공용). 잘못되면 IllegalArgumentException */
+    public static void validateNewChild(Child child, String relation) {
+        if (child == null) {
+            throw new IllegalArgumentException("아이 정보가 필요합니다.");
+        }
+        if (blank(child.name) || blank(child.birth_date) || blank(child.gender)) {
+            throw new IllegalArgumentException("아이 이름, 생년월일, 성별이 필요합니다.");
+        }
+        if (blank(relation)) {
+            throw new IllegalArgumentException("아이와의 관계가 필요합니다.");
+        }
+    }
+
+    /**
+     * 새 아이 문서 데이터 (회원가입·아이 추가 공용). 원 미가입(3) 상태, 등록한 보호자가 주 보호자.
+     * Firestore: children/{childId}
+     */
+    public static Map<String, Object> newChildData(String guardianUid, Child child, String relation) {
+        Map<String, Object> guardian = new HashMap<>();
+        guardian.put("relation", relation.trim());
+        guardian.put("is_primary", true);
+        Map<String, Object> guardians = new HashMap<>();
+        guardians.put(guardianUid, guardian);
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("kg_id", null);
+        data.put("class_id", null);
+        data.put("name", child.name.trim());
+        data.put("birth_date", child.birth_date.trim());
+        data.put("gender", child.gender.trim());
+        data.put("main_photo_id", null);
+        data.put("status", ChildStatus.NOT_ENROLLED);
+        data.put("decided_at", null);
+        data.put("decided_by", null);
+        data.put("created_at", FieldValue.serverTimestamp());
+        data.put("guardians", guardians);
+        data.put("guardian_ids", Collections.singletonList(guardianUid));
+        return data;
+    }
+
+    private static boolean blank(String value) {
+        return value == null || value.trim().isEmpty();
+    }
+
+    // 보호자: 아이 추가 (회원가입 이후 마이페이지에서). 원 미가입(3) 상태로 만든다.
+    // child: 이름·생년월일·성별, relation: 아이와의 관계 (예: "MOTHER")
+    public Task<String> addChild(Child child, String relation) {
+        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
+        if (currentUser == null) return error("로그인이 필요합니다.");
+        try {
+            validateNewChild(child, relation);
+        } catch (IllegalArgumentException e) {
+            return Tasks.forException(e);
+        }
+        String uid = currentUser.getUid();
+        return db.collection(FirestorePaths.USERS).document(uid).get()
+                .onSuccessTask(userSnapshot -> {
+                    User user = userSnapshot.toObject(User.class);
+                    if (user == null || !UserRole.PARENT.name().equals(user.role)) {
+                        return error("보호자 계정만 아이를 등록할 수 있습니다.");
+                    }
+                    DocumentReference childRef = childrenCollection().document();
+                    return childRef.set(newChildData(uid, child, relation))
+                            .onSuccessTask(unused -> Tasks.forResult(childRef.getId()));
+                });
+    }
+
+    // 보호자: 원 가입 신청 (아이별). 초대 코드로 찾은 원과 고른 반으로 신청한다.
+    // 원 미가입(3) 또는 거절(2)인 아이만 가능. 신청하면 승인 대기(0)가 되고 반 담당 교사에게 알림이 간다.
+    public Task<Void> requestEnrollment(String childId, String kgId, String classId) {
+        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
+        if (currentUser == null) return error("로그인이 필요합니다.");
+        if (isBlank(childId) || isBlank(kgId) || isBlank(classId)) {
+            return error("아이 ID, 기관 ID, 반 ID가 필요합니다.");
+        }
+        String uid = currentUser.getUid();
+        DocumentReference childRef = childrenCollection().document(childId);
+        DocumentReference userRef = db.collection(FirestorePaths.USERS).document(uid);
+        DocumentReference classRef = db.collection(FirestorePaths.KINDERGARTENS)
+                .document(kgId).collection(FirestorePaths.CLASSES).document(classId);
+
+        return db.<String>runTransaction(tx -> {
+            // ── 읽기 ──
+            Child child = tx.get(childRef).toObject(Child.class);
+            User user = tx.get(userRef).toObject(User.class);
+            DocumentSnapshot classSnapshot = tx.get(classRef);
+
+            if (child == null) {
+                throw new IllegalStateException("아이 정보를 찾을 수 없습니다.");
+            }
+            if (child.guardian_ids == null || !child.guardian_ids.contains(uid)) {
+                throw new IllegalStateException("해당 아이의 보호자만 원 가입을 신청할 수 있습니다.");
+            }
+            if (user == null || !UserRole.PARENT.name().equals(user.role)) {
+                throw new IllegalStateException("보호자 계정만 원 가입을 신청할 수 있습니다.");
+            }
+            if (!isBlank(user.kg_id) && !user.kg_id.equals(kgId)) {
+                throw new IllegalStateException("이미 다른 원에 소속된 보호자입니다.");
+            }
+            if (child.status == ChildStatus.PENDING) {
+                throw new IllegalStateException("이미 승인을 기다리고 있는 아이입니다.");
+            }
+            if (child.status == ChildStatus.APPROVED) {
+                throw new IllegalStateException("이미 원에 가입된 아이입니다.");
+            }
+            if (!classSnapshot.exists()) {
+                throw new IllegalStateException("가입할 반이 존재하지 않습니다.");
+            }
+
+            // ── 쓰기 ──
+            Map<String, Object> updates = new HashMap<>();
+            updates.put("kg_id", kgId);
+            updates.put("class_id", classId);
+            updates.put("status", ChildStatus.PENDING);
+            updates.put("decided_at", null);
+            updates.put("decided_by", null);
+            tx.update(childRef, updates);
+            return child.name;
+        }).onSuccessTask(childName ->
+                notifyTeacherJoinRequest(kgId, classId, childName, childId));   // 알림 실패해도 신청은 성공
+    }
+
+    // [예전 흐름] 아이 생성 + 원 가입 신청을 한 번에 하는 방식. 새 화면에서는 쓰지 않는다.
+    // 새 흐름: 회원가입 때 아이 등록 또는 addChild() → requestEnrollment()
+    // 기존 테스트 호환을 위해 남겨 둔다.
+    @Deprecated
     public Task<String> requestChildEnrollment(Child child) {
         FirebaseUser currentUser = firebaseAuth.getCurrentUser();
         if (currentUser == null) return error("로그인이 필요합니다.");

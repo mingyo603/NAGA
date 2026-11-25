@@ -5,7 +5,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+import com.example.naga.data.child.ChildRepository;
 import com.example.naga.data.common.FirestorePaths;
+import com.example.naga.data.common.model.Child;
 import com.example.naga.data.common.model.ConsentType;
 import com.example.naga.data.common.model.User;
 import com.example.naga.data.common.model.UserPrivate;
@@ -23,6 +25,7 @@ import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.auth.PhoneAuthCredential;
 import com.google.firebase.auth.PhoneAuthOptions;
 import com.google.firebase.auth.PhoneAuthProvider;
+import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.WriteBatch;
 
@@ -233,6 +236,18 @@ public class AuthRepository {
             String uid,
             User user,
             UserPrivate userPrivate) {
+        return saveUserInfo(uid, user, userPrivate, null, null);
+    }
+
+    // 회원정보 + (보호자면) 아이 1명을 한 번에 저장
+    // users/{uid}, users/{uid}/private/info, children/{childId}
+    // 아이는 원 미가입(status 3)으로 만든다. 원 가입은 나중에 ChildRepository.requestEnrollment()
+    public Task<Void> saveUserInfo(
+            String uid,
+            User user,
+            UserPrivate userPrivate,
+            Child child,
+            String relation) {
 
         FirebaseUser currentUser = firebaseAuth.getCurrentUser();
 
@@ -257,6 +272,18 @@ public class AuthRepository {
         // Firestore에 저장하기 전 역할 상수와 일치하는지 확인
         if (!isValidUserRole(user.role)) {
             return error("올바른 사용자 역할을 선택해주세요.");
+        }
+
+        // 아이는 보호자만 함께 저장할 수 있다
+        if (child != null) {
+            if (!UserRole.PARENT.name().equals(user.role)) {
+                return error("보호자 계정만 아이를 등록할 수 있습니다.");
+            }
+            try {
+                ChildRepository.validateNewChild(child, relation);
+            } catch (IllegalArgumentException e) {
+                return Tasks.forException(e);
+            }
         }
 
         if (user.user_id != null
@@ -329,6 +356,16 @@ public class AuthRepository {
                 userPrivate
         );
 
+        // 보호자 회원가입: 아이 1명도 같은 batch로 저장 (회원정보와 아이가 함께 저장되거나 함께 실패)
+        if (child != null) {
+            DocumentReference childRef =
+                    db.collection(FirestorePaths.CHILDREN).document();
+            batch.set(
+                    childRef,
+                    ChildRepository.newChildData(uid, child, relation)
+            );
+        }
+
         return batch.commit();
     }
 
@@ -356,12 +393,42 @@ public class AuthRepository {
     //
     // 연결 실패 시 새 계정 삭제 시도
     // Firestore 저장 실패 시 계정은 유지하여 재시도 가능
+    //
+    // 교사 가입용 (아이 없음). 기존 테스트 호환을 위해 보호자도 아이 없이 허용한다.
     public Task<Void> registerWithVerifiedPhone(
             String email,
             String password,
             PhoneAuthCredential phoneCredential,
             User user,
             UserPrivate userPrivate) {
+        return registerInternal(email, password, phoneCredential,
+                user, userPrivate, null, null, false);
+    }
+
+    // 회의 결정: 보호자 회원가입 = 회원정보 + 아이 1명을 한 번에 저장 (원 가입은 별도)
+    // child: 이름·생년월일·성별, relation: 아이와의 관계 (예: "MOTHER")
+    // 보호자는 child 필수, 교사는 child·relation을 null로 넘긴다
+    public Task<Void> registerWithVerifiedPhone(
+            String email,
+            String password,
+            PhoneAuthCredential phoneCredential,
+            User user,
+            UserPrivate userPrivate,
+            Child child,
+            String relation) {
+        return registerInternal(email, password, phoneCredential,
+                user, userPrivate, child, relation, true);
+    }
+
+    private Task<Void> registerInternal(
+            String email,
+            String password,
+            PhoneAuthCredential phoneCredential,
+            User user,
+            UserPrivate userPrivate,
+            Child child,
+            String relation,
+            boolean childRequired) {
 
         if (isBlank(email)) {
             return error("이메일을 입력해주세요.");
@@ -390,6 +457,23 @@ public class AuthRepository {
         // 계정 생성 전에 유효한 역할인지 검사
         if (!isValidUserRole(user.role)) {
             return error("올바른 사용자 역할을 선택해주세요.");
+        }
+
+        // 계정 생성 전에 아이 정보 검사 (보호자는 아이 1명 필수, 교사는 아이 없음)
+        boolean isParent = UserRole.PARENT.name().equals(user.role);
+        if (child == null) {
+            if (isParent && childRequired) {
+                return error("보호자 회원가입에는 아이 정보가 필요합니다.");
+            }
+        } else {
+            if (!isParent) {
+                return error("보호자 계정만 아이를 등록할 수 있습니다.");
+            }
+            try {
+                ChildRepository.validateNewChild(child, relation);
+            } catch (IllegalArgumentException e) {
+                return Tasks.forException(e);
+            }
         }
 
         try {
@@ -499,7 +583,9 @@ public class AuthRepository {
                                 return saveUserInfo(
                                         createdUser.getUid(),
                                         user,
-                                        userPrivate
+                                        userPrivate,
+                                        child,
+                                        relation
                                 ).continueWithTask(saveTask -> {
 
                                     if (!saveTask.isSuccessful()) {
@@ -566,6 +652,15 @@ public class AuthRepository {
     public Task<Void> retrySaveCurrentUserInfo(
             User user,
             UserPrivate userPrivate) {
+        return retrySaveCurrentUserInfo(user, userPrivate, null, null);
+    }
+
+    // 보호자 회원가입(아이 포함) 저장이 실패했을 때의 재시도. 아이도 같이 넘긴다
+    public Task<Void> retrySaveCurrentUserInfo(
+            User user,
+            UserPrivate userPrivate,
+            Child child,
+            String relation) {
 
         FirebaseUser currentUser =
                 firebaseAuth.getCurrentUser();
@@ -596,7 +691,9 @@ public class AuthRepository {
         return saveUserInfo(
                 currentUser.getUid(),
                 user,
-                userPrivate
+                userPrivate,
+                child,
+                relation
         ).addOnSuccessListener(unused ->
                 registerPushTokenBestEffort(currentUser.getUid())
         );
