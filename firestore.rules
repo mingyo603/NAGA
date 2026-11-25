@@ -1,0 +1,192 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 공통 인증 확인
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // 본인 계정 확인
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // 현재 사용자 정보
+    function currentUser() {
+      return get(
+        /databases/$(database)/documents/users/$(request.auth.uid)
+      ).data;
+    }
+
+    // 기관 소속 확인
+    function isMember(kgId) {
+      return isSignedIn()
+        && kgId is string
+        && kgId != ''
+        && currentUser().kg_id == kgId;
+    }
+
+    // 해당 기관 교사 확인
+    function isTeacher(kgId) {
+      return isMember(kgId)
+        && currentUser().role == 'TEACHER';
+    }
+
+    // 아이 보호자 확인
+    function isGuardian(childData) {
+      return isSignedIn()
+        && request.auth.uid in childData.guardian_ids;
+    }
+
+    // 아이 정보 조회 권한
+    function canReadChild(childData) {
+      return isGuardian(childData)
+        || isTeacher(childData.kg_id);
+    }
+
+    // 사용자 정보
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+
+      allow create: if isOwner(uid)
+        && request.resource.data.role in ['PARENT', 'TEACHER']
+        && request.resource.data.get('kg_id', null) in [null, ''];
+
+      allow update: if isOwner(uid)
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly([
+            'name',
+            'profile_img',
+            'home_geo',
+            'accepts_requests'
+          ]);
+
+      allow delete: if false;
+
+      // 개인정보
+      match /private/info {
+        allow read, create, update: if isOwner(uid);
+        allow delete: if false;
+      }
+
+      // 알림
+      match /notifications/{notiId} {
+        allow read: if isOwner(uid);
+
+        allow update: if isOwner(uid)
+          && request.resource.data.diff(resource.data)
+            .affectedKeys().hasOnly(['is_read'])
+          && request.resource.data.is_read is bool;
+
+        allow create, delete: if false;
+      }
+    }
+
+    // 기관 정보
+    match /kindergartens/{kgId} {
+      allow read: if isMember(kgId);
+
+      allow create, delete: if false;
+
+      allow update: if isTeacher(kgId)
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'invite_code',
+            'invite_code_expires_at'
+          ])
+        && request.resource.data.invite_code is string
+        && request.resource.data.invite_code.matches('[0-9]{6}')
+        && request.resource.data.invite_code_expires_at is timestamp
+        && request.resource.data.invite_code_expires_at > request.time;
+
+      // 반 관리
+      match /classes/{classId} {
+        allow read: if isMember(kgId);
+
+        allow create: if isTeacher(kgId)
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0;
+
+        allow update, delete: if false;
+      }
+
+      // 교사 가입 신청
+      match /teacher_requests/{uid} {
+        allow read: if isOwner(uid)
+          || isTeacher(kgId);
+
+        allow create, update, delete: if false;
+      }
+
+      // 명예의 전당 통계
+      match /helper_stats/{statId} {
+        allow read, write: if false;
+      }
+    }
+
+    // 아이 정보
+    match /children/{childId} {
+      allow read: if canReadChild(resource.data);
+
+      allow create, update, delete: if false;
+
+      // 아이 사진 정보
+      match /photos/{photoId} {
+        allow read: if canReadChild(
+          get(
+            /databases/$(database)/documents/children/$(childId)
+          ).data
+        );
+
+        allow create, update, delete: if false;
+      }
+    }
+
+    // 하원 정보
+    match /daily_pickups/{pickupId} {
+      allow read, write: if false;
+
+      match /targets/{uid} {
+        allow read, write: if false;
+      }
+    }
+
+    // 하원 수락 중복 방지
+    match /helper_locks/{lockId} {
+      allow read, write: if false;
+    }
+
+    // 채팅방
+    match /chat_rooms/{roomId} {
+      allow read: if isSignedIn()
+        && request.auth.uid in resource.data.participants;
+
+      allow write: if false;
+
+      // 채팅 메시지
+      match /messages/{msgId} {
+        allow read: if isSignedIn()
+          && request.auth.uid in
+            get(
+              /databases/$(database)/documents/chat_rooms/$(roomId)
+            ).data.participants;
+
+        allow write: if false;
+      }
+    }
+
+    // 실시간 위치
+    match /live_locations/{uid} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+    }
+
+    // 정의되지 않은 모든 접근 차단
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
