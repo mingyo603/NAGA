@@ -138,8 +138,8 @@ public class ChildRepository {
         }
 
         if (!isBlank(inviteCode)
-                && !inviteCode.trim().matches("[0-9]{6}")) {
-            return error("초대코드는 6자리 숫자여야 합니다.");
+                && !inviteCode.trim().matches("[A-Z0-9]{6}")) {
+            return error("초대코드는 영문 대문자와 숫자로 구성된 6자리여야 합니다.");
         }
 
         Map<String, Object> data = new HashMap<>();
@@ -215,9 +215,9 @@ public class ChildRepository {
         }
 
         if (!isBlank(inviteCode)
-                && !inviteCode.trim().matches("[0-9]{6}")) {
+                && !inviteCode.trim().matches("[A-Z0-9]{6}")) {
 
-            return error("초대코드는 6자리 숫자여야 합니다.");
+            return error("초대코드는 영문 대문자와 숫자로 구성된 6자리여야 합니다.");
         }
 
         Map<String, Object> guardianData = new HashMap<>();
