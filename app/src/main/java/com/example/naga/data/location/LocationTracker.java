@@ -42,6 +42,17 @@ public class LocationTracker {
     private String uid;
     private boolean running;
 
+    /** 위치 문서가 사라져서(귀가 완료 등) 스스로 멈췄을 때 알려 줌. 서비스가 같이 꺼지는 데 씀 */
+    public interface OnStoppedListener {
+        void onStopped();
+    }
+
+    private OnStoppedListener onStoppedListener;
+
+    public void setOnStoppedListener(OnStoppedListener listener) {
+        this.onStoppedListener = listener;
+    }
+
     private final LocationCallback callback = new LocationCallback() {
         @Override
         public void onLocationResult(@NonNull LocationResult result) {
@@ -128,6 +139,7 @@ public class LocationTracker {
                     if (e instanceof FirebaseFirestoreException
                             && ((FirebaseFirestoreException) e).getCode() == FirebaseFirestoreException.Code.NOT_FOUND) {
                         stop();
+                        if (onStoppedListener != null) onStoppedListener.onStopped();
                     }
                 });
     }
