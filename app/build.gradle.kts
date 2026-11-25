@@ -1,4 +1,5 @@
 import java.util.Properties
+
 val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
@@ -10,8 +11,8 @@ plugins {
 }
 
 android {
-    buildFeatures { buildConfig = true }
     namespace = "com.example.naga"
+
     compileSdk {
         version = release(36) {
             minorApiLevel = 1
@@ -26,7 +27,18 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "TMAP_APP_KEY", "\"${localProps.getProperty("TMAP_APP_KEY", "")}\"")
+
+        buildConfigField(
+            "String",
+            "TMAP_APP_KEY",
+            "\"${localProps.getProperty("TMAP_APP_KEY", "")}\""
+        )
+
+        buildConfigField(
+            "String",
+            "KAKAO_REST_KEY",
+            "\"${localProps.getProperty("KAKAO_REST_KEY", "")}\""
+        )
     }
 
     buildTypes {
@@ -42,7 +54,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
 
-    buildFeatures { buildConfig = true }
+    buildFeatures {
+        buildConfig = true
+    }
 }
 
 dependencies {
@@ -50,11 +64,15 @@ dependencies {
     implementation(libs.appcompat)
     implementation(libs.constraintlayout)
     implementation(libs.material)
+
     testImplementation(libs.junit)
     androidTestImplementation(libs.espresso.core)
     androidTestImplementation(libs.ext.junit)
+
     implementation(platform("com.google.firebase:firebase-bom:34.0.0"))
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.auth)
     implementation(libs.firebase.messaging)
+
+    implementation("androidx.webkit:webkit:1.12.1")
 }
