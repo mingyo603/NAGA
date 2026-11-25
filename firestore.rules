@@ -18,11 +18,6 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(uid);
     }
 
-    // 기관 문서 경로
-    function kindergartenPath(kgId) {
-      return /databases/$(database)/documents/kindergartens/$(kgId);
-    }
-
     // 교사 가입 신청 문서 경로
     function teacherRequestPath(kgId, uid) {
       return /databases/$(database)/documents/kindergartens/$(kgId)/teacher_requests/$(uid);
@@ -152,7 +147,7 @@ service cloud.firestore {
         && currentUser().role == 'PARENT';
     }
 
-    // 사진 문서의 필드 및 타입 확인
+    // 사진 문서 필드 및 타입 확인
     function validPhotoData(data) {
       return data.keys().hasOnly([
           'image_ref',
@@ -165,29 +160,6 @@ service cloud.firestore {
         && data.image_ref is string
         && data.image_ref.size() > 0
         && data.registered_at is timestamp;
-    }
-
-    // 초대코드 유효성 확인
-    function validInviteCode(data) {
-      return data.invite_code is string
-        && data.invite_code.matches('[0-9]{6}')
-        && data.invite_code_expires_at is timestamp
-        && data.invite_code_expires_at > request.time;
-    }
-
-    // 새 기관 생성에 따른 교사 소속 변경
-    function canLinkNewKindergarten(uid) {
-      let kgId = request.resource.data.get('kg_id', '');
-
-      return isOwner(uid)
-        && resource.data.role == 'TEACHER'
-        && hasNoKindergarten(resource.data)
-        && kgId is string
-        && kgId != ''
-        && request.resource.data.diff(resource.data)
-          .affectedKeys().hasOnly(['kg_id'])
-        && !exists(kindergartenPath(kgId))
-        && existsAfter(kindergartenPath(kgId));
     }
 
     // 가입 승인에 따른 교사 소속 변경
@@ -249,7 +221,6 @@ service cloud.firestore {
             'accepts_requests'
           ])
       )
-      || canLinkNewKindergarten(uid)
       || canApproveTeacherMembership(uid);
 
       allow delete: if false;
@@ -278,36 +249,9 @@ service cloud.firestore {
 
       allow read: if isMember(kgId);
 
-      // 기관 생성과 교사 소속 연결을 동시에 처리
-      allow create: if isSignedIn()
-        && currentUser().role == 'TEACHER'
-        && hasNoKindergarten(currentUser())
-        && request.resource.data.keys().hasOnly([
-          'name',
-          'address',
-          'geo',
-          'invite_code',
-          'invite_code_expires_at'
-        ])
-        && request.resource.data.name is string
-        && request.resource.data.name.size() > 0
-        && request.resource.data.address is string
-        && request.resource.data.address.size() > 0
-        && request.resource.data.geo is latlng
-        && validInviteCode(request.resource.data)
-        && getAfter(userPath(request.auth.uid)).data.kg_id == kgId
-        && getAfter(userPath(request.auth.uid)).data.role
-          == 'TEACHER';
-
-      allow update: if isTeacher(kgId)
-        && request.resource.data.diff(resource.data)
-          .affectedKeys().hasOnly([
-            'invite_code',
-            'invite_code_expires_at'
-          ])
-        && validInviteCode(request.resource.data);
-
-      allow delete: if false;
+      // 기관 생성 및 초대코드 재발급은
+      // Cloud Functions에서만 처리
+      allow create, update, delete: if false;
 
       // 반 관리
       match /classes/{classId} {
@@ -370,6 +314,17 @@ service cloud.firestore {
       match /helper_stats/{statId} {
         allow read, write: if false;
       }
+    }
+
+    // 초대코드 확보 문서
+    // Cloud Functions에서만 접근 가능
+    match /invite_codes/{code} {
+      allow read, write: if false;
+    }
+
+    // 초대코드 조회 횟수 관리
+    match /invite_attempts/{uid} {
+      allow read, write: if false;
     }
 
     // 본인의 교사 가입 신청 내역 조회

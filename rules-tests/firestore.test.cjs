@@ -1,4 +1,4 @@
-const { readFileSync } = require("node:fs");
+﻿const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { test, before, after } = require("node:test");
 
@@ -420,8 +420,8 @@ test("12. Other kindergarten read denied", async () => {
   );
 });
 
-test("13. Teacher invite code update allowed", async () => {
-  await assertSucceeds(
+test("13. Teacher invite code update denied", async () => {
+  await assertFails(
     updateAs("teacher_a", "kindergartens/kg_a", {
       invite_code: "234567",
       invite_code_expires_at: futureTimestamp()
@@ -526,8 +526,8 @@ test("24. Other child photo read denied", async () => {
 
 // Kindergarten creation tests
 
-test("25. New teacher kindergarten creation allowed", async () => {
-  await assertSucceeds(
+test("25. New teacher kindergarten creation denied", async () => {
+  await assertFails(
     createKindergartenBatch(
       authDb("teacher_creator"),
       "teacher_creator",
