@@ -8,6 +8,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import com.example.naga.data.location.TmapClient;
+import org.junit.Assume;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
@@ -218,6 +220,53 @@ public class PickupFlowInstrumentedTest {
         assertNull("진행 중인 도우미는 목록에 없어야 해요",
                 find(await(requestRepo.findNearbyGuardians(pC, mom2, MOM2_HOME)), helper));
     }
+
+    // ── ③ 진짜 Tmap으로 시간·ETA 채우기 (키가 없으면 건너뜀) ──────
+
+    @Test
+    public void realTmap_fillsGuardianTimesAndEta() throws Exception {
+        String key = BuildConfig.TMAP_APP_KEY;
+        Assume.assumeTrue("Tmap 키가 없어서 건너뜀 (local.properties의 TMAP_APP_KEY)",
+                key != null && !key.trim().isEmpty());
+
+        NotificationSender fakeSender = (toUid, type, title, body, refType, refId) -> Tasks.forResult(null);
+        RouteFinder realRoutes = new TmapClient(key);
+        PickupRequestRepository realRequestRepo =
+                new PickupRequestRepository(db, fakeSender, new ChatRepository(db, fakeSender), realRoutes);
+        LocationRepository realLocationRepo =
+                new LocationRepository(db, (kg, uid) -> Tasks.forResult(null), realRoutes);
+
+        DailyPickup pA = await(pickupRepo.ensureTodayPickup(childA));
+        await(pickupRepo.ensureTodayPickup(childB));
+
+        // 근처 보호자: 진짜 Tmap 도보·차량 시간
+        PickupRequestRepository.NearbyGuardian cand =
+                find(await(realRequestRepo.findNearbyGuardians(pA, mom, MOM_HOME)), helper);
+        assertNotNull(cand);
+        assertNotNull("도보 시간이 채워져야 해요", cand.walk_min);
+        assertNotNull("차량 시간이 채워져야 해요", cand.drive_min);
+        assertTrue(cand.walk_min > 0);
+        assertTrue(cand.drive_min > 0);
+
+        // 요청 → 수락 → 출발 → 교사 확인
+        await(realRequestRepo.sendRequest(pA.pickup_id, mom, "진짜 Tmap 테스트", cand));
+        await(realRequestRepo.acceptRequest(pA.pickup_id, helper));
+        await(realLocationRepo.depart(helper, KG_GEO, TravelMode.WALK));
+        await(pickupRepo.completeHandover(pA.pickup_id, teacher));
+
+        // 위치 전송: 진짜 Tmap으로 유치원 → 엄마 집까지 ETA·남은 거리
+        await(realLocationRepo.updateLocation(helper, KG_GEO));
+        DocumentSnapshot loc = await(locRef().get());
+        assertNotNull("ETA가 저장돼야 해요", loc.getLong("eta_min"));
+        assertNotNull("남은 거리가 저장돼야 해요", loc.getLong("remaining_m"));
+        assertTrue(loc.getLong("eta_min") > 0);
+        assertTrue(loc.getLong("remaining_m") > 0);
+
+        android.util.Log.i("PickupFlowTest", "실제 Tmap: 도보 " + cand.walk_min + "분, 차량 " + cand.drive_min
+                + "분, ETA " + loc.getLong("eta_min") + "분, 남은 거리 " + loc.getLong("remaining_m") + "m");
+    }
+
+
 
     // ── 도구 ────────────────────────────────────────
 
