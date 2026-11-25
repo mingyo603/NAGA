@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 public class ChildRepository {
 
@@ -43,12 +44,130 @@ public class ChildRepository {
         return db.collection(FirestorePaths.CHILDREN);
     }
 
+    // ── 새 흐름: 아이 등록과 원 가입 신청을 분리 (회의 결정) ─────────
+    // 1. 아이 등록: 회원가입 때 1명(AuthRepository) 또는 가입 후 addChild() → 원 미가입(3)
+    // 2. 원 가입 신청: 초대코드로 원·반 확인 → requestEnrollment(아이별) → 승인 대기(0)
+    //    반 담당 교사 알림은 서버가 신청과 같은 트랜잭션에서 만든다.
+    // 3. 교사가 승인(1)·거절(2). 거절된 아이는 다시 requestEnrollment 가능
+    // 아이 생성과 상태 변경은 보안 규칙상 서버(Cloud Functions)에서만 한다.
+
+    /** 회원가입 때 등록하는 아이의 요청 ID. 회원가입 아이는 1명이라 고정값이고, 재시도해도 중복되지 않는다 */
+    public static final String SIGNUP_REQUEST_ID = "signup";
+
+    /** 아이 추가 화면을 열 때 한 번 만들어 두고, 재시도할 때 같은 값을 다시 넘긴다 */
+    public static String newRequestId() {
+        return UUID.randomUUID().toString();
+    }
+
+    /** 새 아이 입력값 확인 (서버 registerChild와 같은 기준). 잘못되면 IllegalArgumentException */
+    public static void validateNewChild(Child child, String relation) {
+        if (child == null) {
+            throw new IllegalArgumentException("아이 정보가 필요합니다.");
+        }
+
+        if (child.name == null
+                || child.name.trim().isEmpty()
+                || child.name.trim().length() > 100) {
+            throw new IllegalArgumentException("아이 이름을 확인해주세요.");
+        }
+
+        if (child.birth_date == null
+                || !child.birth_date.trim().matches("\\d{4}-\\d{2}-\\d{2}")) {
+            throw new IllegalArgumentException("생년월일은 yyyy-MM-dd 형식이어야 합니다.");
+        }
+
+        if (child.gender != null
+                && !"M".equals(child.gender)
+                && !"F".equals(child.gender)) {
+            throw new IllegalArgumentException("성별은 M 또는 F여야 합니다.");
+        }
+
+        if (relation == null
+                || relation.trim().isEmpty()
+                || relation.trim().length() > 50) {
+            throw new IllegalArgumentException("아이와의 관계를 확인해주세요.");
+        }
+    }
+
+    // 보호자: 아이 등록 (원 미가입 상태). 서버 registerChild
+    // child: 이름·생년월일(yyyy-MM-dd)·성별(M/F, 선택), relation: 아이와의 관계
+    // requestId: 같은 값으로 다시 부르면 새로 만들지 않고 이미 만든 아이 ID를 돌려준다
+    public Task<String> addChild(Child child, String relation, String requestId) {
+        if (firebaseAuth.getCurrentUser() == null) {
+            return error("로그인이 필요합니다.");
+        }
+
+        try {
+            validateNewChild(child, relation);
+        } catch (IllegalArgumentException e) {
+            return Tasks.forException(e);
+        }
+
+        if (requestId == null || !requestId.matches("[A-Za-z0-9_-]{1,64}")) {
+            return error("요청 ID가 올바르지 않습니다.");
+        }
+
+        Map<String, Object> data = new HashMap<>();
+
+        data.put("name", child.name.trim());
+        data.put("birth_date", child.birth_date.trim());
+        data.put("gender", child.gender);
+        data.put("relation", relation.trim());
+        data.put("request_id", requestId);
+
+        return functions
+                .getHttpsCallable("registerChild")
+                .call(data)
+                .onSuccessTask(result -> readChildId(result.getData()));
+    }
+
+    // 보호자: 원 가입 신청 (아이별). 서버 requestEnrollment
+    // 원 미가입(3) 또는 거절(2)인 아이만 가능. 원에 아직 소속되지 않은 보호자는 초대코드 필수
+    public Task<Void> requestEnrollment(
+            String childId,
+            String kgId,
+            String classId,
+            String inviteCode) {
+
+        if (firebaseAuth.getCurrentUser() == null) {
+            return error("로그인이 필요합니다.");
+        }
+
+        if (isBlank(childId) || isBlank(kgId) || isBlank(classId)) {
+            return error("아이 ID, 기관 ID, 반 ID가 필요합니다.");
+        }
+
+        if (!isBlank(inviteCode)
+                && !inviteCode.trim().matches("[0-9]{6}")) {
+            return error("초대코드는 6자리 숫자여야 합니다.");
+        }
+
+        Map<String, Object> data = new HashMap<>();
+
+        data.put("child_id", childId);
+        data.put("kg_id", kgId);
+        data.put("class_id", classId);
+
+        if (!isBlank(inviteCode)) {
+            data.put("invite_code", inviteCode.trim());
+        }
+
+        return functions
+                .getHttpsCallable("requestEnrollment")
+                .call(data)
+                .onSuccessTask(result -> Tasks.<Void>forResult(null));
+    }
+
+    // [예전 흐름] 아이 생성 + 원생 가입 신청을 한 번에 하는 방식.
+    // 새 화면에서는 addChild() → requestEnrollment()를 쓴다. 기존 테스트 호환을 위해 남겨 둔다.
     // 기존 소속 보호자의 추가 원생 가입 신청
+    @Deprecated
     public Task<String> requestChildEnrollment(Child child) {
         return requestChildEnrollment(child, null);
     }
 
-    // 보호자: 초대코드를 이용한 원생 가입 신청
+    // [예전 흐름] 보호자: 초대코드를 이용한 원생 가입 신청
+    @Deprecated
     public Task<String> requestChildEnrollment(
             Child child,
             String inviteCode) {
@@ -337,8 +456,8 @@ public class ChildRepository {
 
                                 if (kindergartenClass == null
                                         || !uid.equals(
-                                                kindergartenClass.teacher_id
-                                        )) {
+                                        kindergartenClass.teacher_id
+                                )) {
 
                                     return error("해당 반의 담당 교사만 조회할 수 있습니다.");
                                 }
@@ -523,6 +642,21 @@ public class ChildRepository {
                 .onSuccessTask(result ->
                         Tasks.<Void>forResult(null)
                 );
+    }
+
+    // 서버 응답에서 아이 ID 꺼내기
+    private Task<String> readChildId(Object response) {
+        if (!(response instanceof Map)) {
+            return error("아이 등록 결과를 확인할 수 없습니다.");
+        }
+
+        Object childId = ((Map<?, ?>) response).get("child_id");
+
+        if (!(childId instanceof String) || isBlank((String) childId)) {
+            return error("아이 ID를 확인할 수 없습니다.");
+        }
+
+        return Tasks.forResult((String) childId);
     }
 
     // 빈 문자열 확인

@@ -583,7 +583,8 @@ public class PickupRequestRepository {
                                 if (!t.isSuccessful()) Log.w(TAG, "수락 안내 메시지 실패", t.getException());
                                 return (Void) null;
                             });
-                    return Tasks.whenAll(notis, chat);
+                    Task<Void> teacher = PickupRepository.notifyTeacherGuardianChanged(db, notificationSender, pickupId);
+                    return Tasks.whenAll(notis, chat, teacher);
                 });
     }
 
@@ -709,7 +710,13 @@ public class PickupRequestRepository {
                     }
                     return notis;
                 }))
-                .onSuccessTask(notis -> sendAllQuietly(notis, NotiType.PICKUP_CANCELED, pickupId));
+                .onSuccessTask(notis -> {
+                    Task<Void> sent = sendAllQuietly(notis, NotiType.PICKUP_CANCELED, pickupId);
+                    if (notis.isEmpty()) return sent;   // 수락 전 취소: 담당자 그대로
+                    // 수락된 요청 취소: 담당자가 원래 사람으로 돌아감 → 교사에게도 알림
+                    return Tasks.whenAll(sent,
+                            PickupRepository.notifyTeacherGuardianChanged(db, notificationSender, pickupId));
+                });
     }
 
     // ── 내부 공용 ────────────────────────────────────
