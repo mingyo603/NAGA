@@ -672,26 +672,174 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 채팅방
-    match /chat_rooms/{roomId} {
+        // ───────── Part C: 채팅·알림·명예의 전당 ─────────
 
-      allow read: if isSignedIn()
-        && request.auth.uid in resource.data.participants;
+        // 채팅방 문서 경로
+        function chatRoomPath(roomId) {
+          return /databases/$(database)/documents/chat_rooms/$(roomId);
+        }
 
-      allow write: if false;
+        // 메시지 문서 경로
+        function messagePath(roomId, msgId) {
+          return /databases/$(database)/documents/chat_rooms/$(roomId)/messages/$(msgId);
+        }
 
-      // 채팅 메시지
-      match /messages/{msgId} {
+        // 상대가 나와 같은 기관 사용자인지
+        function isSameKgUser(otherUid) {
+          return isSignedIn()
+            && exists(userPath(otherUid))
+            && isMember(get(userPath(otherUid)).data.get('kg_id', ''));
+        }
 
-        allow read: if isSignedIn()
-          && request.auth.uid in
-            get(
-              /databases/$(database)/documents/chat_rooms/$(roomId)
-            ).data.participants;
+        // 이번 달 yyyyMM / yyyy-MM (한국 시간)
+        function kstCompactMonth() {
+          let t = request.time + duration.value(9, 'h');
+          return string(t.year()) + string(t.month() + 100)[1:3];
+        }
 
-        allow write: if false;
-      }
-    }
+        function kstYearMonth() {
+          let t = request.time + duration.value(9, 'h');
+          return string(t.year()) + '-' + string(t.month() + 100)[1:3];
+        }
+
+        // 채팅방: 문서 ID = 두 사람 UID를 사전순으로 이은 것 (a_b)
+        match /chat_rooms/{roomId} {
+
+          // 참여자만. 아직 없는 방은 "없음"만 확인 가능 (방 열기 전 확인)
+          allow read: if isSignedIn()
+            && (resource == null
+              || request.auth.uid in resource.data.participants);
+
+          // 방 만들기: 나 + 같은 기관 상대 1명, 빈 방으로만
+          allow create: if isSignedIn()
+            && request.resource.data.keys().hasOnly([
+              'room_id', 'participants', 'last_read',
+              'last_msg', 'last_msg_at', 'last_msg_id'
+            ])
+            && request.resource.data.participants.size() == 2
+            && request.auth.uid in request.resource.data.participants
+            && (
+              (request.resource.data.participants[0] < request.resource.data.participants[1]
+                && roomId == request.resource.data.participants[0]
+                  + '_' + request.resource.data.participants[1])
+              || (request.resource.data.participants[1] < request.resource.data.participants[0]
+                && roomId == request.resource.data.participants[1]
+                  + '_' + request.resource.data.participants[0])
+            )
+            && isSameKgUser(request.resource.data.participants[0])
+            && isSameKgUser(request.resource.data.participants[1])
+            && request.resource.data.get('last_msg', null) == null
+            && request.resource.data.get('last_msg_at', null) == null
+            && request.resource.data.get('last_msg_id', null) == null
+            && request.resource.data.get('last_read', {}).size() == 0;
+
+          // 메시지를 보낼 때 미리보기 갱신, 읽음 처리: 참여자가 내 읽음 위치만
+          allow update: if isSignedIn()
+            && request.auth.uid in resource.data.participants
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['last_msg', 'last_msg_at', 'last_msg_id', 'last_read'])
+            && request.resource.data.get('last_read', {})
+              .diff(resource.data.get('last_read', {}))
+              .affectedKeys().hasOnly([request.auth.uid])
+            && (
+              !request.resource.data.diff(resource.data).affectedKeys()
+                .hasAny(['last_msg', 'last_msg_at', 'last_msg_id'])
+              || (
+                request.resource.data.last_msg_at == request.time
+                && existsAfter(messagePath(roomId, request.resource.data.last_msg_id))
+                && getAfter(messagePath(roomId, request.resource.data.last_msg_id))
+                  .data.sender_id == request.auth.uid
+              )
+            );
+
+          allow delete: if false;
+
+          // 채팅 메시지
+          match /messages/{msgId} {
+
+            allow read: if isSignedIn()
+              && request.auth.uid in get(chatRoomPath(roomId)).data.participants;
+
+            // 보낸 사람 = 나, 방 미리보기도 같이 갱신해야 함
+            allow create: if isSignedIn()
+              && request.auth.uid in get(chatRoomPath(roomId)).data.participants
+              && request.resource.data.keys().hasOnly([
+                'msg_id', 'sender_id', 'msg_type', 'content', 'created_at'
+              ])
+              && request.resource.data.sender_id == request.auth.uid
+              && request.resource.data.msg_type in ['TEXT', 'IMAGE', 'SYSTEM']
+              && request.resource.data.content is string
+              && request.resource.data.content.size() > 0
+              && request.resource.data.created_at == request.time
+              && getAfter(chatRoomPath(roomId)).data.last_msg_id == msgId;
+
+            allow update, delete: if false;
+          }
+        }
+
+        // 알림 보내기: 같은 기관 사람에게만, 안 읽음 상태로만
+        // (읽음 처리는 위 users 블록의 notifications 규칙)
+        match /users/{uid}/notifications/{notiId} {
+          allow create: if isSameKgUser(uid)
+            && request.resource.data.keys().hasOnly([
+              'noti_id', 'noti_type', 'title', 'body',
+              'ref_type', 'ref_id', 'is_read', 'created_at'
+            ])
+            && request.resource.data.noti_type in [
+              'PICKUP_REQUEST', 'PICKUP_ACCEPTED', 'PICKUP_CANCELED',
+              'HANDOVER', 'CHAT'
+            ]
+            && request.resource.data.title is string
+            && request.resource.data.title.size() > 0
+            && request.resource.data.title.size() <= 128
+            && request.resource.data.get('ref_type', null)
+              in [null, 'PICKUP', 'CHAT_ROOM', 'CHILD']
+            && request.resource.data.is_read == false
+            && request.resource.data.created_at == request.time;
+        }
+
+        // 명예의 전당 공개 여부 (본인만)
+        match /users/{uid} {
+          allow update: if isOwner(uid)
+            && request.resource.data.diff(resource.data)
+              .affectedKeys().hasOnly(['hof_public'])
+            && request.resource.data.hof_public is bool;
+        }
+
+        // 명예의 전당 기록 검사: 이번 달 내 문서에,
+        // 내가 데려다준(귀가 완료) 대리 하원 한 건만큼만 (+1회, +1점)
+        function validHelpRecord(kgId) {
+          let d = request.resource.data;
+          let oldCount = resource == null ? 0 : resource.data.get('help_count', 0);
+          let oldScore = resource == null ? 0 : resource.data.get('score', 0);
+          let oldIds = resource == null ? [] : resource.data.get('pickup_ids', []);
+          let added = d.pickup_ids.removeAll(oldIds);
+
+          return d.keys().hasOnly([
+              'user_id', 'year_month', 'help_count', 'score', 'pickup_ids'
+            ])
+            && d.user_id == request.auth.uid
+            && d.year_month == kstYearMonth()
+            && d.pickup_ids.size() == oldIds.size() + 1
+            && added.size() == 1
+            && d.help_count == oldCount + 1
+            && d.score == oldScore + 1
+            && get(pickupPath(added[0])).data.kg_id == kgId
+            && get(pickupPath(added[0])).data.guardian_id == request.auth.uid
+            && get(pickupPath(added[0])).data.get('request_status', null) == 20
+            && get(pickupPath(added[0])).data.status == 40;
+        }
+
+        // 명예의 전당 통계: 같은 기관만 보기, 기록은 위 검사를 통과할 때만
+        match /kindergartens/{kgId}/helper_stats/{statId} {
+          allow read: if isMember(kgId);
+
+          allow create, update: if isMember(kgId)
+            && statId == kstCompactMonth() + '_' + request.auth.uid
+            && validHelpRecord(kgId);
+
+          allow delete: if false;
+        }
 
     // 실시간 위치
     // 문서 ID = 데려가는 사람 UID. 볼 수 있는 사람 = 본인 + viewer_ids(아이 보호자·담당 교사)
