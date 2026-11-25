@@ -18,4 +18,17 @@
         android:nestedScrollingEnabled="false"
         android:overScrollMode="never" />
 
+    <!-- 받은 요청이 없는 경우 -->
+    <TextView
+        android:id="@+id/text_received_empty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:paddingTop="40dp"
+        android:paddingBottom="40dp"
+        android:text="현재 받은 하원 요청이 없습니다."
+        android:textSize="14sp"
+        android:textColor="#888888"
+        android:visibility="gone" />
+
 </LinearLayout>

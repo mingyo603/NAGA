@@ -56,6 +56,9 @@ public class PickupActivity extends AppCompatActivity {
     private String savedPlaceText = null;
     private String savedMessageText = null;
 
+    // 실제 날짜·시간 데이터 (밀리초)
+    private long savedDateTimeMillis = -1L;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -87,6 +90,9 @@ public class PickupActivity extends AppCompatActivity {
                         );
 
                         if (dateTime != -1L) {
+
+                            // 선택한 실제 날짜·시간 저장
+                            savedDateTimeMillis = dateTime;
 
                             SimpleDateFormat formatter =
                                     new SimpleDateFormat(
@@ -169,6 +175,9 @@ public class PickupActivity extends AppCompatActivity {
                         prepareTestData();
 
                         receivedAdapter.notifyDataSetChanged();
+
+                        // 마지막 요청을 수락했다면 안내 문구 표시
+                        updateReceivedEmptyState();
 
                         // 새 요청 표시 점도 갱신
                         updateTabDesign(true);
@@ -319,6 +328,14 @@ public class PickupActivity extends AppCompatActivity {
                             currentMessage
                     );
 
+                    // 이전에 선택한 날짜·시간을 수정 화면으로 전달
+                    if (savedDateTimeMillis != -1L) {
+                        intent.putExtra(
+                                PickupEditActivity.EXTRA_CURRENT_DATE_TIME,
+                                savedDateTimeMillis
+                        );
+                    }
+
                     // 수정 화면 실행
                     editInfoLauncher.launch(intent);
                 });
@@ -434,6 +451,22 @@ public class PickupActivity extends AppCompatActivity {
         textView.setText(spannable);
     }
 
+    // 받은 요청이 없을 때 안내 문구 표시
+    private void updateReceivedEmptyState() {
+
+        View emptyView = findViewById(R.id.text_received_empty);
+
+        if (emptyView == null) {
+            return;
+        }
+
+        if (requestList.isEmpty()) {
+            emptyView.setVisibility(View.VISIBLE);
+        } else {
+            emptyView.setVisibility(View.GONE);
+        }
+    }
+
     // 2. 받은 요청 화면 표시
     private void showReceivedScreen() {
 
@@ -455,6 +488,9 @@ public class PickupActivity extends AppCompatActivity {
 
         recyclerView.setNestedScrollingEnabled(false);
         recyclerView.setAdapter(receivedAdapter);
+
+        // 받은 요청이 없는지 확인
+        updateReceivedEmptyState();
 
         updateTabDesign(true);
         resetScrollPosition();

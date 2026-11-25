@@ -33,6 +33,9 @@ public class PickupEditActivity extends AppCompatActivity {
     public static final String EXTRA_REQUEST_MESSAGE =
             "request_message";
 
+    public static final String EXTRA_CURRENT_DATE_TIME =
+            "current_pickup_date_time";
+
     // 수정 후 돌려줄 데이터
     public static final String EXTRA_DATE_TIME_CHANGED =
             "date_time_changed";
@@ -104,6 +107,21 @@ public class PickupEditActivity extends AppCompatActivity {
         selectedDate = (Calendar) today.clone();
         windowStart = (Calendar) today.clone();
 
+        // 이전에 저장한 날짜·시간 불러오기
+        long previousDateTime = getIntent().getLongExtra(
+                EXTRA_CURRENT_DATE_TIME,
+                -1L
+        );
+
+// 이전 선택값이 아직 미래라면 복원
+        if (previousDateTime > System.currentTimeMillis()) {
+
+            selectedDate.setTimeInMillis(previousDateTime);
+
+            // 선택한 날짜가 화면의 5일 목록에 보이도록 설정
+            windowStart.setTimeInMillis(previousDateTime);
+        }
+
         dateContainer = findViewById(R.id.layout_edit_dates);
         addressContainer =
                 findViewById(R.id.layout_edit_saved_addresses);
@@ -131,6 +149,10 @@ public class PickupEditActivity extends AppCompatActivity {
         setupTimePicker();
         setupSavedAddresses();
         setupExpandableCards();
+
+        // 수정 완료 버튼
+        findViewById(R.id.btn_pickup_edit_save)
+                .setOnClickListener(v -> returnEditedData());
 
         // 상단 뒤로가기
         findViewById(R.id.btn_pickup_edit_back)
@@ -279,21 +301,41 @@ public class PickupEditActivity extends AppCompatActivity {
     // Spinner 방식 시간 선택
     private void setupTimePicker() {
 
+
         timePicker.setIs24HourView(false);
 
-        Calendar nextMinute = Calendar.getInstance();
-        nextMinute.add(Calendar.MINUTE, 1);
+// 이전에 저장한 날짜·시간 확인
+        long previousDateTime = getIntent().getLongExtra(
+                EXTRA_CURRENT_DATE_TIME,
+                -1L
+        );
 
-        // 자정 직전에는 다음 날을 선택해야 미래 시간이 가능
-        if (compareDates(nextMinute, today) > 0) {
-            validHour = 23;
-            validMinute = 59;
+        if (previousDateTime > System.currentTimeMillis()) {
+
+            // 이전에 선택한 시간 복원
+            Calendar previous = Calendar.getInstance();
+            previous.setTimeInMillis(previousDateTime);
+
+            validHour = previous.get(Calendar.HOUR_OF_DAY);
+            validMinute = previous.get(Calendar.MINUTE);
+
         } else {
-            validHour = nextMinute.get(Calendar.HOUR_OF_DAY);
-            validMinute = nextMinute.get(Calendar.MINUTE);
+
+            // 처음 수정 화면에 들어온 경우 기존 초기화 방식 사용
+            Calendar nextMinute = Calendar.getInstance();
+            nextMinute.add(Calendar.MINUTE, 1);
+
+            if (compareDates(nextMinute, today) > 0) {
+                validHour = 23;
+                validMinute = 59;
+            } else {
+                validHour = nextMinute.get(Calendar.HOUR_OF_DAY);
+                validMinute = nextMinute.get(Calendar.MINUTE);
+            }
         }
 
         setPickerTime(validHour, validMinute);
+
 
         timePicker.setOnTimeChangedListener(
                 (view, hour, minute) -> {
