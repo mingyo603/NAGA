@@ -53,7 +53,8 @@ dependencies {
     androidTestImplementation(libs.espresso.core)
     androidTestImplementation(libs.ext.junit)
     implementation(platform("com.google.firebase:firebase-bom:34.0.0"))
-    implementation("com.google.firebase:firebase-messaging")
+    implementation("com.google.firebase:firebase-messaging")   // FCM 푸시 알림
     implementation("com.google.firebase:firebase-auth")
-    implementation("com.google.firebase:firebase-functions")
+    implementation("com.google.firebase:firebase-functions")   // 가입 신청 등 Cloud Functions 호출
+    implementation("com.google.android.gms:play-services-location:21.3.0")    // GPS 읽기 (LocationTracker)
 }

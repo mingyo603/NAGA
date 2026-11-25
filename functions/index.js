@@ -16,6 +16,10 @@ const { initializeApp } = require("firebase-admin/app");
 const { getFirestore, FieldValue, Timestamp } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
 const { randomInt } = require("node:crypto");
+const {
+  createNotificationInTx,
+  teacherJoinRequestNotification,
+} = require("./enrollmentNotifications");
 
 initializeApp();
 
@@ -436,6 +440,13 @@ exports.requestTeacherEnrollment = onCall(
       const kgSnap = await tx.get(kgRef);
       const requestSnap = await tx.get(requestRef);
 
+      // 알림 받을 이 원의 교사들 (트랜잭션은 읽기를 쓰기보다 먼저 끝내야 한다)
+      const teachersSnap = await tx.get(
+        db.collection("users")
+          .where("kg_id", "==", kgId)
+          .where("role", "==", "TEACHER")
+      );
+
       const user = userSnap.data();
       const kg = kgSnap.data();
 
@@ -492,6 +503,16 @@ exports.requestTeacherEnrollment = onCall(
         decided_at: null,
         decided_by: null,
       });
+
+      // 원 교사 전원에게 가입 신청 알림 (신청과 같은 트랜잭션)
+      // 신청이 저장될 때만 알림이 생기므로, 중복 신청(already-exists)으로는 알림이 다시 가지 않는다.
+      const noti = teacherJoinRequestNotification(user.name, uid);
+
+      teachersSnap.docs
+        .filter((teacher) => teacher.id !== uid)
+        .forEach((teacher) => {
+          createNotificationInTx(tx, db, teacher.id, noti);
+        });
     });
 
     return {
@@ -543,3 +564,5 @@ Object.assign(exports, require("./childEnrollment"));
 
 Object.assign(exports, require("./kindergartenManagement"));
 
+
+Object.assign(exports, require("./teacherDirectory"));
