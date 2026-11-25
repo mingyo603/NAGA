@@ -6,6 +6,7 @@ import android.os.Looper;
 import android.util.Log;
 
 import com.example.naga.data.common.FirestorePaths;
+import com.example.naga.data.common.model.ConsentType;
 import com.example.naga.data.common.model.User;
 import com.example.naga.data.common.model.UserPrivate;
 import com.example.naga.data.common.model.UserRole;
@@ -271,9 +272,10 @@ public class AuthRepository {
             );
         }
 
-        if (userPrivate.consents == null
-                || userPrivate.consents.isEmpty()) {
-            return error("약관 동의 정보가 필요합니다.");
+        try {
+            validateRequiredConsents(userPrivate);
+        } catch (IllegalArgumentException e) {
+            return Tasks.forException(e);
         }
 
         // 계정에 휴대폰 인증이 연결되어 있어야 저장 가능
@@ -390,11 +392,10 @@ public class AuthRepository {
             return error("올바른 사용자 역할을 선택해주세요.");
         }
 
-        if (userPrivate.consents == null
-                || userPrivate.consents.isEmpty()) {
-            return error(
-                    "약관 동의 정보가 필요합니다."
-            );
+        try {
+            validateRequiredConsents(userPrivate);
+        } catch (IllegalArgumentException e) {
+            return Tasks.forException(e);
         }
 
         if (isBlank(userPrivate.email)
@@ -778,9 +779,30 @@ public class AuthRepository {
                 );
     }
 
-    // 첫 주소 또는 지정된 대표 주소를 기준으로 사용자 좌표 동기화
-    // 이전 테스트 및 주소 미입력 회원가입과의 호환을 위해 주소가 없으면 통과
-    // 실제 화면의 신규 회원가입에서는 첫 주소를 반드시 전달해야 함
+    // 회원가입 명세의 필수 동의 4종과 동의 기록 확인
+    private void validateRequiredConsents(UserPrivate userPrivate) {
+        if (userPrivate == null || userPrivate.consents == null) {
+            throw new IllegalArgumentException("약관 동의 정보가 필요합니다.");
+        }
+
+        for (ConsentType type : ConsentType.values()) {
+            UserPrivate.Consent consent = userPrivate.consents.get(type.name());
+            if (consent == null) {
+                throw new IllegalArgumentException(type.name() + " 동의 정보가 필요합니다.");
+            }
+            if (!consent.agreed) {
+                throw new IllegalArgumentException(type.name() + " 필수 동의가 필요합니다.");
+            }
+            if (consent.responded_at == null) {
+                throw new IllegalArgumentException(type.name() + " 동의 시각이 필요합니다.");
+            }
+            if (isBlank(consent.terms_version)) {
+                throw new IllegalArgumentException(type.name() + " 약관 버전이 필요합니다.");
+            }
+        }
+    }
+
+    // 신규 회원가입 시 첫 주소를 필수로 받고 대표 주소 좌표를 동기화
     private void syncPrimaryAddress(User user, UserPrivate userPrivate) {
         if (user == null || userPrivate == null) {
             throw new IllegalArgumentException("사용자 정보가 필요합니다.");
@@ -788,7 +810,7 @@ public class AuthRepository {
 
         Map<String, UserPrivate.Address> addresses = userPrivate.addresses;
         if (addresses == null || addresses.isEmpty()) {
-            return;
+            throw new IllegalArgumentException("최초 주소를 입력해주세요.");
         }
 
         UserPrivate.Address primary = null;
