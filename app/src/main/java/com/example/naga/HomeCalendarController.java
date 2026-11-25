@@ -305,22 +305,29 @@ public class HomeCalendarController {
     }
 
     // 해당 날짜에 표시할 일정 점 색상
+
     private int getScheduleDotColor(int day) {
 
         String selectedKey = getDateKeyForDay(day);
 
-        for (ScheduleItem item : testSchedules) {
+        int dotColor = -1;
+
+        for (ScheduleItem item : getDisplaySchedules()) {
 
             if (item.dateKey.equals(selectedKey)) {
 
-                return item.type == TYPE_HELPING
-                        ? COLOR_PURPLE
-                        : COLOR_YELLOW;
+                // 도움 일정이 있는 날짜는 보라색 우선
+                if (item.type == TYPE_HELPING) {
+                    return COLOR_PURPLE;
+                }
+
+                dotColor = COLOR_YELLOW;
             }
         }
 
-        return -1;
+        return dotColor;
     }
+
 
     // 선택한 날짜의 하원 일정 표시
     private void renderDailySchedules() {
@@ -344,7 +351,7 @@ public class HomeCalendarController {
                 new ArrayList<>();
 
         // 선택 날짜와 일치하는 일정만 조회
-        for (ScheduleItem item : testSchedules) {
+        for (ScheduleItem item : getDisplaySchedules()) {
 
             if (item.dateKey.equals(selectedKey)) {
                 daySchedules.add(item);
@@ -555,5 +562,46 @@ public class HomeCalendarController {
                 )
         );
     }
+
+    // 기존 테스트 일정과 수락한 하원 요청을 함께 가져오기
+    private List<ScheduleItem> getDisplaySchedules() {
+
+        // 기존 테스트 일정은 삭제하거나 변경하지 않음
+        List<ScheduleItem> schedules =
+                new ArrayList<>(testSchedules);
+
+        SimpleDateFormat timeFormat =
+                new SimpleDateFormat("a h:mm", Locale.KOREAN);
+
+        // 수락한 하원 요청을 홈 일정에 추가
+        for (ReceivedRequest request :
+                ReceivedRequestStore.getAcceptedRequests()) {
+
+            // 현재 테스트 사용자가 맡은 하원만 표시
+            if (!DemoScenarioData.CURRENT_USER_UID.equals(request.guardianUid)
+                    || request.pickupDateKey == null
+                    || request.pickupTimeMillis <= 0L) {
+                continue;
+            }
+
+            schedules.add(new ScheduleItem(
+                    request.pickupDateKey,
+                    timeFormat.format(
+                            new Date(request.pickupTimeMillis)
+                    ),
+                    "도움 · " + request.childName
+                            + " (" + request.guardianName + " 요청)",
+                    TYPE_HELPING
+            ));
+        }
+
+        return schedules;
+    }
+
+    // 다른 화면에서 돌아오거나 요청을 수락했을 때 캘린더 갱신
+    public void refreshSchedules() {
+        renderCalendar();
+    }
+
 }
 

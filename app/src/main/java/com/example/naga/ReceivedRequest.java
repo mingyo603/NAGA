@@ -20,6 +20,20 @@ public class ReceivedRequest {
 
     public boolean isNew;
 
+    // 백엔드 모델과 연결할 검증용 데이터
+    public String requesterUid;       // 요청한 보호자
+    public String childId;            // 하원 대상 자녀
+    public String targetUid;          // 요청을 받은 도우미
+    public String guardianUid;        // 현재 하원 담당 보호자
+    public String originalGuardianUid; // 수락 전 원래 담당자
+
+    public String pickupDateKey;      // yyyy-MM-dd
+    public long pickupTimeMillis;     // 실제 하원 날짜·시간
+
+    public int pickupStatus;          // 하원 진행 상태
+    public int requestStatus;         // 하원 요청 상태
+    public int targetResponse;        // 도우미 응답 상태
+
     public ReceivedRequest(
             String id,
             String guardianName,

@@ -263,6 +263,75 @@ public class ChatDemoStore {
         // 최근 채팅방을 목록 맨 위로 이동
         rooms.remove(room);
         rooms.add(0, room);
+
+
     }
+
+    // 하원 요청 수락 후 로컬 검증용 채팅방 생성
+    public static synchronized String createRoomForAcceptedRequest(
+            ReceivedRequest request
+    ) {
+        if (request == null
+                || request.requesterUid == null
+                || request.guardianUid == null
+                || request.requesterUid.equals(request.guardianUid)) {
+            return null;
+        }
+
+        // 동일한 사용자 조합은 항상 같은 로컬 채팅방 ID 사용
+        String uidA = request.requesterUid;
+        String uidB = request.guardianUid;
+
+        String roomId = "demo_room_" +
+                (uidA.compareTo(uidB) < 0
+                        ? uidA + "_" + uidB
+                        : uidB + "_" + uidA);
+
+        // 기존 채팅방이 있으면 중복 생성하지 않음
+        if (getRoom(roomId) != null) {
+            return roomId;
+        }
+
+        String time = new SimpleDateFormat(
+                "a h:mm",
+                Locale.KOREAN
+        ).format(new Date());
+
+        Room newRoom = new Room(
+                roomId,
+                request.guardianName,
+                request.childName + " 보호자",
+                request.guardianInitial,
+                "하원 요청이 수락됐어요",
+                time,
+                0,
+                false
+        );
+
+        List<Message> roomMessages = new ArrayList<>();
+
+        String today = new SimpleDateFormat(
+                "yyyy년 M월 d일 EEEE",
+                Locale.KOREAN
+        ).format(new Date());
+
+        roomMessages.add(new Message(
+                DATE,
+                today,
+                ""
+        ));
+
+        roomMessages.add(new Message(
+                SYSTEM_ACCEPT,
+                "하원 요청이 수락됐어요",
+                ""
+        ));
+
+        messages.put(roomId, roomMessages);
+        rooms.add(0, newRoom);
+
+        return roomId;
+    }
+
 }
 

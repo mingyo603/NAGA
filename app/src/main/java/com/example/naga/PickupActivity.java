@@ -169,6 +169,7 @@ public class PickupActivity extends AppCompatActivity {
                                     request.id
                             );
 
+
                     if (accepted) {
 
                         // 수락 후 받은 요청 목록 갱신
@@ -176,18 +177,58 @@ public class PickupActivity extends AppCompatActivity {
 
                         receivedAdapter.notifyDataSetChanged();
 
-                        // 마지막 요청을 수락했다면 안내 문구 표시
+                        // 받은 요청이 없는 경우 안내 문구 갱신
                         updateReceivedEmptyState();
 
                         // 새 요청 표시 점도 갱신
                         updateTabDesign(true);
+
 
                         Toast.makeText(
                                 this,
                                 "테스트: 하원 요청을 수락했습니다.",
                                 Toast.LENGTH_SHORT
                         ).show();
+
+// 수락한 요청의 채팅방 ID 가져오기
+                        String roomId =
+                                ChatDemoStore.createRoomForAcceptedRequest(request);
+
+// 채팅방이 정상적으로 생성되었다면 바로 이동
+                        if (roomId != null) {
+
+                            Intent chatIntent = new Intent(
+                                    PickupActivity.this,
+                                    ChatRoomActivity.class
+                            );
+
+                            chatIntent.putExtra(
+                                    ChatRoomActivity.EXTRA_ROOM_ID,
+                                    roomId
+                            );
+
+                            startActivity(chatIntent);
+
+                        } else {
+
+                            Toast.makeText(
+                                    this,
+                                    "채팅방을 열지 못했습니다.",
+                                    Toast.LENGTH_SHORT
+                            ).show();
+                        }
+
+                    } else {
+
+
+                        // 이미 다른 요청을 수락했거나 수락할 수 없는 경우
+                        Toast.makeText(
+                                this,
+                                "테스트: 이미 같은 날 다른 대리 하원을 맡았거나 수락할 수 없는 요청입니다.",
+                                Toast.LENGTH_SHORT
+                        ).show();
                     }
+
                 }
         );
 

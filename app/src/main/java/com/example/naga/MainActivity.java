@@ -13,6 +13,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 public class MainActivity extends AppCompatActivity {
+    private HomeCalendarController homeCalendarController;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -64,6 +65,11 @@ public class MainActivity extends AppCompatActivity {
                         ).show();
 
                         updateHomeNewRequestCard();
+
+                        // 요청 수락 결과를 홈 캘린더에도 반영
+                        if (homeCalendarController != null) {
+                            homeCalendarController.refreshSchedules();
+                        }
                     }
                 });
 
@@ -71,7 +77,7 @@ public class MainActivity extends AppCompatActivity {
         updateHomeNewRequestCard();
 
         // 홈 캘린더 초기화
-        new HomeCalendarController(this);
+        homeCalendarController = new HomeCalendarController(this);
 
 
 
@@ -159,7 +165,13 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
 
+        // 홈의 새 요청 카드 갱신
         updateHomeNewRequestCard();
+
+        // 다른 화면에서 수락한 하원 일정을 캘린더에 반영
+        if (homeCalendarController != null) {
+            homeCalendarController.refreshSchedules();
+        }
     }
 
 }
