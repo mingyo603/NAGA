@@ -2,6 +2,7 @@ package com.example.naga.data.location;
 
 import android.location.Location;
 import android.util.Log;
+import androidx.annotation.VisibleForTesting;
 
 import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.Child;
@@ -59,10 +60,15 @@ public class LocationRepository {
     private GeoPoint lastRouteGeo;
     private long lastRouteCheckMs;
 
-    private boolean routeInFlight;              // Tmap 호출 중이면 새로 부르지 않음
+    // Tmap 호출 중이면 새로 부르지 않음
+    private boolean routeInFlight;
+
+
+    // 호출 번호. 가장 최근 호출 결과만 저장
     private int routeSeq;
 
-    private long etaIntervalMs = ETA_INTERVAL_MS;   // Tmap 재계산 간격. 테스트에서만 바꾼다
+    // Tmap 재계산 간격. 테스트에서만 바꾼다
+    private long etaIntervalMs = ETA_INTERVAL_MS;
 
     // 호출 번호. 가장 최근 호출 결과만 저장
 
@@ -183,6 +189,7 @@ public class LocationRepository {
 
 
     /** 테스트용: Tmap 재계산 간격을 바꾼다 (앱에서는 쓰지 않음, 기본 1분) */
+    @VisibleForTesting
     public void setEtaIntervalMs(long ms) {
         this.etaIntervalMs = ms;
     }
