@@ -45,11 +45,10 @@ public class ChildRegisterActivity extends AppCompatActivity {
 
     ActivityResultLauncher<String> galleryLauncher;
 
-    // 이전 화면에서 전달받은 회원가입 정보
+    // 이전 화면에서 전달받은 부모 회원가입 정보
     String signupName = "";
     String signupPhone = "";
     String signupEmail = "";
-    String signupPassword = "";
 
     String signupAddress = "";
     String signupAddressDetail = "";
@@ -70,7 +69,7 @@ public class ChildRegisterActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.child_register);
 
-        // 회원가입 정보 전달받기
+        // 이전 화면에서 부모 정보 전달받기
         receiveSignupData();
 
         icBack = findViewById(R.id.ic_back);
@@ -109,23 +108,34 @@ public class ChildRegisterActivity extends AppCompatActivity {
         etName.setText("");
         etBirth.setText("");
 
+        // 뒤로가기
         icBack.setOnClickListener(v -> finish());
 
+        // 생년월일 선택
         etBirth.setOnClickListener(v -> showDatePicker());
 
+        // 성별 선택
         cardFemale.setOnClickListener(v -> selectGender("여아"));
         cardMale.setOnClickListener(v -> selectGender("남아"));
 
+        // 이름 입력 감지
         etName.addTextChangedListener(new android.text.TextWatcher() {
+
             @Override
             public void beforeTextChanged(
-                    CharSequence s, int start, int count, int after
+                    CharSequence s,
+                    int start,
+                    int count,
+                    int after
             ) {
             }
 
             @Override
             public void onTextChanged(
-                    CharSequence s, int start, int before, int count
+                    CharSequence s,
+                    int start,
+                    int before,
+                    int count
             ) {
                 updateSaveButton();
             }
@@ -145,16 +155,25 @@ public class ChildRegisterActivity extends AppCompatActivity {
             if (childName.isEmpty()
                     || selectedBirth.isEmpty()
                     || selectedGender.isEmpty()) {
+
+                Toast.makeText(
+                        this,
+                        "자녀 정보를 모두 입력해주세요.",
+                        Toast.LENGTH_SHORT
+                ).show();
+
                 return;
             }
 
-            // 주소 좌표 확인
+            // 부모 주소 좌표 확인
             if (!hasValidSignupGeo()) {
+
                 Toast.makeText(
                         this,
                         "주소 정보가 올바르지 않습니다. 이전 화면에서 주소를 다시 확인해주세요.",
                         Toast.LENGTH_LONG
                 ).show();
+
                 return;
             }
 
@@ -180,22 +199,21 @@ public class ChildRegisterActivity extends AppCompatActivity {
                     SignupCompleteActivity.class
             );
 
-            // 회원가입 정보 전달
+            // 부모 정보 전달
             intent.putExtra("name", signupName);
             intent.putExtra("phone", signupPhone);
             intent.putExtra("email", signupEmail);
-            intent.putExtra("password", signupPassword);
 
-            // 주소 정보 전달
+            // 부모 주소 정보 전달
             intent.putExtra("address", signupAddress);
             intent.putExtra("addressDetail", signupAddressDetail);
             intent.putExtra("zipcode", signupZipcode);
 
-            // 주소 좌표 전달
+            // 부모 주소 좌표 전달
             intent.putExtra("latitude", signupLatitude);
             intent.putExtra("longitude", signupLongitude);
 
-            // 아이 정보 전달
+            // 자녀 정보 전달
             intent.putExtra("childId", childId);
             intent.putExtra("childName", childName);
             intent.putExtra("childBirth", selectedBirth);
@@ -205,7 +223,7 @@ public class ChildRegisterActivity extends AppCompatActivity {
         });
     }
 
-    // 이전 화면에서 회원가입 정보 받기
+    // 이전 화면에서 부모 회원가입 정보 받기
     void receiveSignupData() {
 
         Intent intent = getIntent();
@@ -213,7 +231,6 @@ public class ChildRegisterActivity extends AppCompatActivity {
         signupName = intent.getStringExtra("name");
         signupPhone = intent.getStringExtra("phone");
         signupEmail = intent.getStringExtra("email");
-        signupPassword = intent.getStringExtra("password");
 
         signupAddress = intent.getStringExtra("address");
         signupAddressDetail = intent.getStringExtra("addressDetail");
@@ -232,7 +249,6 @@ public class ChildRegisterActivity extends AppCompatActivity {
         if (signupName == null) signupName = "";
         if (signupPhone == null) signupPhone = "";
         if (signupEmail == null) signupEmail = "";
-        if (signupPassword == null) signupPassword = "";
 
         if (signupAddress == null) signupAddress = "";
         if (signupAddressDetail == null) signupAddressDetail = "";

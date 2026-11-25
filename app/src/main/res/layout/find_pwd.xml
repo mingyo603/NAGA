@@ -13,7 +13,6 @@
         android:paddingHorizontal="28dp"
         android:paddingBottom="40dp">
 
-        <!-- 뒤로가기 -->
         <ImageView
             android:id="@+id/iv_back"
             android:layout_width="24dp"
@@ -22,7 +21,6 @@
             android:src="@drawable/ic_back"
             android:contentDescription="뒤로가기" />
 
-        <!-- 제목 -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -32,63 +30,39 @@
             android:textSize="26sp"
             android:textStyle="bold" />
 
-        <!-- 안내 문구 -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:text="가입할 때 등록한 전화번호를 입력해주세요."
+            android:text="가입할 때 등록한 이메일을 입력해주세요."
             android:textColor="#888888"
             android:textSize="14sp" />
 
-        <!-- 전화번호 -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="45dp"
-            android:text="전화번호"
+            android:text="이메일"
             android:textColor="#333333"
             android:textSize="14sp"
             android:textStyle="bold" />
 
-        <LinearLayout
+        <EditText
+            android:id="@+id/et_email"
             android:layout_width="match_parent"
             android:layout_height="54dp"
             android:layout_marginTop="12dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:background="@drawable/edittext_bg"
+            android:hint="example@email.com"
+            android:inputType="textEmailAddress"
+            android:paddingHorizontal="16dp"
+            android:singleLine="true"
+            android:textColor="#292929"
+            android:textColorHint="#BBBBBB"
+            android:textSize="14sp" />
 
-            <EditText
-                android:id="@+id/et_phone"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:background="@drawable/edittext_bg"
-                android:hint="01012345678"
-                android:inputType="phone"
-                android:maxLength="11"
-                android:paddingHorizontal="16dp"
-                android:singleLine="true"
-                android:textColor="#292929"
-                android:textColorHint="#BBBBBB"
-                android:textSize="14sp" />
-
-            <Button
-                android:id="@+id/btn_send_code"
-                android:layout_width="80dp"
-                android:layout_height="match_parent"
-                android:layout_marginStart="8dp"
-                android:backgroundTint="#CCCCCC"
-                android:enabled="false"
-                android:text="전송"
-                android:textColor="#FFFFFF"
-                android:textSize="13sp" />
-
-        </LinearLayout>
-
-        <!-- 전화번호 입력 안내 -->
         <TextView
-            android:id="@+id/tv_phone_error"
+            android:id="@+id/tv_email_error"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="7dp"
@@ -96,218 +70,25 @@
             android:textSize="12sp"
             android:visibility="gone" />
 
-        <!-- 인증번호 -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:text="인증번호"
-            android:textColor="#333333"
-            android:textSize="14sp"
-            android:textStyle="bold" />
-
-        <LinearLayout
+        <Button
+            android:id="@+id/btn_send_reset"
             android:layout_width="match_parent"
             android:layout_height="54dp"
-            android:layout_marginTop="12dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:layout_marginTop="28dp"
+            android:backgroundTint="#CCCCCC"
+            android:enabled="false"
+            android:text="재설정 이메일 보내기"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp" />
 
-            <EditText
-                android:id="@+id/et_code"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:background="@drawable/edittext_bg"
-                android:hint="인증번호 6자리"
-                android:inputType="number"
-                android:maxLength="6"
-                android:paddingHorizontal="16dp"
-                android:singleLine="true"
-                android:textColor="#292929"
-                android:textColorHint="#BBBBBB"
-                android:textSize="14sp" />
-
-            <Button
-                android:id="@+id/btn_verify"
-                android:layout_width="80dp"
-                android:layout_height="match_parent"
-                android:layout_marginStart="8dp"
-                android:backgroundTint="#CCCCCC"
-                android:enabled="false"
-                android:text="확인"
-                android:textColor="#FFFFFF"
-                android:textSize="13sp" />
-
-        </LinearLayout>
-
-        <!-- 인증 안내 메시지 + 타이머 -->
-        <LinearLayout
-            android:id="@+id/layout_message"
+        <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:visibility="gone">
-
-            <TextView
-                android:id="@+id/tv_message"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:textColor="#888888"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/tv_timer"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:text="05:00"
-                android:textColor="#FF8A00"
-                android:textSize="13sp"
-                android:visibility="gone" />
-
-        </LinearLayout>
-
-        <!-- 비밀번호 찾기 결과: 카드 배경 없이 표시 -->
-        <LinearLayout
-            android:id="@+id/layout_password"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="30dp"
-            android:orientation="vertical"
-            android:visibility="gone">
-
-            <!-- 가입되지 않은 전화번호 안내 -->
-            <TextView
-                android:id="@+id/tv_phone_not_found"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textColor="#E53935"
-                android:textSize="14sp"
-                android:visibility="gone" />
-
-            <!-- 가입된 전화번호일 때만 표시 -->
-            <LinearLayout
-                android:id="@+id/layout_password_fields"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:visibility="gone">
-
-                <!-- 새 비밀번호 -->
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="새 비밀번호"
-                    android:textColor="#333333"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="54dp"
-                    android:layout_marginTop="12dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <EditText
-                        android:id="@+id/et_password"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@drawable/edittext_bg"
-                        android:hint="새 비밀번호 입력"
-                        android:inputType="textPassword"
-                        android:paddingHorizontal="16dp"
-                        android:singleLine="true"
-                        android:textColor="#292929"
-                        android:textColorHint="#BBBBBB"
-                        android:textSize="14sp" />
-
-                    <ImageView
-                        android:id="@+id/iv_password_eye"
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_marginStart="8dp"
-                        android:contentDescription="비밀번호 보기"
-                        android:src="@drawable/ic_eye_off" />
-
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/tv_password_error"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="7dp"
-                    android:textSize="12sp"
-                    android:visibility="gone" />
-
-                <!-- 비밀번호 확인 -->
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="20dp"
-                    android:text="비밀번호 확인"
-                    android:textColor="#333333"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="54dp"
-                    android:layout_marginTop="12dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <EditText
-                        android:id="@+id/et_password_confirm"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@drawable/edittext_bg"
-                        android:hint="비밀번호 다시 입력"
-                        android:inputType="textPassword"
-                        android:paddingHorizontal="16dp"
-                        android:singleLine="true"
-                        android:textColor="#292929"
-                        android:textColorHint="#BBBBBB"
-                        android:textSize="14sp" />
-
-                    <ImageView
-                        android:id="@+id/iv_password_confirm_eye"
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_marginStart="8dp"
-                        android:contentDescription="비밀번호 확인 보기"
-                        android:src="@drawable/ic_eye_off" />
-
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/tv_password_confirm_error"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="7dp"
-                    android:textSize="12sp"
-                    android:visibility="gone" />
-
-                <!-- 비밀번호 변경 버튼 -->
-                <Button
-                    android:id="@+id/btn_change_password"
-                    android:layout_width="match_parent"
-                    android:layout_height="54dp"
-                    android:layout_marginTop="24dp"
-                    android:backgroundTint="#CCCCCC"
-                    android:enabled="false"
-                    android:text="비밀번호 변경"
-                    android:textColor="#FFFFFF"
-                    android:textSize="15sp" />
-
-            </LinearLayout>
-
-        </LinearLayout>
+            android:layout_marginTop="20dp"
+            android:gravity="center"
+            android:text="입력한 이메일로 비밀번호 재설정 링크를 보내드립니다."
+            android:textColor="#888888"
+            android:textSize="13sp" />
 
     </LinearLayout>
 

@@ -24,7 +24,6 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
-import com.example.naga.BuildConfig;
 import com.example.naga.R;
 import com.example.naga.data.auth.AuthRepository;
 import com.google.android.material.button.MaterialButton;
@@ -32,15 +31,6 @@ import com.google.firebase.FirebaseException;
 import com.google.firebase.auth.PhoneAuthCredential;
 import com.google.firebase.auth.PhoneAuthProvider;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 public class SignupInputActivity extends AppCompatActivity {
@@ -95,11 +85,8 @@ public class SignupInputActivity extends AppCompatActivity {
 
     String selectedZipcode = "";
 
-    // 현재 좌표 조회를 진행 중인 주소
+    // 좌표를 확인한 주소
     String geocodingAddress = "";
-
-    // 이전 좌표 조회 결과가 새 주소에 적용되는 것을 방지
-    int geocodeRequestId = 0;
 
     final int ORANGE = 0xFFFFB300;
     final int GRAY = 0xFFD6D6D6;
@@ -811,7 +798,7 @@ public class SignupInputActivity extends AppCompatActivity {
         });
     }
 
-    // 주소 검색 및 주소 입력 감지
+    // 주소 검색 및 좌표 수신
     void setupAddressSearch() {
 
         addressSearchLauncher = registerForActivityResult(
@@ -826,6 +813,16 @@ public class SignupInputActivity extends AppCompatActivity {
                         String address = data.getStringExtra("address");
                         String zipcode = data.getStringExtra("zipcode");
 
+                        double latitude = data.getDoubleExtra(
+                                "latitude",
+                                Double.NaN
+                        );
+
+                        double longitude = data.getDoubleExtra(
+                                "longitude",
+                                Double.NaN
+                        );
+
                         if (address == null || address.trim().isEmpty()) {
                             showMessage(
                                     tvAddressError,
@@ -837,29 +834,53 @@ public class SignupInputActivity extends AppCompatActivity {
 
                         address = address.trim();
 
+                        // 주소 좌표 유효성 검사
+                        boolean validGeo =
+                                Double.isFinite(latitude)
+                                        && Double.isFinite(longitude)
+                                        && latitude >= -90
+                                        && latitude <= 90
+                                        && longitude >= -180
+                                        && longitude <= 180;
+
+                        if (!validGeo) {
+                            selectedLatitude = Double.NaN;
+                            selectedLongitude = Double.NaN;
+                            selectedZipcode = "";
+                            geocodingAddress = "";
+
+                            etAddress.setText(address);
+
+                            showMessage(
+                                    tvAddressError,
+                                    "주소 좌표를 확인할 수 없습니다. 다시 검색해주세요.",
+                                    RED
+                            );
+
+                            updateNextButton();
+                            return;
+                        }
+
+                        // AddressSearchActivity에서 조회한 좌표를 그대로 사용
                         selectedZipcode = zipcode != null ? zipcode : "";
-
-                        selectedLatitude = Double.NaN;
-                        selectedLongitude = Double.NaN;
-
+                        selectedLatitude = latitude;
+                        selectedLongitude = longitude;
                         geocodingAddress = address;
 
                         etAddress.setText(address);
 
                         showMessage(
                                 tvAddressError,
-                                "주소 좌표를 확인하고 있습니다.",
-                                ORANGE
+                                "주소와 좌표가 확인되었습니다.",
+                                GREEN
                         );
 
                         updateNextButton();
-
-                        geocode(address);
                     }
                 }
         );
 
-        // 주소를 직접 수정하면 기존 좌표를 사용할 수 없도록 처리
+        // 주소를 직접 수정하면 기존 좌표 무효화
         etAddress.addTextChangedListener(new TextWatcher() {
 
             @Override
@@ -875,9 +896,6 @@ public class SignupInputActivity extends AppCompatActivity {
                 String currentAddress = s.toString().trim();
 
                 if (!currentAddress.equals(geocodingAddress)) {
-
-                    // 진행 중인 이전 주소 조회 무효화
-                    geocodeRequestId++;
 
                     selectedLatitude = Double.NaN;
                     selectedLongitude = Double.NaN;
@@ -898,8 +916,6 @@ public class SignupInputActivity extends AppCompatActivity {
         btnSearchAddress.setOnClickListener(v -> {
 
             // 기존 주소 및 좌표 초기화
-            geocodeRequestId++;
-
             selectedZipcode = "";
             selectedLatitude = Double.NaN;
             selectedLongitude = Double.NaN;
@@ -917,161 +933,6 @@ public class SignupInputActivity extends AppCompatActivity {
 
             addressSearchLauncher.launch(intent);
         });
-    }
-
-    // 카카오 REST API를 이용한 주소 좌표 조회
-    void geocode(String address) {
-
-        // 현재 요청 번호 저장
-        int requestId = ++geocodeRequestId;
-
-        new Thread(() -> {
-
-            HttpURLConnection connection = null;
-
-            try {
-
-                String encodedAddress = URLEncoder.encode(
-                        address,
-                        StandardCharsets.UTF_8.name()
-                );
-
-                String apiUrl =
-                        "https://dapi.kakao.com/v2/local/search/address.json?query="
-                                + encodedAddress;
-
-                URL url = new URL(apiUrl);
-
-                connection = (HttpURLConnection) url.openConnection();
-
-                connection.setRequestMethod("GET");
-                connection.setConnectTimeout(10000);
-                connection.setReadTimeout(10000);
-
-                connection.setRequestProperty(
-                        "Authorization",
-                        "KakaoAK " + BuildConfig.KAKAO_REST_KEY
-                );
-
-                int responseCode = connection.getResponseCode();
-
-                if (responseCode != HttpURLConnection.HTTP_OK) {
-                    throw new Exception(
-                            "주소 좌표 조회 실패 (HTTP "
-                                    + responseCode + ")"
-                    );
-                }
-
-                BufferedReader reader = new BufferedReader(
-                        new InputStreamReader(
-                                connection.getInputStream(),
-                                StandardCharsets.UTF_8
-                        )
-                );
-
-                StringBuilder response = new StringBuilder();
-
-                String line;
-
-                while ((line = reader.readLine()) != null) {
-                    response.append(line);
-                }
-
-                reader.close();
-
-                JSONObject jsonObject = new JSONObject(
-                        response.toString()
-                );
-
-                JSONArray documents = jsonObject.getJSONArray("documents");
-
-                if (documents.length() == 0) {
-                    throw new Exception(
-                            "주소의 좌표를 찾을 수 없습니다."
-                    );
-                }
-
-                JSONObject document = documents.getJSONObject(0);
-
-                // 카카오 API에서 x는 경도, y는 위도
-                double longitude = Double.parseDouble(
-                        document.getString("x")
-                );
-
-                double latitude = Double.parseDouble(
-                        document.getString("y")
-                );
-
-                if (!Double.isFinite(latitude)
-                        || !Double.isFinite(longitude)
-                        || latitude < -90
-                        || latitude > 90
-                        || longitude < -180
-                        || longitude > 180) {
-
-                    throw new Exception(
-                            "주소 좌표가 올바르지 않습니다."
-                    );
-                }
-
-                runOnUiThread(() -> {
-
-                    // 오래된 요청의 결과는 무시
-                    if (requestId != geocodeRequestId
-                            || !address.equals(
-                            etAddress.getText().toString().trim()
-                    )
-                            || !address.equals(geocodingAddress)) {
-                        return;
-                    }
-
-                    selectedLatitude = latitude;
-                    selectedLongitude = longitude;
-
-                    showMessage(
-                            tvAddressError,
-                            "주소와 좌표가 확인되었습니다.",
-                            GREEN
-                    );
-
-                    updateNextButton();
-                });
-
-            } catch (Exception e) {
-
-                runOnUiThread(() -> {
-
-                    // 현재 주소와 관계없는 오류는 표시하지 않음
-                    if (requestId != geocodeRequestId
-                            || !address.equals(
-                            etAddress.getText().toString().trim()
-                    )
-                            || !address.equals(geocodingAddress)) {
-                        return;
-                    }
-
-                    selectedLatitude = Double.NaN;
-                    selectedLongitude = Double.NaN;
-
-                    showMessage(
-                            tvAddressError,
-                            e.getMessage() == null
-                                    ? "주소 좌표 조회에 실패했습니다."
-                                    : e.getMessage(),
-                            RED
-                    );
-
-                    updateNextButton();
-                });
-
-            } finally {
-
-                if (connection != null) {
-                    connection.disconnect();
-                }
-            }
-
-        }).start();
     }
 
     boolean hasValidGeo() {
@@ -1317,14 +1178,11 @@ public class SignupInputActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
-        super.onDestroy();
-
-        // 화면이 종료되면 진행 중인 주소 조회 결과 무효화
-        geocodeRequestId++;
-
         if (countDownTimer != null) {
             countDownTimer.cancel();
             countDownTimer = null;
         }
+
+        super.onDestroy();
     }
 }

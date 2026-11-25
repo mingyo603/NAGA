@@ -40,21 +40,24 @@
 
         oncomplete: function(data) {
 
-            // 도로명 주소 우선 사용
-            // 도로명이 없으면 지번 주소 사용
-            var address = data.roadAddress || data.jibunAddress;
+            // 도로명 주소만 사용
+            var address = data.roadAddress;
 
-            if (!address) {
-                alert("주소를 확인할 수 없습니다.");
+            // 도로명 주소가 없는 경우 선택 중단
+            if (!address || address.trim() === "") {
+                alert("도로명 주소를 선택해주세요.");
                 return;
             }
 
             // Android 앱으로 주소와 우편번호 전달
-            if (window.Android) {
+            if (window.Android &&
+                typeof window.Android.onAddressSelected === "function") {
+
                 window.Android.onAddressSelected(
                     data.zonecode,
                     address
                 );
+
             } else {
                 alert("앱과 연결되지 않았습니다.");
             }
