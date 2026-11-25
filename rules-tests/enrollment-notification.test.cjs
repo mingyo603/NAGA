@@ -1,0 +1,509 @@
+// 파트 C: 아이 등록·원 가입 신청 분리 + 가입 신청 알림(서버 생성) 테스트
+//
+// 실행 (Auth·Firestore·Functions 에뮬레이터가 켜진 상태에서, 이 파일만 단독으로):
+//   cd rules-tests
+//   node --test --test-concurrency=1 enrollment-notification.test.cjs
+//
+// 다른 테스트 파일은 시작할 때 Firestore를 비우므로 동시에 돌리면 데이터가 지워질 수 있다.
+// 이 파일은 Firestore를 비우지 않고 kg_noti / class_noti 같은 전용 ID만 쓴다.
+
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+
+const {
+  initializeTestEnvironment,
+  assertFails
+} = require("@firebase/rules-unit-testing");
+
+const {
+  doc,
+  setDoc,
+  getDoc,
+  getDocs,
+  collection,
+  query,
+  where,
+  Timestamp
+} = require("firebase/firestore");
+
+const PROJECT_ID = "demo-naga";
+
+const AUTH_URL =
+  "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1";
+
+const FUNCTIONS_URL =
+  "http://127.0.0.1:5001/demo-naga/asia-northeast3";
+
+const KG_ID = "kg_noti";
+const CLASS_ID = "class_noti";
+const INVITE_CODE = "246802";
+
+let testEnv;
+const accounts = {};
+
+let childId;
+
+async function createAccount(name, role, kgId = "") {
+  const response = await fetch(
+    `${AUTH_URL}/accounts:signUp?key=fake-api-key`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        email: `${name}_${Date.now()}@example.com`,
+        password: "TestPassword123!",
+        returnSecureToken: true
+      })
+    }
+  );
+
+  const result = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.ok(result.localId);
+  assert.ok(result.idToken);
+
+  accounts[name] = {
+    uid: result.localId,
+    token: result.idToken
+  };
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+
+    await setDoc(doc(db, `users/${result.localId}`), {
+      name: name,
+      role: role,
+      kg_id: kgId
+    });
+  });
+}
+
+async function callFunction(name, data, accountName) {
+  const headers = {
+    "Content-Type": "application/json"
+  };
+
+  if (accountName) {
+    headers.Authorization =
+      `Bearer ${accounts[accountName].token}`;
+  }
+
+  const response = await fetch(
+    `${FUNCTIONS_URL}/${name}`,
+    {
+      method: "POST",
+      headers: headers,
+      body: JSON.stringify({ data: data })
+    }
+  );
+
+  return {
+    status: response.status,
+    body: await response.json()
+  };
+}
+
+function assertError(result, status) {
+  assert.equal(
+    result.body.error?.status,
+    status,
+    JSON.stringify(result.body)
+  );
+}
+
+function assertOk(result) {
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+}
+
+async function readDocument(path) {
+  let result;
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const snapshot = await getDoc(doc(context.firestore(), path));
+
+    assert.ok(snapshot.exists(), `Document missing: ${path}`);
+
+    result = snapshot.data();
+  });
+
+  return result;
+}
+
+// 받는 사람의 알림 중 종류(ref_type)가 맞는 것만
+async function notifications(accountName, refType) {
+  let result = [];
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const snapshot = await getDocs(
+      collection(
+        context.firestore(),
+        `users/${accounts[accountName].uid}/notifications`
+      )
+    );
+
+    result = snapshot.docs
+      .map((item) => item.data())
+      .filter((item) => item.ref_type === refType);
+  });
+
+  return result;
+}
+
+async function childrenOf(accountName) {
+  let result = [];
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const snapshot = await getDocs(
+      query(
+        collection(context.firestore(), "children"),
+        where(
+          "guardian_ids",
+          "array-contains",
+          accounts[accountName].uid
+        )
+      )
+    );
+
+    result = snapshot.docs;
+  });
+
+  return result;
+}
+
+function newChild(overrides = {}) {
+  return {
+    name: "Noti Child",
+    birth_date: "2021-03-04",
+    gender: "M",
+    relation: "Mother",
+    request_id: "signup",
+    ...overrides
+  };
+}
+
+before(async () => {
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      host: "127.0.0.1",
+      port: 8080
+    }
+  });
+
+  await createAccount("noti_parent", "PARENT");
+  await createAccount("noti_other_parent", "PARENT");
+  await createAccount("noti_class_teacher", "TEACHER", KG_ID);
+  await createAccount("noti_other_teacher", "TEACHER", KG_ID);
+  await createAccount("noti_applicant", "TEACHER");
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+
+    await setDoc(doc(db, `kindergartens/${KG_ID}`), {
+      name: "Noti Kindergarten",
+      invite_code: INVITE_CODE,
+      invite_code_expires_at: Timestamp.fromMillis(
+        Date.now() + 3600000
+      )
+    });
+
+    await setDoc(
+      doc(db, `kindergartens/${KG_ID}/classes/${CLASS_ID}`),
+      {
+        name: "Noti Class",
+        teacher_id: accounts.noti_class_teacher.uid
+      }
+    );
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+// ── 아이 등록 (registerChild) ──
+
+test("N1. Unauthenticated child registration denied", async () => {
+  const result = await callFunction("registerChild", newChild());
+
+  assertError(result, "UNAUTHENTICATED");
+});
+
+test("N2. Teacher child registration denied", async () => {
+  const result = await callFunction(
+    "registerChild",
+    newChild(),
+    "noti_class_teacher"
+  );
+
+  assertError(result, "PERMISSION_DENIED");
+});
+
+test("N3. Invalid birth date denied", async () => {
+  const result = await callFunction(
+    "registerChild",
+    newChild({ birth_date: "2021-13-40" }),
+    "noti_parent"
+  );
+
+  assertError(result, "INVALID_ARGUMENT");
+});
+
+test("N4. Parent child registration creates not-enrolled child", async () => {
+  const result = await callFunction(
+    "registerChild",
+    newChild(),
+    "noti_parent"
+  );
+
+  assertOk(result);
+  assert.equal(result.body.result.status, 3);
+
+  childId = result.body.result.child_id;
+  assert.ok(childId);
+
+  const child = await readDocument(`children/${childId}`);
+  const uid = accounts.noti_parent.uid;
+
+  assert.equal(child.status, 3);
+  assert.equal(child.kg_id, null);
+  assert.equal(child.class_id, null);
+  assert.equal(child.name, "Noti Child");
+  assert.deepEqual(child.guardian_ids, [uid]);
+  assert.equal(child.guardians[uid].relation, "Mother");
+  assert.equal(child.guardians[uid].is_primary, true);
+});
+
+test("N5. Same request ID retry does not duplicate child", async () => {
+  const result = await callFunction(
+    "registerChild",
+    newChild(),
+    "noti_parent"
+  );
+
+  assertOk(result);
+  assert.equal(result.body.result.child_id, childId);
+  assert.equal((await childrenOf("noti_parent")).length, 1);
+});
+
+test("N6. Client direct child creation denied by rules", async () => {
+  const uid = accounts.noti_parent.uid;
+  const db = testEnv.authenticatedContext(uid).firestore();
+
+  await assertFails(
+    setDoc(doc(db, "children/direct_child"), {
+      name: "Direct",
+      status: 3,
+      kg_id: null,
+      class_id: null,
+      guardian_ids: [uid]
+    })
+  );
+});
+
+// ── 원 가입 신청 (requestEnrollment) + 반 담당 교사 알림 ──
+
+function enrollment(overrides = {}) {
+  return {
+    child_id: childId,
+    kg_id: KG_ID,
+    class_id: CLASS_ID,
+    invite_code: INVITE_CODE,
+    ...overrides
+  };
+}
+
+test("N7. Unauthenticated enrollment denied", async () => {
+  const result = await callFunction(
+    "requestEnrollment",
+    enrollment()
+  );
+
+  assertError(result, "UNAUTHENTICATED");
+});
+
+test("N8. Non-guardian enrollment denied", async () => {
+  const result = await callFunction(
+    "requestEnrollment",
+    enrollment(),
+    "noti_other_parent"
+  );
+
+  assertError(result, "PERMISSION_DENIED");
+});
+
+test("N9. Wrong invite code denied without notification", async () => {
+  const result = await callFunction(
+    "requestEnrollment",
+    enrollment({ invite_code: "999999" }),
+    "noti_parent"
+  );
+
+  assertError(result, "FAILED_PRECONDITION");
+
+  assert.equal(
+    (await notifications("noti_class_teacher", "CHILD")).length,
+    0
+  );
+});
+
+test("N10. Valid enrollment moves child to pending", async () => {
+  const result = await callFunction(
+    "requestEnrollment",
+    enrollment(),
+    "noti_parent"
+  );
+
+  assertOk(result);
+  assert.equal(result.body.result.status, 0);
+
+  const child = await readDocument(`children/${childId}`);
+
+  assert.equal(child.status, 0);
+  assert.equal(child.kg_id, KG_ID);
+  assert.equal(child.class_id, CLASS_ID);
+});
+
+test("N11. Class teacher receives one join request notification", async () => {
+  const list = await notifications("noti_class_teacher", "CHILD");
+
+  assert.equal(list.length, 1);
+  assert.equal(list[0].noti_type, "JOIN_REQUEST");
+  assert.equal(list[0].ref_id, childId);
+  assert.equal(list[0].is_read, false);
+  assert.ok(list[0].title);
+  assert.ok(list[0].created_at);
+
+  // 반 담당이 아닌 교사에게는 가지 않는다
+  assert.equal(
+    (await notifications("noti_other_teacher", "CHILD")).length,
+    0
+  );
+});
+
+test("N12. Duplicate enrollment denied and no duplicate notification", async () => {
+  const result = await callFunction(
+    "requestEnrollment",
+    enrollment(),
+    "noti_parent"
+  );
+
+  assertError(result, "ALREADY_EXISTS");
+
+  assert.equal(
+    (await notifications("noti_class_teacher", "CHILD")).length,
+    1
+  );
+});
+
+test("N13. Rejected child can re-apply and teacher is notified again", async () => {
+  const reject = await callFunction(
+    "decideChildEnrollment",
+    { child_id: childId, status: 2 },
+    "noti_class_teacher"
+  );
+
+  assertOk(reject);
+
+  const result = await callFunction(
+    "requestEnrollment",
+    enrollment(),
+    "noti_parent"
+  );
+
+  assertOk(result);
+
+  const child = await readDocument(`children/${childId}`);
+
+  assert.equal(child.status, 0);
+  assert.equal(child.decided_at, null);
+  assert.equal(child.decided_by, null);
+
+  assert.equal(
+    (await notifications("noti_class_teacher", "CHILD")).length,
+    2
+  );
+});
+
+test("N14. Legacy child enrollment also notifies class teacher", async () => {
+  const uid = accounts.noti_other_parent.uid;
+
+  const result = await callFunction(
+    "requestChildEnrollment",
+    {
+      kg_id: KG_ID,
+      class_id: CLASS_ID,
+      name: "Legacy Child",
+      birth_date: "2020-01-01",
+      gender: "F",
+      invite_code: INVITE_CODE,
+      guardian_ids: [uid],
+      guardians: {
+        [uid]: {
+          relation: "Father",
+          is_primary: true
+        }
+      }
+    },
+    "noti_other_parent"
+  );
+
+  assertOk(result);
+
+  const list = await notifications("noti_class_teacher", "CHILD");
+
+  assert.equal(list.length, 3);
+  assert.ok(
+    list.some((item) => item.ref_id === result.body.result.child_id)
+  );
+});
+
+// ── 교사 원 가입 신청 (requestTeacherEnrollment) + 원 교사 전원 알림 ──
+
+test("N15. Teacher enrollment notifies every teacher of the kindergarten", async () => {
+  const result = await callFunction(
+    "requestTeacherEnrollment",
+    { invite_code: INVITE_CODE },
+    "noti_applicant"
+  );
+
+  assertOk(result);
+
+  for (const name of ["noti_class_teacher", "noti_other_teacher"]) {
+    const list = await notifications(name, "TEACHER_REQUEST");
+
+    assert.equal(list.length, 1, name);
+    assert.equal(list[0].noti_type, "JOIN_REQUEST");
+    assert.equal(list[0].ref_id, accounts.noti_applicant.uid);
+    assert.equal(list[0].is_read, false);
+  }
+
+  // 신청자 본인에게는 가지 않는다
+  assert.equal(
+    (await notifications("noti_applicant", "TEACHER_REQUEST")).length,
+    0
+  );
+});
+
+test("N16. Duplicate teacher enrollment sends no extra notification", async () => {
+  const result = await callFunction(
+    "requestTeacherEnrollment",
+    { invite_code: INVITE_CODE },
+    "noti_applicant"
+  );
+
+  assertError(result, "ALREADY_EXISTS");
+
+  for (const name of ["noti_class_teacher", "noti_other_teacher"]) {
+    assert.equal(
+      (await notifications(name, "TEACHER_REQUEST")).length,
+      1,
+      name
+    );
+  }
+});
