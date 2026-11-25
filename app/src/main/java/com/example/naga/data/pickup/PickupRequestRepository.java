@@ -180,7 +180,9 @@ public class PickupRequestRepository {
                     if (child != null && child.guardian_ids != null) {
                         exclude.addAll(child.guardian_ids);
                     }
+                    // kg_id 조건은 보안 규칙(같은 기관만 조회)을 통과하는 데 필요
                     return db.collection(FirestorePaths.DAILY_PICKUPS)
+                            .whereEqualTo("kg_id", myPickup.kg_id)
                             .whereEqualTo("class_id", myPickup.class_id)
                             .whereEqualTo("pickup_date", myPickup.pickup_date)
                             .get();
@@ -651,11 +653,13 @@ public class PickupRequestRepository {
                         throw new FirebaseFirestoreException("이미 출발했거나 끝난 하원은 취소할 수 없어요",
                                 FirebaseFirestoreException.Code.FAILED_PRECONDITION);
                     }
-                    Child child = tx.get(db.collection(FirestorePaths.CHILDREN).document(p.child_id))
-                            .toObject(Child.class);
-
                     boolean accepted = p.request_status == PickupStatus.REQUEST_ACCEPTED;
                     boolean isHelper = accepted && myUid.equals(p.guardian_id);
+                    // 도우미는 남의 아이 문서를 읽을 수 없으니(보안 규칙), 되돌릴 담당자가 저장돼 있으면 읽지 않는다
+                    Child child = isHelper && p.original_guardian_id != null
+                            ? null
+                            : tx.get(db.collection(FirestorePaths.CHILDREN).document(p.child_id))
+                                    .toObject(Child.class);
                     boolean isGuardian = child != null && child.guardian_ids != null
                             && child.guardian_ids.contains(myUid);
                     if (!isHelper && !isGuardian) {

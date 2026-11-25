@@ -199,8 +199,10 @@ service cloud.firestore {
     // 사용자 정보
     match /users/{uid} {
 
+      // 같은 기관 사람: 대리 하원 근처 보호자 목록·목적지(집 좌표)에 필요 (Part B)
       allow get: if isOwner(uid)
-        || canReadTeacherApplicant(uid);
+        || canReadTeacherApplicant(uid)
+        || isMember(resource.data.get('kg_id', ''));
 
       allow list: if false;
 
@@ -386,18 +388,288 @@ service cloud.firestore {
       }
     }
 
+    // ───────── Part B: 하원·대리 하원 요청·위치 ─────────
+    // 상태 코드: status 10 대기 / 20 이동 중 / 30 인계 완료 / 40 귀가 완료 / 90 결석
+    //           request_status null 없음 / 10 요청 중 / 20 수락 / 80 취소 / 90 만료(서버)
+    //           targets.response 0 대기 / 1 수락 / 2 거절 / 3 마감
+
+    // 하원 문서 경로
+    function pickupPath(pickupId) {
+      return /databases/$(database)/documents/daily_pickups/$(pickupId);
+    }
+
+    // 요청 대상자 문서 경로
+    function targetPath(pickupId, uid) {
+      return /databases/$(database)/documents/daily_pickups/$(pickupId)/targets/$(uid);
+    }
+
+    // 하원 문서의 아이 정보
+    function pickupChild(pickupData) {
+      return get(childPath(pickupData.child_id)).data;
+    }
+
+    // 하원 문서에서 바뀐 필드가 keys 안에만 있는지
+    function onlyPickupKeys(keys) {
+      return request.resource.data.diff(resource.data)
+        .affectedKeys().hasOnly(keys);
+    }
+
+    // 요청 중 또는 수락 상태
+    function isRequestActive(data) {
+      return data.get('request_status', null) in [10, 20];
+    }
+
+    // 대리 하원(요청 수락)인지
+    function isProxy(data) {
+      return data.get('request_status', null) == 20;
+    }
+
+    // 요청 후 1시간이 지나지 않았는지 (지나면 수락 불가, 서버가 만료 처리)
+    function requestNotTimedOut(data) {
+      return data.get('requested_at', null) is timestamp
+        && request.time < data.requested_at + duration.value(1, 'h');
+    }
+
+    // 새 하원 문서: 아이 정보와 맞고, 대기 상태로만 생성
+    function validNewPickup(pickupId) {
+      let d = request.resource.data;
+      let child = get(childPath(d.child_id)).data;
+
+      return d.keys().hasOnly([
+          'child_id', 'kg_id', 'class_id', 'pickup_date',
+          'scheduled_time', 'status', 'guardian_id',
+          'request_status', 'request_message', 'requested_by',
+          'original_guardian_id', 'requested_at',
+          'dest_geo', 'dest_label',
+          'teacher_id', 'handed_at', 'arrived_home_at'
+        ])
+        && d.child_id is string
+        && pickupId == d.child_id + '_' + d.pickup_date.replace('-', '')
+        && child.get('status', 0) == 1
+        && d.kg_id == child.kg_id
+        && d.class_id == child.class_id
+        && d.status == 10
+        && d.guardian_id in child.guardian_ids
+        && d.get('request_status', null) == null
+        && d.get('requested_by', null) == null
+        && d.get('original_guardian_id', null) == null
+        && d.get('teacher_id', null) == null
+        && d.get('handed_at', null) == null
+        && d.get('arrived_home_at', null) == null;
+    }
+
+    // 일정 수정 (보호자): 대기·요청 없음일 때 시각·데려갈 보호자만
+    function canEditSchedule() {
+      return isGuardian(pickupChild(resource.data))
+        && resource.data.status == 10
+        && !isRequestActive(resource.data)
+        && onlyPickupKeys(['scheduled_time', 'guardian_id'])
+        && request.resource.data.guardian_id
+          in pickupChild(resource.data).guardian_ids;
+    }
+
+    // 결석 처리 (보호자): 대기·요청 없음일 때 10 → 90
+    function canMarkAbsent() {
+      return isGuardian(pickupChild(resource.data))
+        && resource.data.status == 10
+        && !isRequestActive(resource.data)
+        && request.resource.data.status == 90
+        && onlyPickupKeys(['status']);
+    }
+
+    // 인계 완료 (담당 교사): 10·20 → 30
+    function canHandOver() {
+      return isClassTeacher(resource.data.kg_id, resource.data.class_id)
+        && resource.data.status in [10, 20]
+        && request.resource.data.status == 30
+        && request.resource.data.teacher_id == request.auth.uid
+        && request.resource.data.handed_at == request.time
+        && onlyPickupKeys(['status', 'teacher_id', 'handed_at']);
+    }
+
+    // 하원 요청 시작 (보호자): 대기 상태, 수락된 요청이 없을 때 request_status 10
+    function canStartRequest() {
+      let d = request.resource.data;
+
+      return isGuardian(pickupChild(resource.data))
+        && resource.data.status == 10
+        && resource.data.get('request_status', null) != 20
+        && d.request_status == 10
+        && d.requested_by == request.auth.uid
+        && d.requested_at == request.time
+        && onlyPickupKeys([
+          'request_status', 'request_message', 'requested_by',
+          'requested_at', 'dest_geo', 'dest_label'
+        ]);
+    }
+
+    // 요청 수락 (대상자 본인): 내 응답이 대기일 때만, 데려갈 사람을 나로
+    function canAcceptRequest(pickupId) {
+      let d = request.resource.data;
+
+      return isSignedIn()
+        && resource.data.status == 10
+        && resource.data.get('request_status', null) == 10
+        && requestNotTimedOut(resource.data)
+        && exists(targetPath(pickupId, request.auth.uid))
+        && get(targetPath(pickupId, request.auth.uid)).data.response == 0
+        && getAfter(targetPath(pickupId, request.auth.uid)).data.response == 1
+        && d.request_status == 20
+        && d.guardian_id == request.auth.uid
+        && d.original_guardian_id == resource.data.guardian_id
+        && onlyPickupKeys([
+          'original_guardian_id', 'guardian_id', 'request_status'
+        ]);
+    }
+
+    // 요청 취소 (아이 보호자 또는 수락한 도우미): 대기 상태일 때 80
+    // 수락 후 취소하면 데려갈 사람을 아이 보호자로 되돌림
+    function canCancelRequest() {
+      let d = request.resource.data;
+      let child = pickupChild(resource.data);
+      let isHelper = isProxy(resource.data)
+        && resource.data.guardian_id == request.auth.uid;
+
+      return (isGuardian(child) || isHelper)
+        && resource.data.status == 10
+        && isRequestActive(resource.data)
+        && d.request_status == 80
+        && onlyPickupKeys(['request_status', 'guardian_id'])
+        && (
+          d.guardian_id == resource.data.guardian_id
+          || (isProxy(resource.data) && d.guardian_id in child.guardian_ids)
+        );
+    }
+
+    // 출발 (도우미): 대리 하원만 10 → 20
+    function canDepart() {
+      return isOwner(resource.data.guardian_id)
+        && isProxy(resource.data)
+        && resource.data.status == 10
+        && request.resource.data.status == 20
+        && onlyPickupKeys(['status']);
+    }
+
+    // 귀가 완료 (데려간 사람): 30 → 40
+    function canArriveHome() {
+      return isOwner(resource.data.guardian_id)
+        && resource.data.status == 30
+        && request.resource.data.status == 40
+        && request.resource.data.arrived_home_at == request.time
+        && onlyPickupKeys(['status', 'arrived_home_at']);
+    }
+
     // 하원 정보
     match /daily_pickups/{pickupId} {
-      allow read, write: if false;
 
+      // 같은 기관 사람(근처 보호자 찾기·교사 홈), 데려갈 사람, 아이 보호자
+      // 문서가 아직 없으면 "없음"만 알려 줌 (오늘 일정 만들기 전 확인)
+      allow read: if (isSignedIn() && resource == null)
+        || isMember(resource.data.kg_id)
+        || isOwner(resource.data.guardian_id)
+        || isGuardian(get(childPath(resource.data.child_id)).data);
+
+      allow create: if isSignedIn()
+        && validNewPickup(pickupId)
+        && isGuardian(get(childPath(request.resource.data.child_id)).data);
+
+      allow update: if canEditSchedule()
+        || canMarkAbsent()
+        || canHandOver()
+        || canStartRequest()
+        || canAcceptRequest(pickupId)
+        || canCancelRequest()
+        || canDepart()
+        || canArriveHome();
+
+      // 만료 처리는 Cloud Functions(관리자 권한)에서만
+      allow delete: if false;
+
+      // 하원 요청 대상자
       match /targets/{uid} {
-        allow read, write: if false;
+
+        // 본인, 아이 보호자, 같은 요청의 다른 대상자(수락 시 나머지를 마감 처리)
+        allow read: if isOwner(uid)
+          || isGuardian(pickupChild(get(pickupPath(pickupId)).data))
+          || exists(targetPath(pickupId, request.auth.uid));
+
+        // 요청 보내기 (보호자): 응답 대기로만, 나에게는 불가
+        allow create, update: if isGuardian(pickupChild(get(pickupPath(pickupId)).data))
+          && uid != request.auth.uid
+          && request.resource.data.user_id == uid
+          && request.resource.data.pickup_date
+            == get(pickupPath(pickupId)).data.pickup_date
+          && request.resource.data.response == 0
+          && request.resource.data.get('responded_at', null) == null
+          && getAfter(pickupPath(pickupId)).data.request_status == 10;
+
+        // 수락·거절 (대상자 본인): 대기 → 1 또는 2
+        allow update: if isOwner(uid)
+          && resource.data.response == 0
+          && request.resource.data.response in [1, 2]
+          && request.resource.data.responded_at == request.time
+          && request.resource.data.diff(resource.data)
+            .affectedKeys().hasOnly(['response', 'responded_at']);
+
+        // 다른 사람이 수락했거나 요청이 취소됨: 대기 → 3
+        allow update: if resource.data.response == 0
+          && request.resource.data.response == 3
+          && request.resource.data.responded_at == request.time
+          && request.resource.data.diff(resource.data)
+            .affectedKeys().hasOnly(['response', 'responded_at'])
+          && (
+            isGuardian(pickupChild(get(pickupPath(pickupId)).data))
+            || isOwner(get(pickupPath(pickupId)).data.guardian_id)
+            || isOwner(getAfter(pickupPath(pickupId)).data.guardian_id)
+          );
+
+        // 새 요청을 시작할 때 지난 요청의 대상자 정리 (보호자)
+        allow delete: if isGuardian(pickupChild(get(pickupPath(pickupId)).data));
       }
     }
 
-    // 하원 수락 중복 방지
+    // 오늘 날짜 yyyyMMdd (한국 시간)
+    function todayCompactKst() {
+      let t = request.time + duration.value(9, 'h');
+      return string(t.year())
+        + string(t.month() + 100)[1:3]
+        + string(t.day() + 100)[1:3];
+    }
+
+    // 대리 하원 도우미의 아이 정보 조회 (Part B)
+    // 오늘 이 아이를 맡은 도우미는 위치 공유 대상(보호자)·취소 시 되돌릴 보호자를 알아야 함
+    match /children/{childId} {
+      allow get: if isSignedIn()
+        && exists(pickupPath(childId + '_' + todayCompactKst()))
+        && get(pickupPath(childId + '_' + todayCompactKst()))
+          .data.get('request_status', null) == 20
+        && get(pickupPath(childId + '_' + todayCompactKst()))
+          .data.guardian_id == request.auth.uid;
+    }
+
+    // 받은 하원 요청 목록 (컬렉션 그룹 조회, 본인 것만)
+    match /{path=**}/targets/{uid} {
+      allow list: if isSignedIn()
+        && resource.data.user_id == request.auth.uid;
+    }
+
+    // 하원 수락 중복 방지: 문서 ID = {uid}_{yyyyMMdd}, 본인 것만
     match /helper_locks/{lockId} {
-      allow read, write: if false;
+
+      allow read: if isSignedIn()
+        && lockId.matches(request.auth.uid + '_[0-9]{8}');
+
+      allow create, update: if isSignedIn()
+        && lockId.matches(request.auth.uid + '_[0-9]{8}')
+        && request.resource.data.keys().hasOnly([
+          'user_id', 'pickup_id', 'pickup_date', 'updated_at'
+        ])
+        && request.resource.data.user_id == request.auth.uid
+        && request.resource.data.updated_at == request.time
+        && getAfter(pickupPath(request.resource.data.pickup_id))
+          .data.guardian_id == request.auth.uid;
+
+      allow delete: if false;
     }
 
     // 채팅방
@@ -422,9 +694,25 @@ service cloud.firestore {
     }
 
     // 실시간 위치
+    // 문서 ID = 데려가는 사람 UID. 볼 수 있는 사람 = 본인 + viewer_ids(아이 보호자·담당 교사)
+    // 아직 출발 전이라 문서가 없으면 "없음"만 알려 줌
     match /live_locations/{uid} {
-      allow read: if isOwner(uid);
-      allow write: if false;
+
+      allow read: if isOwner(uid)
+        || (isSignedIn() && resource == null)
+        || (isSignedIn() && request.auth.uid in resource.data.viewer_ids);
+
+      allow create, update: if isOwner(uid)
+        && request.resource.data.keys().hasOnly([
+          'geo', 'travel_mode', 'updated_at', 'eta_min',
+          'remaining_m', 'departed_at', 'viewer_ids'
+        ])
+        && request.resource.data.geo is latlng
+        && request.resource.data.viewer_ids is list
+        && request.resource.data.travel_mode in ['WALK', 'CAR'];
+
+      // 귀가 완료 시 본인만
+      allow delete: if isOwner(uid);
     }
 
     // 정의되지 않은 모든 접근 차단
