@@ -6,6 +6,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
+import androidx.appcompat.app.AlertDialog;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -55,6 +57,7 @@ public class HomeCalendarController {
         String timeText;
         String description;
         int type;
+        String requestId; // 실제 수락한 요청의 ID, 테스트 일정은 null
 
         ScheduleItem(
                 String dateKey,
@@ -426,12 +429,70 @@ public class HomeCalendarController {
                             : COLOR_YELLOW
             );
 
-            // 취소 버튼은 UI만 표시
-            // GitHub 확인 후 처리 로직 연결
+
+            // 일정 카드의 취소 버튼
+            TextView cancelButton = card.findViewById(
+                    R.id.btn_home_daily_cancel
+            );
+
+            if (item.requestId == null) {
+
+                // 고정 테스트 일정은 실제 요청이 아니므로 취소 버튼 숨김
+                cancelButton.setVisibility(View.GONE);
+
+            } else {
+
+                // 수락한 대리 하원 요청만 취소 가능
+                cancelButton.setVisibility(View.VISIBLE);
+
+                cancelButton.setOnClickListener(v ->
+                        showCancelConfirmation(item.requestId)
+                );
+            }
+
 
             dailyCardsContainer.addView(card);
         }
     }
+
+    // 대리 하원 일정 취소 확인창
+    private void showCancelConfirmation(String requestId) {
+
+        new AlertDialog.Builder(activity)
+                .setTitle("대리 하원 취소")
+                .setMessage("수락한 대리 하원 일정을 취소하시겠습니까?")
+                .setNegativeButton("돌아가기", (dialog, which) -> {
+                    dialog.dismiss();
+                })
+                .setPositiveButton("취소하기", (dialog, which) -> {
+
+                    boolean canceled =
+                            ReceivedRequestStore.cancelAcceptedRequest(
+                                    requestId
+                            );
+
+                    if (canceled) {
+
+                        Toast.makeText(
+                                activity,
+                                "대리 하원 일정이 취소되었습니다. (테스트)",
+                                Toast.LENGTH_SHORT
+                        ).show();
+
+                        refreshSchedules();
+
+                    } else {
+
+                        Toast.makeText(
+                                activity,
+                                "현재 취소할 수 없는 요청입니다.",
+                                Toast.LENGTH_SHORT
+                        ).show();
+                    }
+                })
+                .show();
+    }
+
 
     // 일정이 없을 때 안내 문구
     private void showEmptyMessage(String message) {
@@ -584,7 +645,8 @@ public class HomeCalendarController {
                 continue;
             }
 
-            schedules.add(new ScheduleItem(
+
+            ScheduleItem acceptedSchedule = new ScheduleItem(
                     request.pickupDateKey,
                     timeFormat.format(
                             new Date(request.pickupTimeMillis)
@@ -592,7 +654,13 @@ public class HomeCalendarController {
                     "도움 · " + request.childName
                             + " (" + request.guardianName + " 요청)",
                     TYPE_HELPING
-            ));
+            );
+
+            // 해당 일정이 어떤 수락 요청인지 구별
+            acceptedSchedule.requestId = request.id;
+
+            schedules.add(acceptedSchedule);
+
         }
 
         return schedules;

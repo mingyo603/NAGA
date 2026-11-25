@@ -26,7 +26,7 @@
             android:textStyle="bold"
             android:textColor="#252525" />
 
-        <!-- 취소 기능은 추후 백엔드 확인 후 연결 -->
+        <!-- 수락한 대리 하원 일정의 취소 버튼 -->
         <TextView
             android:id="@+id/btn_home_daily_cancel"
             android:layout_width="46dp"
@@ -36,8 +36,8 @@
             android:textSize="11sp"
             android:textColor="#F05B68"
             android:background="@drawable/bg_home_daily_cancel"
-            android:clickable="false"
-            android:focusable="false" />
+            android:clickable="true"
+            android:focusable="true" />
 
     </LinearLayout>
 

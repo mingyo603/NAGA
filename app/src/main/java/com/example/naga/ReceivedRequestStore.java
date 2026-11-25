@@ -213,5 +213,68 @@ public class ReceivedRequestStore {
                 ChatDemoStore.createRoomForAcceptedRequest(selected);
 
         return true;
+
     }
-}
+
+        // 로컬 테스트용: 수락한 대리 하원 요청 취소
+        public static synchronized boolean cancelAcceptedRequest(
+                String requestId
+        ) {
+
+            initializeTestData();
+
+            if (requestId == null) {
+                return false;
+            }
+
+            for (ReceivedRequest request : allRequests) {
+
+                if (!requestId.equals(request.id)) {
+                    continue;
+                }
+
+                // 수락된 요청인지 확인
+                if (request.requestStatus
+                        != DemoScenarioData.REQUEST_ACCEPTED) {
+                    return false;
+                }
+
+                // 하원 출발 전인지 확인
+                if (request.pickupStatus
+                        != DemoScenarioData.PICKUP_WAITING) {
+                    return false;
+                }
+
+                // 현재 사용자가 맡은 요청인지 확인
+                if (!DemoScenarioData.CURRENT_USER_UID.equals(
+                        request.guardianUid)) {
+                    return false;
+                }
+
+                // 원래 보호자가 있는지 확인
+                if (request.originalGuardianUid == null) {
+                    return false;
+                }
+
+                // 이미 하원 예정 시간이 지났으면 취소 불가
+                if (request.pickupTimeMillis
+                        <= System.currentTimeMillis()) {
+                    return false;
+                }
+
+                // 요청 취소 상태로 변경
+                request.requestStatus =
+                        DemoScenarioData.REQUEST_CANCELED;
+
+                // 원래 보호자로 복원
+                request.guardianUid =
+                        request.originalGuardianUid;
+
+                return true;
+            }
+
+            return false;
+        }
+
+    }
+

@@ -70,6 +70,32 @@ public class MainActivity extends AppCompatActivity {
                         if (homeCalendarController != null) {
                             homeCalendarController.refreshSchedules();
                         }
+
+                        // 수락 후 생성된 채팅방으로 바로 이동
+                        if (request.chatRoomId != null
+                                && !request.chatRoomId.isEmpty()) {
+
+                            Intent intent = new Intent(
+                                    MainActivity.this,
+                                    ChatRoomActivity.class
+                            );
+
+                            intent.putExtra(
+                                    ChatRoomActivity.EXTRA_ROOM_ID,
+                                    request.chatRoomId
+                            );
+
+                            startActivity(intent);
+
+                        } else {
+
+                            Toast.makeText(
+                                    this,
+                                    "채팅방을 열지 못했습니다.",
+                                    Toast.LENGTH_SHORT
+                            ).show();
+                        }
+
                     }
                 });
 
