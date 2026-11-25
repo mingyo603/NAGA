@@ -134,6 +134,11 @@ service cloud.firestore {
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
         && request.resource.data.name.size() <= 100
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['birth_date'])
+          || (request.resource.data.birth_date is string
+            && request.resource.data.birth_date.matches('[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])')))
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['gender'])
+          || request.resource.data.gender in ['M', 'F', null])
         && validMainPhotoChange(childId);
     }
 
@@ -196,6 +201,94 @@ service cloud.firestore {
         && get(teacherRequestPath(kgId, uid)).data.status == 0;
     }
 
+    function privatePath(uid) {
+      return /databases/$(database)/documents/users/$(uid)/private/info;
+    }
+
+    function validName(value) {
+      return value is string && value.size() <= 100
+        && value.matches('.*[^ ].*');
+    }
+
+    function validPhone(phone) {
+      let verified = request.auth.token.get('phone_number', '');
+      return verified is string && phone is string
+        && ((verified.matches('[+]8210[0-9]{8}')
+          && verified == phone.replace('^0', '+82')
+          && phone.matches('010[0-9]{8}'))
+        || (!verified.matches('[+]82.*')
+          && phone.matches('[1-9][0-9]{7,14}')
+          && verified == '+' + phone));
+    }
+
+    function validConsent(value) {
+      return value is map
+        && value.keys().hasOnly(['agreed', 'responded_at', 'terms_version'])
+        && value.agreed == true
+        && value.responded_at is timestamp
+        && value.terms_version is string
+        && value.terms_version.size() > 0
+        && value.terms_version.size() <= 100;
+    }
+
+    function validConsents(data) {
+      return data is map
+        && data.keys().hasAll(['TERMS', 'PRIVACY', 'LOCATION', 'AGE_14'])
+        && data.keys().hasOnly(['TERMS', 'PRIVACY', 'LOCATION', 'AGE_14'])
+        && validConsent(data.TERMS)
+        && validConsent(data.PRIVACY)
+        && validConsent(data.LOCATION)
+        && validConsent(data.AGE_14);
+    }
+
+    function validPrivateRegistration(data) {
+      return data.keys().hasOnly([
+          'phone', 'email', 'consents', 'addresses', 'notification_settings'
+        ])
+        && validPhone(data.phone)
+        && data.email is string && data.email != ''
+        && data.email == request.auth.token.get('email', '')
+        && validConsents(data.consents)
+        && data.addresses is map && data.addresses.size() > 0
+        && (data.get('notification_settings', null) == null
+          || data.notification_settings is map);
+    }
+
+    function validUserRegistration(data) {
+      return data.keys().hasOnly([
+          'role', 'name', 'kg_id', 'accepts_requests',
+          'home_geo', 'profile_img', 'hof_public'
+        ])
+        && data.role in ['PARENT', 'TEACHER']
+        && hasNoKindergarten(data)
+        && validName(data.name)
+        && data.accepts_requests is bool
+        && data.home_geo is latlng
+        && (data.get('profile_img', null) == null || data.profile_img is string)
+        && (data.get('hof_public', null) == null || data.hof_public is bool);
+    }
+
+    function validUserUpdate() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let data = request.resource.data;
+      return changed.hasOnly(['name', 'profile_img', 'home_geo', 'accepts_requests'])
+        && (!changed.hasAny(['name']) || validName(data.name))
+        && (!changed.hasAny(['profile_img']) || data.get('profile_img', null) == null || data.profile_img is string)
+        && (!changed.hasAny(['home_geo']) || data.home_geo is latlng)
+        && (!changed.hasAny(['accepts_requests']) || data.accepts_requests is bool);
+    }
+
+    function validPrivateUpdate() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let data = request.resource.data;
+      return changed.hasOnly(['phone', 'addresses', 'address', 'notification_settings', 'device_tokens'])
+        && (!changed.hasAny(['phone']) || validPhone(data.phone))
+        && (!changed.hasAny(['addresses']) || (data.addresses is map && data.addresses.size() > 0))
+        && (!changed.hasAny(['address']) || !data.keys().hasAny(['address']))
+        && (!changed.hasAny(['notification_settings']) || data.notification_settings is map)
+        && (!changed.hasAny(['device_tokens']) || !data.keys().hasAny(['device_tokens']) || data.device_tokens is list);
+    }
+
     // 사용자 정보
     match /users/{uid} {
 
@@ -205,21 +298,12 @@ service cloud.firestore {
       allow list: if false;
 
       allow create: if isOwner(uid)
-        && request.resource.data.role in [
-          'PARENT',
-          'TEACHER'
-        ]
-        && hasNoKindergarten(request.resource.data);
+        && validUserRegistration(request.resource.data)
+        && validPrivateRegistration(getAfter(privatePath(uid)).data);
 
       allow update: if (
         isOwner(uid)
-        && request.resource.data.diff(resource.data)
-          .affectedKeys().hasOnly([
-            'name',
-            'profile_img',
-            'home_geo',
-            'accepts_requests'
-          ])
+        && validUserUpdate()
       )
       || canApproveTeacherMembership(uid);
 
@@ -227,7 +311,11 @@ service cloud.firestore {
 
       // 개인정보
       match /private/info {
-        allow read, create, update: if isOwner(uid);
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid)
+          && validPrivateRegistration(request.resource.data)
+          && validUserRegistration(getAfter(userPath(uid)).data);
+        allow update: if isOwner(uid) && validPrivateUpdate();
         allow delete: if false;
       }
 

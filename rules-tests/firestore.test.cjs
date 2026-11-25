@@ -348,15 +348,31 @@ test("03. Other profile read denied", async () => {
   );
 });
 
-test("04. Valid registration allowed", async () => {
-  await assertSucceeds(
-    createAs("new_user", "users/new_user", {
-      name: "New Parent",
-      role: "PARENT",
-      kg_id: "",
-      accepts_requests: false
-    })
+function registrationBatch(uid, claims, userChanges = {}, privateChanges = {}) {
+  const db = testEnv.authenticatedContext(uid, claims).firestore();
+  const batch = writeBatch(db);
+  const geo = new GeoPoint(37.59, 127.02);
+  const consents = Object.fromEntries(
+    ["TERMS", "PRIVACY", "LOCATION", "AGE_14"].map(key => [key, {
+      agreed: true, responded_at: Timestamp.now(), terms_version: "v1"
+    }])
   );
+  batch.set(doc(db, `users/${uid}`), {
+    name: "New Parent", role: "PARENT", kg_id: "", accepts_requests: false,
+    home_geo: geo, profile_img: null, hof_public: null, ...userChanges
+  });
+  batch.set(doc(db, `users/${uid}/private/info`), {
+    phone: "01012345678", email: "new@example.com", consents,
+    addresses: { home: { nickname: "Home", road_address: "Test Address", geo, is_primary: true } },
+    notification_settings: {}, ...privateChanges
+  });
+  return batch.commit();
+}
+
+const verifiedClaims = { email: "new@example.com", phone_number: "+821012345678" };
+
+test("04. Valid registration allowed", async () => {
+  await assertSucceeds(registrationBatch("new_user", verifiedClaims));
 });
 
 test("05. Unauthorized kindergarten assignment denied", async () => {
@@ -974,4 +990,58 @@ test("110. Teacher class creation without teacher id denied", async () => {
       }
     )
   );
+});
+
+// Additional registration and profile security tests
+const registrationCases = [
+  ["148. Missing verified phone denied", { email: "new@example.com" }, {}, {}],
+  ["149. Different phone denied", verifiedClaims, {}, { phone: "01087654321" }],
+  ["150. Different email denied", verifiedClaims, {}, { email: "other@example.com" }],
+  ["151. Missing consents denied", verifiedClaims, {}, { consents: {} }],
+  ["152. Invalid role denied", verifiedClaims, { role: "ADMIN" }, {}],
+  ["153. Extra user field denied", verifiedClaims, { admin: true }, {}],
+  ["154. Invalid name type denied", verifiedClaims, { name: 123 }, {}],
+  ["155. Invalid accepts_requests denied", verifiedClaims, { accepts_requests: "yes" }, {}],
+  ["156. Membership injection denied", verifiedClaims, { kg_id: "kg_a" }, {}],
+  ["157. Missing initial address denied", verifiedClaims, {}, { addresses: {} }],
+];
+for (const [name, claims, userChanges, privateChanges] of registrationCases) {
+  test(name, async () => {
+    await assertFails(registrationBatch(`registration_${name.slice(0,3)}`, claims, userChanges, privateChanges));
+  });
+}
+test("158. Standalone user creation denied", async () => {
+  const db = testEnv.authenticatedContext("standalone_user", verifiedClaims).firestore();
+  await assertFails(setDoc(doc(db, "users/standalone_user"), {
+    name: "Test", role: "PARENT", kg_id: "", accepts_requests: false,
+    home_geo: new GeoPoint(37.59, 127.02)
+  }));
+});
+test("159. Invalid profile name denied", async () => {
+  await assertFails(updateAs("test_user", "users/test_user", { name: 42 }));
+});
+test("160. Invalid profile coordinate denied", async () => {
+  await assertFails(updateAs("test_user", "users/test_user", { home_geo: "invalid" }));
+});
+test("161. Invalid accepts_requests update denied", async () => {
+  await assertFails(updateAs("test_user", "users/test_user", { accepts_requests: 1 }));
+});
+test("162. Arbitrary private phone update denied", async () => {
+  await assertFails(updateAs("test_user", "users/test_user/private/info", { phone: "01012345678" }));
+});
+test("163. Private email modification denied", async () => {
+  await assertFails(updateAs("test_user", "users/test_user/private/info", { email: "other@example.com" }));
+});
+test("164. Valid verified phone update allowed", async () => {
+  const db = testEnv.authenticatedContext("test_user", verifiedClaims).firestore();
+  await assertSucceeds(updateDoc(doc(db, "users/test_user/private/info"), { phone: "01012345678" }));
+});
+test("165. Invalid child date format denied", async () => {
+  await assertFails(updateAs("parent_a", "children/child_a", { birth_date: "2020-99-99" }));
+});
+test("166. Invalid child gender denied", async () => {
+  await assertFails(updateAs("parent_a", "children/child_a", { gender: "invalid" }));
+});
+test("167. Overseas verified phone registration allowed", async () => {
+  await assertSucceeds(registrationBatch("overseas_user", { ...verifiedClaims, phone_number: "+16505553434" }, {}, { phone: "16505553434" }));
 });
