@@ -1,4 +1,4 @@
-﻿const { test, before, after } = require("node:test");
+const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 
 const {
@@ -106,7 +106,7 @@ function childData(accountName, overrides = {}) {
     name: "Test Child",
     birth_date: "2020-01-01",
     gender: "F",
-    invite_code: "123456",
+    invite_code: "AB12C3",
     guardian_ids: [uid],
     guardians: {
       [uid]: {
@@ -161,7 +161,7 @@ before(async () => {
 
     await setDoc(doc(db, "kindergartens/kg_a"), {
       name: "Kindergarten A",
-      invite_code: "123456",
+      invite_code: "AB12C3",
       invite_code_expires_at: Timestamp.fromMillis(
         Date.now() + 3600000
       )

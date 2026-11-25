@@ -241,7 +241,7 @@ service cloud.firestore {
         && validConsent(data.AGE_14);
     }
 
-    function validPrivateRegistration(data) {
+    function validPrivateRegistration(data, userData) {
       return data.keys().hasOnly([
           'phone', 'email', 'consents', 'addresses', 'notification_settings'
         ])
@@ -249,7 +249,13 @@ service cloud.firestore {
         && data.email is string && data.email != ''
         && data.email == request.auth.token.get('email', '')
         && validConsents(data.consents)
-        && data.addresses is map && data.addresses.size() > 0
+        && ((data.get('addresses', null) is map
+            && data.addresses.size() > 0
+            && userData.get('home_geo', null) is latlng)
+          || (userData.role == 'TEACHER'
+            && userData.get('home_geo', null) == null
+            && (data.get('addresses', null) == null
+              || (data.addresses is map && data.addresses.size() == 0))))
         && (data.get('notification_settings', null) == null
           || data.notification_settings is map);
     }
@@ -263,7 +269,8 @@ service cloud.firestore {
         && hasNoKindergarten(data)
         && validName(data.name)
         && data.accepts_requests is bool
-        && data.home_geo is latlng
+        && (data.get('home_geo', null) is latlng
+          || (data.role == 'TEACHER' && data.get('home_geo', null) == null))
         && (data.get('profile_img', null) == null || data.profile_img is string)
         && (data.get('hof_public', null) == null || data.hof_public is bool);
     }
@@ -299,7 +306,7 @@ service cloud.firestore {
 
       allow create: if isOwner(uid)
         && validUserRegistration(request.resource.data)
-        && validPrivateRegistration(getAfter(privatePath(uid)).data);
+        && validPrivateRegistration(getAfter(privatePath(uid)).data, request.resource.data);
 
       allow update: if (
         isOwner(uid)
@@ -313,7 +320,7 @@ service cloud.firestore {
       match /private/info {
         allow read: if isOwner(uid);
         allow create: if isOwner(uid)
-          && validPrivateRegistration(request.resource.data)
+          && validPrivateRegistration(request.resource.data, getAfter(userPath(uid)).data)
           && validUserRegistration(getAfter(userPath(uid)).data);
         allow update: if isOwner(uid) && validPrivateUpdate();
         allow delete: if false;

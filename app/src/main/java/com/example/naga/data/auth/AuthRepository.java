@@ -929,7 +929,7 @@ public class AuthRepository {
         }
     }
 
-    // 신규 회원가입 시 첫 주소를 필수로 받고 대표 주소 좌표를 동기화
+    // 보호자는 첫 주소 필수, 교사는 주소 생략 가능. 주소가 있으면 대표 좌표 동기화
     private void syncPrimaryAddress(User user, UserPrivate userPrivate) {
         if (user == null || userPrivate == null) {
             throw new IllegalArgumentException("사용자 정보가 필요합니다.");
@@ -937,6 +937,10 @@ public class AuthRepository {
 
         Map<String, UserPrivate.Address> addresses = userPrivate.addresses;
         if (addresses == null || addresses.isEmpty()) {
+            if (UserRole.TEACHER.name().equals(user.role)) {
+                user.home_geo = null;
+                return;
+            }
             throw new IllegalArgumentException("최초 주소를 입력해주세요.");
         }
 
