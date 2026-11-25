@@ -32,11 +32,18 @@ public class ChildRepository {
     private final FirebaseFunctions functions;
 
     public ChildRepository() {
-        firebaseAuth = FirebaseAuth.getInstance();
-        db = FirebaseFirestore.getInstance();
-        functions = FirebaseFunctions.getInstance(
-                "asia-northeast3"
-        );
+        this(FirebaseAuth.getInstance(),
+                FirebaseFirestore.getInstance(),
+                FirebaseFunctions.getInstance("asia-northeast3"));
+    }
+
+    // 테스트에서는 별도 FirebaseApp에 연결된 에뮬레이터 인스턴스를 주입한다.
+    public ChildRepository(FirebaseAuth firebaseAuth,
+                           FirebaseFirestore db,
+                           FirebaseFunctions functions) {
+        this.firebaseAuth = firebaseAuth;
+        this.db = db;
+        this.functions = functions;
     }
 
     // Firestore 아이 컬렉션
