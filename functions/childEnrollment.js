@@ -135,7 +135,8 @@ function verifyInviteCode(kindergarten, code) {
     );
   }
 
-  if (kindergarten.invite_code !== code ||
+  if (!kindergarten ||
+      kindergarten.invite_code !== code ||
       !(kindergarten.invite_code_expires_at instanceof Timestamp) ||
       kindergarten.invite_code_expires_at.toMillis() <= Date.now()) {
 
@@ -185,6 +186,26 @@ async function limitAttempts(db, uid) {
   }
 }
 
+// 보호자 계정 및 기존 소속 확인
+function validateParent(user, kgId) {
+  if (!user || user.role !== "PARENT") {
+    throw new HttpsError(
+      "permission-denied",
+      "보호자 계정만 가입을 신청할 수 있습니다."
+    );
+  }
+
+  if (user.kg_id != null &&
+      user.kg_id !== "" &&
+      user.kg_id !== kgId) {
+
+    throw new HttpsError(
+      "failed-precondition",
+      "이미 다른 원에 소속되어 있습니다."
+    );
+  }
+}
+
 // 보호자의 원생 가입 신청
 exports.requestChildEnrollment = onCall(
   async (request) => {
@@ -209,47 +230,78 @@ exports.requestChildEnrollment = onCall(
 
     const childRef = db.collection("children").doc();
 
-    if (data.invite_code != null) {
+    // 기관 및 반 정보를 조회하기 전에
+    // 보호자 역할과 기존 소속을 확인한다.
+    const initialUser = (await userRef.get()).data();
+
+    validateParent(initialUser, data.kg_id);
+
+    const needsInvite =
+      initialUser.kg_id !== data.kg_id;
+
+    // 미소속 보호자는 코드 누락 및 잘못된 형식의
+    // 요청도 횟수 제한에 포함한다.
+    const countedAttempt =
+      needsInvite || data.invite_code != null;
+
+    if (countedAttempt) {
       await limitAttempts(db, uid);
+    }
+
+    if (needsInvite &&
+        (typeof data.invite_code !== "string" ||
+         !/^[0-9]{6}$/.test(data.invite_code))) {
+
+      throw new HttpsError(
+        "invalid-argument",
+        "6자리 초대코드가 필요합니다."
+      );
     }
 
     await db.runTransaction(async (tx) => {
       const userSnapshot = await tx.get(userRef);
-      const kgSnapshot = await tx.get(kgRef);
-      const classSnapshot = await tx.get(classRef);
-
       const user = userSnapshot.data();
-      const kindergarten = kgSnapshot.data();
 
-      if (!user || user.role !== "PARENT") {
-        throw new HttpsError(
-          "permission-denied",
-          "보호자 계정만 가입을 신청할 수 있습니다."
-        );
-      }
+      // 트랜잭션 내부에서 권한과 소속을 재확인한다.
+      validateParent(user, data.kg_id);
 
-      if (user.kg_id != null &&
-          user.kg_id !== "" &&
-          user.kg_id !== data.kg_id) {
+      // 소속 변경 경쟁 상황에서 횟수 제한을
+      // 거치지 않은 가입 요청은 차단한다.
+      if (user.kg_id !== data.kg_id &&
+          !countedAttempt) {
 
         throw new HttpsError(
           "failed-precondition",
-          "이미 다른 원에 소속되어 있습니다."
+          "소속 정보가 변경되었습니다. 다시 시도해주세요."
         );
       }
 
-      if (!kindergarten || !classSnapshot.exists) {
+      const kgSnapshot = await tx.get(kgRef);
+      const kindergarten = kgSnapshot.data();
+
+      // 미소속 보호자는 기관 존재 여부를 반환하기 전에
+      // 초대코드부터 확인한다.
+      if (user.kg_id !== data.kg_id) {
+        verifyInviteCode(
+          kindergarten,
+          data.invite_code
+        );
+      }
+
+      if (!kindergarten) {
         throw new HttpsError(
           "not-found",
           "기관 또는 반 정보를 찾을 수 없습니다."
         );
       }
 
-      // 미소속 보호자는 반드시 유효한 초대코드를 제출한다.
-      if (user.kg_id !== data.kg_id) {
-        verifyInviteCode(
-          kindergarten,
-          data.invite_code
+      // 초대코드 검증을 통과한 경우에만 반 조회
+      const classSnapshot = await tx.get(classRef);
+
+      if (!classSnapshot.exists) {
+        throw new HttpsError(
+          "not-found",
+          "기관 또는 반 정보를 찾을 수 없습니다."
         );
       }
 
