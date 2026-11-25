@@ -1,0 +1,276 @@
+package com.example.naga;
+
+import static com.example.naga.PartCTestUtils.await;
+import static com.example.naga.PartCTestUtils.awaitFailure;
+import static com.example.naga.PartCTestUtils.testId;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+
+import com.example.naga.data.chat.ChatRepository;
+import com.example.naga.data.common.FirestorePaths;
+import com.example.naga.data.common.model.ChildStatus;
+import com.example.naga.data.common.model.DailyPickup;
+import com.example.naga.data.common.model.PickupStatus;
+import com.example.naga.data.common.model.PickupTarget;
+import com.example.naga.data.common.model.TravelMode;
+import com.example.naga.data.common.repository.HelperStatsRecorder;
+import com.example.naga.data.common.repository.NotificationSender;
+import com.example.naga.data.location.LocationRepository;
+import com.example.naga.data.location.Route;
+import com.example.naga.data.location.RouteFinder;
+import com.example.naga.data.pickup.PickupRepository;
+import com.example.naga.data.pickup.PickupRequestRepository;
+import com.google.android.gms.tasks.Tasks;
+import com.google.firebase.firestore.DocumentReference;
+import com.google.firebase.firestore.DocumentSnapshot;
+import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.GeoPoint;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * 파트 B 통합 테스트: 대리 하원 흐름 (실제 Firestore, 가짜 UID 사용)
+ * 알림·Tmap·명예의 전당은 가짜로 바꿔 끼운다. 채팅방은 실제로 만들고 끝나면 지운다.
+ */
+@RunWith(AndroidJUnit4.class)
+public class PickupFlowInstrumentedTest {
+
+    private static final GeoPoint KG_GEO = new GeoPoint(37.5665, 126.9780);
+    private static final GeoPoint MOM_HOME = new GeoPoint(37.5700, 126.9820);
+    private static final GeoPoint HELPER_HOME = new GeoPoint(37.5680, 126.9800);
+    private static final GeoPoint MOM2_HOME = new GeoPoint(37.5650, 126.9760);
+
+    private FirebaseFirestore db;
+    private PickupRepository pickupRepo;
+    private PickupRequestRepository requestRepo;
+    private LocationRepository locationRepo;
+    private final AtomicInteger helpCount = new AtomicInteger();
+
+    private String kgId, classId, teacher, mom, helper, mom2;
+    private String childA, childB, childC;     // A: 엄마 아이, B: 도우미 자기 아이, C: 엄마2 아이
+    private final List<DocumentReference> created = new ArrayList<>();
+
+    @Before
+    public void setUp() throws Exception {
+        db = FirebaseFirestore.getInstance();
+
+        NotificationSender fakeSender = (toUid, type, title, body, refType, refId) -> Tasks.forResult(null);
+        // 가짜 Tmap: 항상 300초(5분), 1200m
+        RouteFinder fakeRoutes = (from, to, mode) ->
+                Tasks.forResult(new Route(300, 1200, Collections.emptyList()));
+        HelperStatsRecorder fakeStats = (kg, uid) -> {
+            helpCount.incrementAndGet();
+            return Tasks.forResult(null);
+        };
+
+        pickupRepo = new PickupRepository(db, fakeSender);
+        requestRepo = new PickupRequestRepository(db, fakeSender, new ChatRepository(db, fakeSender), fakeRoutes);
+        locationRepo = new LocationRepository(db, fakeStats, fakeRoutes);
+
+        kgId = testId("kg");
+        classId = testId("class");
+        teacher = testId("teacher");
+        mom = testId("mom");
+        helper = testId("helper");
+        mom2 = testId("mom2");
+        childA = testId("childA");
+        childB = testId("childB");
+        childC = testId("childC");
+
+        // 반 (담당 교사)
+        put(db.collection(FirestorePaths.KINDERGARTENS).document(kgId)
+                        .collection(FirestorePaths.CLASSES).document(classId),
+                map("teacher_id", teacher, "name", "테스트반"));
+        // 사용자
+        put(userRef(teacher), user("TEACHER", "테스트 교사", null, false));
+        put(userRef(mom), user("PARENT", "요청 엄마", MOM_HOME, true));
+        put(userRef(helper), user("PARENT", "도우미", HELPER_HOME, true));
+        put(userRef(mom2), user("PARENT", "요청 엄마2", MOM2_HOME, true));
+        // 아이 (가입 승인 상태, 1집 1아이)
+        put(childRef(childA), child("아이A", mom));
+        put(childRef(childB), child("아이B", helper));
+        put(childRef(childC), child("아이C", mom2));
+    }
+
+    @After
+    public void tearDown() throws Exception {
+        String today = PickupRepository.todayCompact();
+        for (String childId : new String[]{childA, childB, childC}) {
+            DocumentReference p = pickupRef(FirestorePaths.pickupId(childId, today));
+            PartCTestUtils.deleteAll(db, p.collection(FirestorePaths.TARGETS));
+            await(p.delete());
+        }
+        await(locRef().delete());
+        await(db.collection("helper_locks").document(helper + "_" + today).delete());
+        for (String other : new String[]{mom, mom2}) {
+            String roomId = FirestorePaths.chatRoomId(helper, other);
+            PartCTestUtils.deleteAll(db, FirestorePaths.messages(db, roomId));
+            await(FirestorePaths.chatRoom(db, roomId).delete());
+        }
+        for (DocumentReference ref : created) {
+            await(ref.delete());
+        }
+    }
+
+    // ── ① 대리 하원 한 바퀴 ─────────────────────────────
+
+    @Test
+    public void proxyPickup_fullFlow() throws Exception {
+        // 1. 오늘 하원 생성 (엄마 아이 + 도우미 자기 아이)
+        DailyPickup pA = await(pickupRepo.ensureTodayPickup(childA));
+        await(pickupRepo.ensureTodayPickup(childB));
+
+        // 2. 근처 보호자: 도우미가 나오고, 가짜 Tmap 시간(5분)이 채워진다
+        PickupRequestRepository.NearbyGuardian cand =
+                find(await(requestRepo.findNearbyGuardians(pA, mom, MOM_HOME)), helper);
+        assertNotNull("도우미가 근처 보호자 목록에 있어야 해요", cand);
+        assertEquals(Integer.valueOf(5), cand.walk_min);
+        assertEquals(Integer.valueOf(5), cand.drive_min);
+
+        // 3. 요청 보내기
+        await(requestRepo.sendRequest(pA.pickup_id, mom, "테스트 요청", cand));
+        DailyPickup afterSend = read(pA.pickup_id);
+        assertEquals(Integer.valueOf(PickupStatus.REQUEST_PENDING), afterSend.request_status);
+        assertEquals(mom, afterSend.requested_by);
+        assertNotNull(afterSend.requested_at);
+
+        // 4. 수락: 담당이 도우미로 바뀌고, 원래 담당(엄마)이 저장된다
+        await(requestRepo.acceptRequest(pA.pickup_id, helper));
+        DailyPickup afterAccept = read(pA.pickup_id);
+        assertEquals(helper, afterAccept.guardian_id);
+        assertEquals(mom, afterAccept.original_guardian_id);
+        assertEquals(Integer.valueOf(PickupStatus.REQUEST_ACCEPTED), afterAccept.request_status);
+        PickupTarget target = await(pickupRef(pA.pickup_id).collection(FirestorePaths.TARGETS)
+                .document(helper).get()).toObject(PickupTarget.class);
+        assertEquals(PickupStatus.RESPONSE_ACCEPTED, target.response);
+
+        // 5. 출발: 대리 하원만 이동 중(20). 도우미 자기 아이 하원은 건드리지 않는다
+        Integer moved = await(locationRepo.depart(helper, KG_GEO, TravelMode.WALK));
+        assertEquals(Integer.valueOf(1), moved);
+        assertEquals(PickupStatus.MOVING, read(pA.pickup_id).status);
+        DocumentSnapshot loc = await(locRef().get());
+        assertTrue("출발하면 위치 문서가 생겨야 해요", loc.exists());
+        @SuppressWarnings("unchecked")
+        List<String> viewers = (List<String>) loc.get("viewer_ids");
+        assertTrue("요청한 엄마는 위치를 볼 수 있어야 해요", viewers.contains(mom));
+        assertTrue("담당 교사는 위치를 볼 수 있어야 해요", viewers.contains(teacher));
+        assertNull("인계 전에는 ETA가 없어야 해요", loc.get("eta_min"));
+
+        // 6. 교사 확인 (인계 완료 30)
+        await(pickupRepo.completeHandover(pA.pickup_id, teacher));
+        assertEquals(PickupStatus.HANDED_OVER, read(pA.pickup_id).status);
+
+        // 7. 위치 전송: 인계 후라 바로 ETA 계산 (가짜 Tmap: 5분, 1200m)
+        await(locationRepo.updateLocation(helper, KG_GEO));
+        DocumentSnapshot loc2 = await(locRef().get());
+        assertEquals(Long.valueOf(5), loc2.getLong("eta_min"));
+        assertEquals(Long.valueOf(1200), loc2.getLong("remaining_m"));
+
+        // 8. 귀가 완료: 40, 위치 삭제, 명예의 전당 1회
+        await(locationRepo.arriveHome(pA.pickup_id, helper));
+        assertEquals(PickupStatus.ARRIVED_HOME, read(pA.pickup_id).status);
+        assertFalse("귀가 완료하면 위치 문서가 지워져야 해요", await(locRef().get()).exists());
+        assertEquals(1, helpCount.get());
+    }
+
+    // ── ② 대리 하원은 한 번에 한 곳만 ────────────────────
+
+    @Test
+    public void helper_canAcceptOnlyOneProxyAtATime() throws Exception {
+        DailyPickup pA = await(pickupRepo.ensureTodayPickup(childA));
+        await(pickupRepo.ensureTodayPickup(childB));
+        DailyPickup pC = await(pickupRepo.ensureTodayPickup(childC));
+
+        // 두 집이 모두 같은 도우미에게 요청
+        PickupRequestRepository.NearbyGuardian candA =
+                find(await(requestRepo.findNearbyGuardians(pA, mom, MOM_HOME)), helper);
+        PickupRequestRepository.NearbyGuardian candC =
+                find(await(requestRepo.findNearbyGuardians(pC, mom2, MOM2_HOME)), helper);
+        assertNotNull(candA);
+        assertNotNull(candC);
+        await(requestRepo.sendRequest(pA.pickup_id, mom, "A 요청", candA));
+        await(requestRepo.sendRequest(pC.pickup_id, mom2, "C 요청", candC));
+
+        // 첫 번째 수락은 성공, 두 번째는 실패
+        await(requestRepo.acceptRequest(pA.pickup_id, helper));
+        Exception e = awaitFailure(requestRepo.acceptRequest(pC.pickup_id, helper));
+        Throwable cause = e.getCause() != null ? e.getCause() : e;
+        assertTrue("한 곳만 맡을 수 있다는 오류여야 해요: " + cause.getMessage(),
+                String.valueOf(cause.getMessage()).contains("한 곳만"));
+
+        // 이미 맡은 도우미는 근처 보호자 목록에서 빠진다
+        assertNull("진행 중인 도우미는 목록에 없어야 해요",
+                find(await(requestRepo.findNearbyGuardians(pC, mom2, MOM2_HOME)), helper));
+    }
+
+    // ── 도구 ────────────────────────────────────────
+
+    private DocumentReference userRef(String uid) {
+        return db.collection(FirestorePaths.USERS).document(uid);
+    }
+
+    private DocumentReference childRef(String childId) {
+        return db.collection(FirestorePaths.CHILDREN).document(childId);
+    }
+
+    private DocumentReference pickupRef(String pickupId) {
+        return db.collection(FirestorePaths.DAILY_PICKUPS).document(pickupId);
+    }
+
+    private DocumentReference locRef() {
+        return db.collection(FirestorePaths.LIVE_LOCATIONS).document(helper);
+    }
+
+    private DailyPickup read(String pickupId) throws Exception {
+        return await(pickupRef(pickupId).get()).toObject(DailyPickup.class);
+    }
+
+    private void put(DocumentReference ref, Map<String, Object> data) throws Exception {
+        await(ref.set(data));
+        created.add(ref);
+    }
+
+    private Map<String, Object> user(String role, String name, GeoPoint home, boolean acceptsRequests) {
+        return map("role", role, "name", name, "kg_id", kgId,
+                "accepts_requests", acceptsRequests, "home_geo", home);
+    }
+
+    private Map<String, Object> child(String name, String guardianUid) {
+        return map("kg_id", kgId, "class_id", classId, "name", name,
+                "status", ChildStatus.APPROVED,
+                "guardian_ids", Arrays.asList(guardianUid),
+                "guardians", map(guardianUid, map("relation", "MOTHER", "is_primary", true)));
+    }
+
+    private static Map<String, Object> map(Object... kv) {
+        Map<String, Object> m = new HashMap<>();
+        for (int i = 0; i < kv.length; i += 2) {
+            m.put((String) kv[i], kv[i + 1]);
+        }
+        return m;
+    }
+
+    private static PickupRequestRepository.NearbyGuardian find(
+            List<PickupRequestRepository.NearbyGuardian> list, String uid) {
+        for (PickupRequestRepository.NearbyGuardian g : list) {
+            if (g.user != null && uid.equals(g.user.user_id)) return g;
+        }
+        return null;
+    }
+}
