@@ -6,7 +6,6 @@
     android:layout_height="match_parent"
     android:background="#FFF9EA">
 
-    <!-- 스크롤 영역 -->
     <ScrollView
         android:id="@+id/scrollView"
         android:layout_width="match_parent"
@@ -63,7 +62,7 @@
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintEnd_toEndOf="parent" />
 
-            <!-- 프로필 사진 영역 -->
+            <!-- 프로필 사진 -->
             <FrameLayout
                 android:id="@+id/layout_profile_image"
                 android:layout_width="140dp"
@@ -90,7 +89,7 @@
 
             </FrameLayout>
 
-            <!-- 이름 입력 -->
+            <!-- 이름 -->
             <TextView
                 android:id="@+id/tv_name_label"
                 android:layout_width="wrap_content"
@@ -116,7 +115,7 @@
                 app:layout_constraintTop_toBottomOf="@id/tv_name_label"
                 app:layout_constraintStart_toStartOf="parent" />
 
-            <!-- 생년월일 입력 -->
+            <!-- 생년월일 -->
             <TextView
                 android:id="@+id/tv_birth_label"
                 android:layout_width="wrap_content"
@@ -150,7 +149,7 @@
 
             </FrameLayout>
 
-            <!-- 성별 선택 -->
+            <!-- 성별 -->
             <TextView
                 android:id="@+id/tv_gender_label"
                 android:layout_width="wrap_content"
@@ -170,7 +169,6 @@
                 android:layout_marginTop="6dp"
                 app:layout_constraintTop_toBottomOf="@id/tv_gender_label">
 
-                <!-- 여아 -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/card_gender_female"
                     android:layout_width="0dp"
@@ -197,7 +195,6 @@
 
                 </com.google.android.material.card.MaterialCardView>
 
-                <!-- 남아 -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/card_gender_male"
                     android:layout_width="0dp"
@@ -226,11 +223,149 @@
 
             </LinearLayout>
 
+            <!-- 아이와의 관계 -->
+            <TextView
+                android:id="@+id/tv_relation_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="아이와의 관계"
+                android:textSize="13sp"
+                android:textColor="#666666"
+                android:layout_marginTop="20dp"
+                app:layout_constraintTop_toBottomOf="@id/layout_gender"
+                app:layout_constraintStart_toStartOf="parent" />
+
+            <!-- 관계 첫 번째 줄 -->
+            <LinearLayout
+                android:id="@+id/layout_relation_first"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:orientation="horizontal"
+                android:layout_marginTop="6dp"
+                app:layout_constraintTop_toBottomOf="@id/tv_relation_label">
+
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/card_relation_mother"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="6dp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    app:cardCornerRadius="12dp"
+                    app:cardElevation="0dp"
+                    app:cardBackgroundColor="#FFFFFF"
+                    app:strokeColor="#E0E0E0"
+                    app:strokeWidth="1dp">
+
+                    <TextView
+                        android:id="@+id/tv_relation_mother"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center"
+                        android:text="엄마"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
+                        android:textColor="#999999" />
+
+                </com.google.android.material.card.MaterialCardView>
+
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/card_relation_father"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:layout_marginStart="6dp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    app:cardCornerRadius="12dp"
+                    app:cardElevation="0dp"
+                    app:cardBackgroundColor="#FFFFFF"
+                    app:strokeColor="#E0E0E0"
+                    app:strokeWidth="1dp">
+
+                    <TextView
+                        android:id="@+id/tv_relation_father"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center"
+                        android:text="아빠"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
+                        android:textColor="#999999" />
+
+                </com.google.android.material.card.MaterialCardView>
+
+            </LinearLayout>
+
+            <!-- 관계 두 번째 줄 -->
+            <LinearLayout
+                android:id="@+id/layout_relation_second"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:orientation="horizontal"
+                android:layout_marginTop="12dp"
+                app:layout_constraintTop_toBottomOf="@id/layout_relation_first">
+
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/card_relation_grandparent"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="6dp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    app:cardCornerRadius="12dp"
+                    app:cardElevation="0dp"
+                    app:cardBackgroundColor="#FFFFFF"
+                    app:strokeColor="#E0E0E0"
+                    app:strokeWidth="1dp">
+
+                    <TextView
+                        android:id="@+id/tv_relation_grandparent"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center"
+                        android:text="조부모"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
+                        android:textColor="#999999" />
+
+                </com.google.android.material.card.MaterialCardView>
+
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/card_relation_other"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:layout_marginStart="6dp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    app:cardCornerRadius="12dp"
+                    app:cardElevation="0dp"
+                    app:cardBackgroundColor="#FFFFFF"
+                    app:strokeColor="#E0E0E0"
+                    app:strokeWidth="1dp">
+
+                    <TextView
+                        android:id="@+id/tv_relation_other"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center"
+                        android:text="기타"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
+                        android:textColor="#999999" />
+
+                </com.google.android.material.card.MaterialCardView>
+
+            </LinearLayout>
+
         </androidx.constraintlayout.widget.ConstraintLayout>
 
     </ScrollView>
 
-    <!-- 하단 고정 저장하기 버튼 -->
+    <!-- 하단 저장 버튼 -->
     <com.google.android.material.button.MaterialButton
         android:id="@+id/btn_save"
         style="@style/NextButton"
@@ -242,4 +377,5 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
+
 </androidx.constraintlayout.widget.ConstraintLayout>

@@ -16,6 +16,10 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.example.naga.R;
+import com.example.naga.data.auth.AuthRepository;
+import com.google.firebase.FirebaseException;
+import com.google.firebase.auth.PhoneAuthCredential;
+import com.google.firebase.auth.PhoneAuthProvider;
 
 import java.util.Locale;
 
@@ -39,6 +43,11 @@ public class FindIdActivity extends AppCompatActivity {
 
     CountDownTimer countDownTimer;
 
+    AuthRepository authRepository;
+
+    String verificationId = "";
+    PhoneAuthCredential phoneCredential;
+
     boolean isCodeSent = false;
     boolean isVerified = false;
 
@@ -47,16 +56,12 @@ public class FindIdActivity extends AppCompatActivity {
     int green = Color.parseColor("#3BA55C");
     int red = Color.parseColor("#E53935");
 
-    // ===== 테스트용 데이터 시작 =====
-    String testPhone = "01012345678";
-    String testCode = "123456";
-    String testId = "test@example.com";
-    // ===== 테스트용 데이터 끝 =====
-
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.find_id);
+
+        authRepository = new AuthRepository();
 
         ivBack = findViewById(R.id.iv_back);
 
@@ -230,7 +235,7 @@ public class FindIdActivity extends AppCompatActivity {
         );
     }
 
-    // 인증번호 전송 및 재전송
+    // Firebase 실제 SMS 인증번호 전송
     void sendCode() {
 
         String phone = etPhone.getText().toString().trim();
@@ -251,30 +256,122 @@ public class FindIdActivity extends AppCompatActivity {
             countDownTimer = null;
         }
 
-        isCodeSent = true;
+        isCodeSent = false;
         isVerified = false;
 
-        btnSendCode.setText("재전송");
+        verificationId = "";
+        phoneCredential = null;
 
         etCode.setText("");
+
         setVerifyButtonEnabled(false);
 
+        layoutResult.setVisibility(View.GONE);
         layoutMessage.setVisibility(View.VISIBLE);
 
-        tvMessage.setText("인증번호를 전송하였습니다.");
+        tvMessage.setText("인증번호를 전송하고 있습니다.");
         tvMessage.setTextColor(Color.parseColor("#888888"));
 
-        tvTimer.setVisibility(View.VISIBLE);
+        tvTimer.setVisibility(View.GONE);
 
-        layoutResult.setVisibility(View.GONE);
+        btnSendCode.setEnabled(false);
 
-        Toast.makeText(
+        authRepository.sendPhoneVerificationCode(
                 this,
-                "테스트 인증번호: 123456",
-                Toast.LENGTH_SHORT
-        ).show();
+                phone,
+                new PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
 
-        startTimer();
+                    // 자동 인증 완료
+                    @Override
+                    public void onVerificationCompleted(
+                            PhoneAuthCredential credential) {
+
+                        phoneCredential = credential;
+
+                        isVerified = true;
+                        isCodeSent = false;
+
+                        if (countDownTimer != null) {
+                            countDownTimer.cancel();
+                            countDownTimer = null;
+                        }
+
+                        tvTimer.setVisibility(View.GONE);
+
+                        layoutMessage.setVisibility(View.VISIBLE);
+
+                        tvMessage.setText("휴대폰 인증이 완료되었습니다.");
+                        tvMessage.setTextColor(green);
+
+                        setVerifyButtonEnabled(false);
+                        btnSendCode.setEnabled(true);
+                    }
+
+                    // 인증 실패
+                    @Override
+                    public void onVerificationFailed(
+                            FirebaseException e) {
+
+                        isCodeSent = false;
+                        isVerified = false;
+
+                        if (countDownTimer != null) {
+                            countDownTimer.cancel();
+                            countDownTimer = null;
+                        }
+
+                        tvTimer.setVisibility(View.GONE);
+
+                        layoutMessage.setVisibility(View.VISIBLE);
+
+                        tvMessage.setText(
+                                "인증번호 전송에 실패했습니다. 전화번호를 확인해주세요."
+                        );
+                        tvMessage.setTextColor(red);
+
+                        setVerifyButtonEnabled(false);
+                        setSendButtonEnabled(true);
+
+                        Toast.makeText(
+                                FindIdActivity.this,
+                                "SMS 인증 요청 실패: " + e.getMessage(),
+                                Toast.LENGTH_LONG
+                        ).show();
+                    }
+
+                    // SMS 인증번호 전송 성공
+                    @Override
+                    public void onCodeSent(
+                            String id,
+                            PhoneAuthProvider.ForceResendingToken token) {
+
+                        super.onCodeSent(id, token);
+
+                        verificationId = id;
+                        isCodeSent = true;
+
+                        btnSendCode.setText("재전송");
+                        setSendButtonEnabled(true);
+
+                        layoutMessage.setVisibility(View.VISIBLE);
+
+                        tvMessage.setText(
+                                "휴대폰으로 인증번호를 전송했습니다."
+                        );
+                        tvMessage.setTextColor(Color.parseColor("#888888"));
+
+                        tvTimer.setVisibility(View.VISIBLE);
+
+                        startTimer();
+                    }
+
+                    // 자동 인증 시간 초과
+                    @Override
+                    public void onCodeAutoRetrievalTimeOut(String id) {
+                        super.onCodeAutoRetrievalTimeOut(id);
+                    }
+                }
+        );
     }
 
     // 5분 타이머
@@ -320,15 +417,14 @@ public class FindIdActivity extends AppCompatActivity {
         }.start();
     }
 
-    // 인증번호 확인
+    // 인증번호 입력 및 Firebase 인증 정보 생성
     void verifyCode() {
 
         String code = etCode.getText().toString().trim();
-        String phone = etPhone.getText().toString().trim();
 
-        if (!isCodeSent) {
+        if (!isCodeSent || verificationId.isEmpty()) {
             tvMessage.setText(
-                    "인증번호가 만료되었습니다. 다시 전송해주세요."
+                    "인증번호를 다시 전송해주세요."
             );
             tvMessage.setTextColor(red);
             layoutMessage.setVisibility(View.VISIBLE);
@@ -344,40 +440,33 @@ public class FindIdActivity extends AppCompatActivity {
             return;
         }
 
-        if (code.equals(testCode)) {
-
-            isVerified = true;
-            isCodeSent = false;
-
-            if (countDownTimer != null) {
-                countDownTimer.cancel();
-                countDownTimer = null;
-            }
+        try {
+            phoneCredential = authRepository.createPhoneCredential(
+                    verificationId,
+                    code
+            );
 
             setVerifyButtonEnabled(false);
 
+            tvMessage.setText(
+                    "인증번호 입력이 완료되었습니다. 실제 인증 검증은 아직 진행되지 않았습니다."
+            );
+            tvMessage.setTextColor(Color.parseColor("#888888"));
+
             layoutMessage.setVisibility(View.VISIBLE);
 
-            tvMessage.setText("인증 완료");
-            tvMessage.setTextColor(green);
+        } catch (Exception e) {
 
-            tvTimer.setVisibility(View.GONE);
+            phoneCredential = null;
 
-            // ===== 테스트용 아이디 조회 시작 =====
-            layoutResult.setVisibility(View.VISIBLE);
-
-            if (phone.equals(testPhone)) {
-                tvFoundId.setText(testId);
-            } else {
-                tvFoundId.setText("가입된 아이디가 없습니다.");
-            }
-            // ===== 테스트용 아이디 조회 끝 =====
-
-        } else {
-
-            tvMessage.setText("인증번호가 일치하지 않습니다.");
+            tvMessage.setText(
+                    "인증번호 형식을 확인해주세요."
+            );
             tvMessage.setTextColor(red);
+
             layoutMessage.setVisibility(View.VISIBLE);
+
+            setVerifyButtonEnabled(true);
         }
     }
 
@@ -391,6 +480,9 @@ public class FindIdActivity extends AppCompatActivity {
 
         isCodeSent = false;
         isVerified = false;
+
+        verificationId = "";
+        phoneCredential = null;
 
         if (etCode != null) {
             etCode.setText("");
