@@ -2,6 +2,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.CAMERA" />
+
     <application
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -20,7 +30,7 @@
 
         <!-- 로그인 화면 -->
         <activity
-            android:name="ui.auth.LoginActivity"
+            android:name="com.example.naga.ui.auth.LoginActivity"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
 
@@ -33,7 +43,133 @@
 
         <!-- 회원가입 화면 -->
         <activity
-            android:name="ui.auth.SignupActivity"
+            android:name="com.example.naga.ui.auth.SignupActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 학부모 회원가입 정보 입력 화면 -->
+        <activity
+            android:name="com.example.naga.ui.auth.SignupInputActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 주소 검색 화면 -->
+        <activity
+            android:name="com.example.naga.ui.auth.AddressSearchActivity"
+            android:exported="false" />
+
+        <!-- 선생님 회원가입 정보 입력 화면 -->
+        <activity
+            android:name="com.example.naga.ui.auth.SignupInputTActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 학부모 약관 화면 -->
+        <activity
+            android:name="com.example.naga.ui.auth.SignupTermsActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 선생님 약관 화면 -->
+        <activity
+            android:name="com.example.naga.ui.auth.SignupTermsTActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 아이 등록 화면 -->
+        <activity
+            android:name="com.example.naga.ui.child.ChildRegisterActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 회원가입 완료 화면 -->
+        <activity
+            android:name="com.example.naga.ui.auth.SignupCompleteActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 아이디 찾기 화면 -->
+        <activity
+            android:name="com.example.naga.ui.auth.FindIdActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 비밀번호 찾기 화면 -->
+        <activity
+            android:name="com.example.naga.ui.auth.FindPWDActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 원 코드 화면 -->
+        <activity
+            android:name="com.example.naga.ui.center.JoinCenterActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 학부모 수락 대기 화면 -->
+        <activity
+            android:name="com.example.naga.ui.center.JoinCenterWaitingActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 선생님 역할 선택 화면 -->
+        <activity
+            android:name="com.example.naga.ui.teacher.SelectRoleActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 원 만들기 화면 -->
+        <activity
+            android:name="com.example.naga.ui.center.CreateCenterActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 원 만들기 완료 화면 -->
+        <activity
+            android:name="com.example.naga.ui.center.CreateCompleteActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 원 검색하기 화면 -->
+        <activity
+            android:name="com.example.naga.ui.center.SearchCenterActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 원 가입 요청하기 화면 -->
+        <activity
+            android:name="com.example.naga.ui.center.SelectClassActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 선생님 수락 대기 화면 -->
+        <activity
+            android:name="com.example.naga.ui.center.JoinCenterWaitingTActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 선생님 메인 화면 -->
+        <activity
+            android:name="com.example.naga.ui.teacher.MainTeacherActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 선생님 가입 요청 수락 화면 -->
+        <activity
+            android:name="com.example.naga.ui.teacher.JoinRequestActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 선생님 마이페이지 화면 -->
+        <activity
+            android:name="com.example.naga.ui.teacher.TeacherMypageActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
+        <!-- 선생님 마이페이지 정보 수정 화면 -->
+        <activity
+            android:name="com.example.naga.ui.teacher.EditProfileTActivity"
+            android:windowSoftInputMode="adjustResize"
             android:exported="false" />
 
     </application>
