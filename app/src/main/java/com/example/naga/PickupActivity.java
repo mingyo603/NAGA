@@ -190,11 +190,10 @@ public class PickupActivity extends AppCompatActivity {
                                 Toast.LENGTH_SHORT
                         ).show();
 
-// 수락한 요청의 채팅방 ID 가져오기
-                        String roomId =
-                                ChatDemoStore.createRoomForAcceptedRequest(request);
+                        // 이미 생성된 채팅방의 ID 사용
+                        String roomId = request.chatRoomId;
 
-// 채팅방이 정상적으로 생성되었다면 바로 이동
+                        // 채팅방이 정상적으로 생성되었다면 바로 이동
                         if (roomId != null) {
 
                             Intent chatIntent = new Intent(

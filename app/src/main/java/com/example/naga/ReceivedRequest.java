@@ -33,6 +33,7 @@ public class ReceivedRequest {
     public int pickupStatus;          // 하원 진행 상태
     public int requestStatus;         // 하원 요청 상태
     public int targetResponse;        // 도우미 응답 상태
+    public String chatRoomId;         // 수락 후 생성된 채팅방 ID
 
     public ReceivedRequest(
             String id,

@@ -53,6 +53,7 @@ public class PickupEditActivity extends AppCompatActivity {
     private Calendar today;
     private Calendar selectedDate;
     private Calendar windowStart;
+    private Calendar lastAllowedDate;
 
     private LinearLayout dateContainer;
     private LinearLayout addressContainer;
@@ -107,20 +108,39 @@ public class PickupEditActivity extends AppCompatActivity {
         selectedDate = (Calendar) today.clone();
         windowStart = (Calendar) today.clone();
 
+        // 오늘 포함 7일까지만 선택 가능
+        lastAllowedDate = (Calendar) today.clone();
+        lastAllowedDate.add(Calendar.DATE, 6);
+
         // 이전에 저장한 날짜·시간 불러오기
         long previousDateTime = getIntent().getLongExtra(
                 EXTRA_CURRENT_DATE_TIME,
                 -1L
         );
 
-// 이전 선택값이 아직 미래라면 복원
+        // 이전 선택값이 아직 미래라면 복원
+
+// 이전 선택값이 허용된 7일 범위에 있으면 복원
         if (previousDateTime > System.currentTimeMillis()) {
 
-            selectedDate.setTimeInMillis(previousDateTime);
+            Calendar previous = Calendar.getInstance();
+            previous.setTimeInMillis(previousDateTime);
 
-            // 선택한 날짜가 화면의 5일 목록에 보이도록 설정
-            windowStart.setTimeInMillis(previousDateTime);
+            if (isAllowedDate(previous)) {
+
+                selectedDate.setTimeInMillis(previousDateTime);
+
+                // 날짜 5개씩 표시하므로 선택 날짜가
+                // 5~6일 후라면 두 번째 묶음을 보여줌
+                Calendar fourthDay = (Calendar) today.clone();
+                fourthDay.add(Calendar.DATE, 4);
+
+                if (compareDates(previous, fourthDay) > 0) {
+                    windowStart.add(Calendar.DATE, 5);
+                }
+            }
         }
+
 
         dateContainer = findViewById(R.id.layout_edit_dates);
         addressContainer =
@@ -171,27 +191,63 @@ public class PickupEditActivity extends AppCompatActivity {
     }
 
     // 날짜 목록과 이동 버튼
+
     private void setupDateSelection() {
 
         refreshDateRow();
 
         findViewById(R.id.btn_edit_prev_dates)
                 .setOnClickListener(v -> {
+
+                    // 첫 번째 날짜 묶음보다 이전으로 이동하지 않음
+                    if (compareDates(windowStart, today) <= 0) {
+                        return;
+                    }
+
                     windowStart.add(Calendar.DATE, -5);
                     refreshDateRow();
                 });
 
         findViewById(R.id.btn_edit_next_dates)
                 .setOnClickListener(v -> {
-                    windowStart.add(Calendar.DATE, 5);
+
+                    Calendar nextStart =
+                            (Calendar) windowStart.clone();
+
+                    nextStart.add(Calendar.DATE, 5);
+
+                    // 허용된 마지막 날짜를 넘는 묶음으로 이동 금지
+                    if (compareDates(nextStart, lastAllowedDate) > 0) {
+                        return;
+                    }
+
+                    windowStart = nextStart;
                     refreshDateRow();
                 });
     }
+
 
     // 날짜 5개를 직접 생성
     private void refreshDateRow() {
 
         dateContainer.removeAllViews();
+        // 이전·다음 날짜 버튼 활성화 상태
+        View prevButton = findViewById(R.id.btn_edit_prev_dates);
+        View nextButton = findViewById(R.id.btn_edit_next_dates);
+
+        boolean canPrev = compareDates(windowStart, today) > 0;
+
+        Calendar nextStart = (Calendar) windowStart.clone();
+        nextStart.add(Calendar.DATE, 5);
+
+        boolean canNext =
+                compareDates(nextStart, lastAllowedDate) <= 0;
+
+        prevButton.setEnabled(canPrev);
+        nextButton.setEnabled(canNext);
+
+        prevButton.setAlpha(canPrev ? 1f : 0.35f);
+        nextButton.setAlpha(canNext ? 1f : 0.35f);
 
         String[] weekNames = {
                 "", "일", "월", "화", "수", "목", "금", "토"
@@ -202,9 +258,9 @@ public class PickupEditActivity extends AppCompatActivity {
             Calendar day = (Calendar) windowStart.clone();
             day.add(Calendar.DATE, i);
 
-            boolean isPast = compareDates(day, today) < 0;
+            boolean isUnavailable = !isAllowedDate(day);
             boolean isSelected =
-                    compareDates(day, selectedDate) == 0;
+                    !isUnavailable && compareDates(day, selectedDate) == 0;
 
             LinearLayout column = new LinearLayout(this);
             column.setOrientation(LinearLayout.VERTICAL);
@@ -224,7 +280,7 @@ public class PickupEditActivity extends AppCompatActivity {
             dateText.setTextSize(16);
             dateText.setGravity(Gravity.CENTER);
 
-            int dateColor = isPast
+            int dateColor = isUnavailable
                     ? Color.parseColor("#BBBBBB")
                     : Color.parseColor("#333333");
 
@@ -257,14 +313,14 @@ public class PickupEditActivity extends AppCompatActivity {
             weekText.setTextSize(11);
             weekText.setGravity(Gravity.CENTER);
             weekText.setTextColor(
-                    isPast
+                    isUnavailable
                             ? Color.parseColor("#BBBBBB")
                             : Color.parseColor("#888888")
             );
 
             column.addView(weekText);
 
-            if (!isPast) {
+            if (!isUnavailable) {
                 column.setOnClickListener(v -> {
                     selectedDate = (Calendar) day.clone();
                     dateTimeChanged = true;
@@ -278,6 +334,12 @@ public class PickupEditActivity extends AppCompatActivity {
 
             dateContainer.addView(column, columnParams);
         }
+    }
+
+    // 오늘부터 6일 후까지 허용
+    private boolean isAllowedDate(Calendar day) {
+        return compareDates(day, today) >= 0
+                && compareDates(day, lastAllowedDate) <= 0;
     }
 
     // 날짜 비교: 시간은 제외
@@ -310,7 +372,11 @@ public class PickupEditActivity extends AppCompatActivity {
                 -1L
         );
 
-        if (previousDateTime > System.currentTimeMillis()) {
+        Calendar previousForTime = Calendar.getInstance();
+        previousForTime.setTimeInMillis(previousDateTime);
+
+        if (previousDateTime > System.currentTimeMillis()
+                && isAllowedDate(previousForTime)) {
 
             // 이전에 선택한 시간 복원
             Calendar previous = Calendar.getInstance();
@@ -529,6 +595,16 @@ public class PickupEditActivity extends AppCompatActivity {
                 Toast.makeText(
                         this,
                         "미래 날짜와 시간을 선택해 주세요.",
+                        Toast.LENGTH_SHORT
+                ).show();
+                return;
+            }
+
+            // 허용된 7일 범위인지 최종 확인
+            if (!isAllowedDate(chosenDateTime)) {
+                Toast.makeText(
+                        this,
+                        "하원 날짜는 오늘부터 7일 이내로 선택해 주세요.",
                         Toast.LENGTH_SHORT
                 ).show();
                 return;

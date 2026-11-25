@@ -208,8 +208,9 @@ public class ReceivedRequestStore {
         selected.targetResponse = DemoScenarioData.RESPONSE_ACCEPTED;
         selected.isNew = false;
 
-        // 요청 수락 후 채팅방 생성
-        ChatDemoStore.createRoomForAcceptedRequest(selected);
+        // 요청 수락 후 채팅방을 한 번 생성하고 ID 저장
+        selected.chatRoomId =
+                ChatDemoStore.createRoomForAcceptedRequest(selected);
 
         return true;
     }
