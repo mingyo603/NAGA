@@ -267,6 +267,54 @@ public class PickupFlowInstrumentedTest {
     }
 
 
+    // ── ④ 움직이며 위치 보내기: 1분/100m 규칙 ─────────────
+
+    @Test
+    public void movingLocation_callsTmapOnlyAfter100m() throws Exception {
+        // 가짜 Tmap: 부를 때마다 횟수를 세고, 1번째는 10분, 2번째는 4분을 돌려준다
+        AtomicInteger routeCalls = new AtomicInteger();
+        RouteFinder countingRoutes = (from, to, mode) -> {
+            int n = routeCalls.incrementAndGet();
+            return Tasks.forResult(new Route(n == 1 ? 600 : 240, n == 1 ? 2000 : 800, Collections.emptyList()));
+        };
+        NotificationSender fakeSender = (toUid, type, title, body, refType, refId) -> Tasks.forResult(null);
+        PickupRequestRepository req =
+                new PickupRequestRepository(db, fakeSender, new ChatRepository(db, fakeSender), (f, t, m) ->
+                        Tasks.forResult(new Route(300, 1200, Collections.emptyList())));
+        LocationRepository loc = new LocationRepository(db, (kg, uid) -> Tasks.forResult(null), countingRoutes);
+
+        // 대리 하원 준비: 요청 → 수락 → 출발 → 교사 확인
+        DailyPickup pA = await(pickupRepo.ensureTodayPickup(childA));
+        await(pickupRepo.ensureTodayPickup(childB));
+        PickupRequestRepository.NearbyGuardian cand =
+                find(await(req.findNearbyGuardians(pA, mom, MOM_HOME)), helper);
+        await(req.sendRequest(pA.pickup_id, mom, "움직임 테스트", cand));
+        await(req.acceptRequest(pA.pickup_id, helper));
+        await(loc.depart(helper, KG_GEO, TravelMode.WALK));
+        await(pickupRepo.completeHandover(pA.pickup_id, teacher));
+
+        // 1) 인계 후 첫 위치 → Tmap 1번, ETA 10분
+        GeoPoint p0 = new GeoPoint(37.56650, 126.97800);
+        await(loc.updateLocation(helper, p0));
+        assertEquals(1, routeCalls.get());
+        assertEquals(Long.valueOf(10), await(locRef().get()).getLong("eta_min"));
+
+        // 2) 약 50m 이동 → Tmap 안 부름, 좌표만 저장
+        GeoPoint p1 = new GeoPoint(37.56695, 126.97800);
+        await(loc.updateLocation(helper, p1));
+        assertEquals("100m 안 움직였으면 Tmap을 다시 부르면 안 돼요", 1, routeCalls.get());
+        DocumentSnapshot afterSmall = await(locRef().get());
+        assertEquals(p1, afterSmall.getGeoPoint("geo"));
+        assertEquals(Long.valueOf(10), afterSmall.getLong("eta_min"));
+
+        // 3) 첫 Tmap 호출 위치에서 약 150m 이동 → Tmap 다시 부름, ETA 4분으로 갱신
+        GeoPoint p2 = new GeoPoint(37.56785, 126.97800);
+        await(loc.updateLocation(helper, p2));
+        assertEquals("100m 넘게 움직이면 Tmap을 다시 불러야 해요", 2, routeCalls.get());
+        DocumentSnapshot afterMove = await(locRef().get());
+        assertEquals(Long.valueOf(4), afterMove.getLong("eta_min"));
+        assertEquals(Long.valueOf(800), afterMove.getLong("remaining_m"));
+    }
 
     // ── 도구 ────────────────────────────────────────
 
