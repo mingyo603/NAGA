@@ -116,6 +116,7 @@ before(async () => {
   await createAccount("teacher", "TEACHER");
   await createAccount("rate_limit", "TEACHER");
   await createAccount("other_teacher", "TEACHER", "kg_b");
+  await createAccount("legacy_parent", "PARENT");
 
   await testEnv.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
@@ -124,7 +125,7 @@ before(async () => {
       name: "Test Kindergarten",
       address: "Test Address",
       geo: new GeoPoint(37.59, 127.02),
-      invite_code: "123456",
+      invite_code: "AB12C3",
       invite_code_expires_at: Timestamp.fromMillis(
         Date.now() + 3600000
       )
@@ -136,6 +137,11 @@ before(async () => {
         name: "Test Class"
       }
     );
+
+    await setDoc(doc(db, "kindergartens/kg_legacy"), {
+      name: "Legacy Kindergarten", invite_code: "123456",
+      invite_code_expires_at: Timestamp.fromMillis(Date.now() + 3600000)
+    });
 
     await setDoc(doc(db, "kindergartens/kg_expired"), {
       name: "Expired Kindergarten",
@@ -160,7 +166,7 @@ after(async () => {
 test("51. Unauthenticated function call denied", async () => {
   const result = await callFunction(
     "verifyKindergartenInviteCode",
-    { invite_code: "123456" }
+    { invite_code: "AB12C3" }
   );
 
   assert.equal(result.status, 401);
@@ -170,7 +176,7 @@ test("51. Unauthenticated function call denied", async () => {
 test("52. Valid invite code allowed", async () => {
   const result = await callFunction(
     "verifyKindergartenInviteCode",
-    { invite_code: "123456" },
+    { invite_code: "AB12C3" },
     "parent"
   );
 
@@ -220,7 +226,7 @@ test("55. Expired invite code denied", async () => {
 test("56. Cross-kindergarten invite verification denied", async () => {
   const result = await callFunction(
     "verifyKindergartenInviteCode",
-    { invite_code: "123456" },
+    { invite_code: "AB12C3" },
     "other_teacher"
   );
 
@@ -252,7 +258,7 @@ test("57. Invite verification rate limit enforced", async () => {
 test("58. Valid teacher enrollment request allowed", async () => {
   const result = await callFunction(
     "requestTeacherEnrollment",
-    { invite_code: "123456" },
+    { invite_code: "AB12C3" },
     "teacher"
   );
 
@@ -287,7 +293,7 @@ test("59. Teacher enrollment document created", async () => {
 test("60. Parent teacher enrollment request denied", async () => {
   const result = await callFunction(
     "requestTeacherEnrollment",
-    { invite_code: "123456" },
+    { invite_code: "AB12C3" },
     "parent"
   );
 
@@ -297,7 +303,7 @@ test("60. Parent teacher enrollment request denied", async () => {
 test("61. Duplicate teacher enrollment request denied", async () => {
   const result = await callFunction(
     "requestTeacherEnrollment",
-    { invite_code: "123456" },
+    { invite_code: "AB12C3" },
     "teacher"
   );
 
@@ -307,7 +313,7 @@ test("61. Duplicate teacher enrollment request denied", async () => {
 test("62. Existing teacher enrollment request denied", async () => {
   const result = await callFunction(
     "requestTeacherEnrollment",
-    { invite_code: "123456" },
+    { invite_code: "AB12C3" },
     "other_teacher"
   );
 
@@ -334,7 +340,7 @@ test("63. Rejected teacher enrollment retry allowed", async () => {
 
   const result = await callFunction(
     "requestTeacherEnrollment",
-    { invite_code: "123456" },
+    { invite_code: "AB12C3" },
     "teacher"
   );
 
@@ -355,8 +361,10 @@ test("64. Teacher invite code generation allowed", async () => {
 
   const code = result.body.result.invite_code;
 
-  assert.match(code, /^[0-9]{6}$/);
-  assert.notEqual(code, "123456");
+  assert.match(code, /^[A-Z0-9]{6}$/);
+  assert.match(code, /[A-Z]/);
+  assert.match(code, /[0-9]/);
+  assert.notEqual(code, "AB12C3");
   assert.notEqual(code, "654321");
 });
 
@@ -377,4 +385,10 @@ test("66. Unauthenticated invite code generation denied", async () => {
   );
 
   assertError(result, "UNAUTHENTICATED");
+});
+
+test("Invite compatibility: existing numeric code remains valid", async () => {
+  const result = await callFunction("verifyKindergartenInviteCode", { invite_code: "123456" }, "legacy_parent");
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(result.body.result.kg_id, "kg_legacy");
 });

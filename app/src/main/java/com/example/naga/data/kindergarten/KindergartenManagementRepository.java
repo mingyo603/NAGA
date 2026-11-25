@@ -124,7 +124,7 @@ public class KindergartenManagementRepository {
         String result = (String) value;
 
         if ("invite_code".equals(key)
-                && !result.matches("[0-9]{6}")) {
+                && !result.matches("[A-Z0-9]{6}")) {
 
             return error("초대코드 형식이 올바르지 않습니다.");
         }
