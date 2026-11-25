@@ -540,3 +540,6 @@ exports.generateKindergartenInviteCode = onCall(
 );
 Object.assign(exports, require("./childEnrollment"));
 
+
+Object.assign(exports, require("./kindergartenManagement"));
+
