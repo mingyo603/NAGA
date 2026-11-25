@@ -10,6 +10,7 @@ const {
 
 const {
   doc,
+  collection,
   getDoc,
   getDocs,
   setDoc,
@@ -40,6 +41,26 @@ function kindergartenData(name) {
   };
 }
 
+function childData(name, photoId = null) {
+  return {
+    name: name,
+    kg_id: "kg_a",
+    class_id: "class_a",
+    guardian_ids: ["parent_a"],
+    birth_date: "2020-01-01",
+    gender: "F",
+    main_photo_id: photoId,
+    status: 1
+  };
+}
+
+function photoData() {
+  return {
+    image_ref: "https://example.com/photo.jpg",
+    registered_at: serverTimestamp()
+  };
+}
+
 before(async () => {
   testEnv = await initializeTestEnvironment({
     projectId: "demo-naga",
@@ -58,77 +79,45 @@ before(async () => {
   await testEnv.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
 
-    await setDoc(doc(db, "users/test_user"), {
-      name: "Test Parent",
-      role: "PARENT",
-      kg_id: "",
-      accepts_requests: false
-    });
+    const users = [
+      ["test_user", "PARENT", ""],
+      ["parent_a", "PARENT", "kg_a"],
+      ["parent_b", "PARENT", "kg_a"],
+      ["teacher_a", "TEACHER", "kg_a"],
+      ["teacher_same_kg", "TEACHER", "kg_a"],
+      ["teacher_b", "TEACHER", "kg_b"],
+      ["teacher_pending", "TEACHER", ""],
+      ["teacher_creator", "TEACHER", ""],
+      ["teacher_standalone", "TEACHER", ""],
+      ["teacher_approve", "TEACHER", ""],
+      ["teacher_reject", "TEACHER", ""],
+      ["teacher_cross", "TEACHER", ""],
+      ["teacher_self", "TEACHER", ""],
+      ["teacher_no_approval", "TEACHER", ""]
+    ];
+
+    for (const [uid, role, kgId] of users) {
+      await setDoc(doc(db, `users/${uid}`), {
+        name: uid,
+        role: role,
+        kg_id: kgId,
+        accepts_requests: false
+      });
+    }
 
     await setDoc(doc(db, "users/test_user/private/info"), {
       phone: "01000000000",
       email: "test@example.com"
     });
 
-    await setDoc(doc(db, "users/parent_a"), {
-      name: "Parent A",
-      role: "PARENT",
-      kg_id: "kg_a",
-      accepts_requests: false
-    });
-
-    await setDoc(doc(db, "users/parent_b"), {
-      name: "Parent B",
-      role: "PARENT",
-      kg_id: "kg_a",
-      accepts_requests: false
-    });
-
-    await setDoc(doc(db, "users/teacher_a"), {
-      name: "Teacher A",
-      role: "TEACHER",
-      kg_id: "kg_a"
-    });
-
-    await setDoc(doc(db, "users/teacher_b"), {
-      name: "Teacher B",
-      role: "TEACHER",
-      kg_id: "kg_b"
-    });
-
-    const pendingTeachers = [
-      "teacher_pending",
-      "teacher_creator",
-      "teacher_standalone",
-      "teacher_approve",
-      "teacher_reject",
-      "teacher_cross",
-      "teacher_self",
-      "teacher_no_approval"
-    ];
-
-    for (const uid of pendingTeachers) {
-      await setDoc(doc(db, `users/${uid}`), {
-        name: uid,
-        role: "TEACHER",
-        kg_id: ""
-      });
-    }
-
     await setDoc(doc(db, "kindergartens/kg_a"), {
-      name: "Kindergarten A",
-      address: "Test Address A",
-      geo: new GeoPoint(37.59, 127.02),
-      invite_code: "123456",
-      invite_code_expires_at: futureTimestamp()
+      ...kindergartenData("Kindergarten A"),
+      invite_code: "123456"
     });
 
     await setDoc(doc(db, "kindergartens/kg_b"), {
-      name: "Kindergarten B",
-      address: "Test Address B",
-      geo: new GeoPoint(37.58, 127.03),
-      invite_code: "654321",
-      invite_code_expires_at: futureTimestamp()
+      ...kindergartenData("Kindergarten B"),
+      invite_code: "654321"
     });
 
     await setDoc(
@@ -139,30 +128,75 @@ before(async () => {
       }
     );
 
-    await setDoc(doc(db, "children/child_a"), {
-      name: "Child A",
-      kg_id: "kg_a",
-      class_id: "class_a",
-      guardian_ids: ["parent_a"],
-      birth_date: "2020-01-01",
-      gender: "FEMALE",
-      main_photo_id: "photo_a",
-      status: 1
-    });
-
     await setDoc(
-      doc(db, "children/child_a/photos/photo_a"),
+      doc(db, "kindergartens/kg_a/classes/class_b"),
       {
-        photo_url: "https://example.com/test.jpg"
+        name: "Class B",
+        teacher_id: "teacher_same_kg"
       }
     );
 
     await setDoc(
-      doc(db, "children/child_a/photos/photo_delete"),
+      doc(db, "kindergartens/kg_b/classes/class_a"),
       {
-        photo_url: "https://example.com/delete.jpg"
+        name: "Class A",
+        teacher_id: "teacher_b"
       }
     );
+
+    await setDoc(
+      doc(db, "children/child_a"),
+      childData("Child A", "photo_a")
+    );
+
+    await setDoc(
+      doc(db, "children/child_empty"),
+      childData("Child Empty")
+    );
+
+    await setDoc(
+      doc(db, "children/child_delete"),
+      childData("Child Delete", "photo_delete")
+    );
+
+    await setDoc(
+      doc(db, "children/child_legacy"),
+      childData("Child Legacy")
+    );
+
+    await setDoc(
+      doc(db, "children/child_other_class"),
+      {
+        ...childData("Other Class"),
+        class_id: "class_b",
+        guardian_ids: ["parent_b"]
+      }
+    );
+
+    await setDoc(
+      doc(db, "children/child_other_kg"),
+      {
+        ...childData("Other Kindergarten"),
+        kg_id: "kg_b",
+        guardian_ids: ["parent_b"]
+      }
+    );
+
+    const photos = [
+      ["child_a", "photo_a"],
+      ["child_delete", "photo_delete"],
+      ["child_legacy", "photo_legacy"]
+    ];
+
+    for (const [childId, photoId] of photos) {
+      await setDoc(
+        doc(db, `children/${childId}/photos/${photoId}`),
+        {
+          image_ref: "https://example.com/test.jpg",
+          registered_at: Timestamp.now()
+        }
+      );
+    }
 
     const applicants = [
       "teacher_pending",
@@ -261,6 +295,37 @@ function decideTeacherBatch(
   return batch.commit();
 }
 
+function addPhotoBatch(uid, childId, photoId, data = photoData()) {
+  const db = authDb(uid);
+  const batch = writeBatch(db);
+
+  batch.set(
+    doc(db, `children/${childId}/photos/${photoId}`),
+    data
+  );
+
+  batch.update(doc(db, `children/${childId}`), {
+    main_photo_id: photoId
+  });
+
+  return batch.commit();
+}
+
+function deletePhotoBatch(uid, childId, photoId) {
+  const db = authDb(uid);
+  const batch = writeBatch(db);
+
+  batch.update(doc(db, `children/${childId}`), {
+    main_photo_id: null
+  });
+
+  batch.delete(
+    doc(db, `children/${childId}/photos/${photoId}`)
+  );
+
+  return batch.commit();
+}
+
 // Basic user security tests
 
 test("01. Unauthenticated access denied", async () => {
@@ -279,7 +344,7 @@ test("02. Own profile read allowed", async () => {
 
 test("03. Other profile read denied", async () => {
   await assertFails(
-    readAs("other_user", "users/test_user")
+    readAs("parent_a", "users/test_user")
   );
 });
 
@@ -299,7 +364,7 @@ test("05. Unauthorized kindergarten assignment denied", async () => {
     createAs("invalid_user", "users/invalid_user", {
       name: "Invalid Parent",
       role: "PARENT",
-      kg_id: "test_kg",
+      kg_id: "kg_a",
       accepts_requests: false
     })
   );
@@ -307,7 +372,7 @@ test("05. Unauthorized kindergarten assignment denied", async () => {
 
 test("06. Other private information read denied", async () => {
   await assertFails(
-    readAs("other_user", "users/test_user/private/info")
+    readAs("parent_a", "users/test_user/private/info")
   );
 });
 
@@ -336,7 +401,7 @@ test("09. Unauthorized role change denied", async () => {
 test("10. Unauthorized kindergarten change denied", async () => {
   await assertFails(
     updateAs("test_user", "users/test_user", {
-      kg_id: "test_kg"
+      kg_id: "kg_a"
     })
   );
 });
@@ -399,7 +464,7 @@ test("16. Parent class creation denied", async () => {
   );
 });
 
-// Child security tests
+// Child read security tests
 
 test("17. Own child read allowed", async () => {
   await assertSucceeds(
@@ -413,7 +478,7 @@ test("18. Other parent child read denied", async () => {
   );
 });
 
-test("19. Own kindergarten teacher child read allowed", async () => {
+test("19. Assigned class teacher child read allowed", async () => {
   await assertSucceeds(
     readAs("teacher_a", "children/child_a")
   );
@@ -425,7 +490,7 @@ test("20. Other kindergarten teacher child read denied", async () => {
   );
 });
 
-// Teacher enrollment security tests
+// Teacher enrollment read tests
 
 test("21. Own teacher request read allowed", async () => {
   await assertSucceeds(
@@ -459,7 +524,7 @@ test("24. Other child photo read denied", async () => {
   );
 });
 
-// Kindergarten creation security tests
+// Kindergarten creation tests
 
 test("25. New teacher kindergarten creation allowed", async () => {
   await assertSucceeds(
@@ -509,7 +574,7 @@ test("29. Unauthorized existing kindergarten membership denied", async () => {
   );
 });
 
-// Teacher approval and rejection security tests
+// Teacher approval and rejection tests
 
 test("30. Valid teacher approval allowed", async () => {
   await assertSucceeds(
@@ -582,7 +647,7 @@ test("36. Own teacher request collection group query allowed", async () => {
   );
 });
 
-// Child information update security tests
+// Child information update tests
 
 test("37. Own child name update allowed", async () => {
   await assertSucceeds(
@@ -603,15 +668,15 @@ test("38. Own child birth date update allowed", async () => {
 test("39. Own child gender update allowed", async () => {
   await assertSucceeds(
     updateAs("parent_a", "children/child_a", {
-      gender: "MALE"
+      gender: "M"
     })
   );
 });
 
-test("40. Own child main photo update allowed", async () => {
+test("40. Existing child photo assignment allowed", async () => {
   await assertSucceeds(
-    updateAs("parent_a", "children/child_a", {
-      main_photo_id: "photo_delete"
+    updateAs("parent_a", "children/child_legacy", {
+      main_photo_id: "photo_legacy"
     })
   );
 });
@@ -648,16 +713,14 @@ test("44. Unauthorized child approval status change denied", async () => {
   );
 });
 
-// Child photo management security tests
+// Child photo management tests
 
-test("45. Own child photo creation allowed", async () => {
+test("45. Own child atomic photo creation allowed", async () => {
   await assertSucceeds(
-    createAs(
+    addPhotoBatch(
       "parent_a",
-      "children/child_a/photos/photo_new",
-      {
-        photo_url: "https://example.com/new.jpg"
-      }
+      "child_empty",
+      "photo_new"
     )
   );
 });
@@ -668,29 +731,28 @@ test("46. Own child photo update allowed", async () => {
       "parent_a",
       "children/child_a/photos/photo_a",
       {
-        photo_url: "https://example.com/updated.jpg"
+        image_ref: "https://example.com/updated.jpg"
       }
     )
   );
 });
 
-test("47. Own child photo deletion allowed", async () => {
+test("47. Own child atomic photo deletion allowed", async () => {
   await assertSucceeds(
-    deleteAs(
+    deletePhotoBatch(
       "parent_a",
-      "children/child_a/photos/photo_delete"
+      "child_delete",
+      "photo_delete"
     )
   );
 });
 
 test("48. Other parent child photo creation denied", async () => {
   await assertFails(
-    createAs(
+    addPhotoBatch(
       "parent_b",
-      "children/child_a/photos/photo_invalid",
-      {
-        photo_url: "https://example.com/invalid.jpg"
-      }
+      "child_delete",
+      "photo_invalid"
     )
   );
 });
@@ -701,7 +763,7 @@ test("49. Other parent child photo update denied", async () => {
       "parent_b",
       "children/child_a/photos/photo_a",
       {
-        photo_url: "https://example.com/invalid.jpg"
+        image_ref: "https://example.com/invalid.jpg"
       }
     )
   );
@@ -709,9 +771,207 @@ test("49. Other parent child photo update denied", async () => {
 
 test("50. Other parent child photo deletion denied", async () => {
   await assertFails(
-    deleteAs(
+    deletePhotoBatch(
       "parent_b",
+      "child_a",
+      "photo_a"
+    )
+  );
+});
+
+// Additional child and photo security tests
+
+test("93. Same kindergarten nonassigned teacher read denied", async () => {
+  await assertFails(
+    readAs("teacher_same_kg", "children/child_a")
+  );
+});
+
+test("94. Assigned teacher child photo read allowed", async () => {
+  await assertSucceeds(
+    readAs("teacher_a", "children/child_a/photos/photo_a")
+  );
+});
+
+test("95. Nonassigned teacher child photo read denied", async () => {
+  await assertFails(
+    readAs("teacher_same_kg", "children/child_a/photos/photo_a")
+  );
+});
+
+test("96. Teacher assigned class query allowed", async () => {
+  const db = authDb("teacher_a");
+
+  await assertSucceeds(
+    getDocs(
+      query(
+        collection(db, "children"),
+        where("kg_id", "==", "kg_a"),
+        where("class_id", "==", "class_a"),
+        where("status", "==", 1)
+      )
+    )
+  );
+});
+
+test("97. Teacher other class query denied", async () => {
+  const db = authDb("teacher_a");
+
+  await assertFails(
+    getDocs(
+      query(
+        collection(db, "children"),
+        where("kg_id", "==", "kg_a"),
+        where("class_id", "==", "class_b"),
+        where("status", "==", 1)
+      )
+    )
+  );
+});
+
+test("98. Own guardian child query allowed", async () => {
+  const db = authDb("parent_a");
+
+  await assertSucceeds(
+    getDocs(
+      query(
+        collection(db, "children"),
+        where("guardian_ids", "array-contains", "parent_a")
+      )
+    )
+  );
+});
+
+test("99. Nonexistent main photo assignment denied", async () => {
+  await assertFails(
+    updateAs(
+      "parent_a",
+      "children/child_delete",
+      {
+        main_photo_id: "missing_photo"
+      }
+    )
+  );
+});
+
+test("100. Standalone photo creation denied", async () => {
+  await assertFails(
+    createAs(
+      "parent_a",
+      "children/child_delete/photos/photo_standalone",
+      photoData()
+    )
+  );
+});
+
+test("101. Second child photo creation denied", async () => {
+  await assertFails(
+    addPhotoBatch(
+      "parent_a",
+      "child_a",
+      "photo_second"
+    )
+  );
+});
+
+test("102. Main photo deletion without clearing reference denied", async () => {
+  await assertFails(
+    deleteAs(
+      "parent_a",
       "children/child_a/photos/photo_a"
+    )
+  );
+});
+
+test("103. Main photo reference clearing without deletion denied", async () => {
+  await assertFails(
+    updateAs("parent_a", "children/child_a", {
+      main_photo_id: null
+    })
+  );
+});
+
+test("104. Invalid photo field name denied", async () => {
+  await assertFails(
+    addPhotoBatch(
+      "parent_a",
+      "child_delete",
+      "photo_invalid_field",
+      {
+        photo_url: "https://example.com/invalid.jpg",
+        registered_at: serverTimestamp()
+      }
+    )
+  );
+});
+
+test("105. Photo registration time modification denied", async () => {
+  await assertFails(
+    updateAs(
+      "parent_a",
+      "children/child_a/photos/photo_a",
+      {
+        registered_at: Timestamp.now()
+      }
+    )
+  );
+});
+
+test("106. Assigned teacher child photo modification denied", async () => {
+  await assertFails(
+    updateAs(
+      "teacher_a",
+      "children/child_a/photos/photo_a",
+      {
+        image_ref: "https://example.com/invalid.jpg"
+      }
+    )
+  );
+});
+
+test("107. Direct child enrollment creation denied", async () => {
+  await assertFails(
+    createAs(
+      "parent_a",
+      "children/child_direct",
+      {
+        ...childData("Direct Child"),
+        status: 0
+      }
+    )
+  );
+});
+
+test("108. Direct teacher child approval modification denied", async () => {
+  await assertFails(
+    updateAs("teacher_a", "children/child_a", {
+      status: 2
+    })
+  );
+});
+
+test("109. Child query without kindergarten restriction denied", async () => {
+  const db = authDb("teacher_a");
+
+  await assertFails(
+    getDocs(
+      query(
+        collection(db, "children"),
+        where("class_id", "==", "class_a"),
+        where("status", "==", 1)
+      )
+    )
+  );
+});
+
+test("110. Teacher class creation without teacher id denied", async () => {
+  await assertFails(
+    createAs(
+      "teacher_a",
+      "kindergartens/kg_a/classes/class_no_teacher",
+      {
+        name: "Invalid Class"
+      }
     )
   );
 });
