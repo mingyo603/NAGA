@@ -128,9 +128,14 @@ public class PickupRepository {
 
     // ── 3. 오늘 하원 명단 (교사 홈) ────────────────────
 
-    /** 반의 오늘 하원 목록을 실시간 구독한다. (복합 인덱스: class_id + pickup_date) */
-    public ListenerRegistration listenClassPickups(String classId, Listener<List<DailyPickup>> listener) {
+    /**
+     * 반의 오늘 하원 목록을 실시간 구독한다. (복합 인덱스: kg_id + class_id + pickup_date)
+     * kg_id 조건은 보안 규칙(같은 기관만 조회)을 통과하는 데 필요하다.
+     */
+    public ListenerRegistration listenClassPickups(String kgId, String classId,
+                                                   Listener<List<DailyPickup>> listener) {
         return db.collection(FirestorePaths.DAILY_PICKUPS)
+                .whereEqualTo("kg_id", kgId)
                 .whereEqualTo("class_id", classId)
                 .whereEqualTo("pickup_date", today())
                 .addSnapshotListener((snap, e) -> {
