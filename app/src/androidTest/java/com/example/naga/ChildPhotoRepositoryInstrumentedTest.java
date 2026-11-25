@@ -2,33 +2,44 @@ package com.example.naga;
 
 import static org.junit.Assert.*;
 
+import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
 import com.example.naga.data.child.ChildPhotoRepository;
+import com.example.naga.data.child.ChildRepository;
 import com.example.naga.data.common.FirestorePaths;
+import com.example.naga.data.common.model.Child;
 import com.example.naga.data.common.model.ChildPhoto;
 import com.example.naga.data.common.model.ChildStatus;
-
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
-import com.google.firebase.auth.AuthResult;
+import com.google.firebase.FirebaseApp;
+import com.google.firebase.FirebaseOptions;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.firestore.CollectionReference;
 import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
-import com.google.firebase.firestore.QueryDocumentSnapshot;
+import com.google.firebase.firestore.FirebaseFirestoreSettings;
 import com.google.firebase.firestore.Source;
+import com.google.firebase.functions.FirebaseFunctions;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -36,120 +47,123 @@ import java.util.concurrent.TimeUnit;
 @RunWith(AndroidJUnit4.class)
 public class ChildPhotoRepositoryInstrumentedTest {
 
+    private static final String HOST = "10.0.2.2";
+    private static final String PROJECT = "demo-naga";
     private static final String PASSWORD = "Test123456!";
+    private FirebaseApp app;
+    private FirebaseAuth auth;
+    private FirebaseFirestore db;
+    private ChildRepository childRepository;
+    private ChildPhotoRepository repository;
+    private String testId;
+    private String uid;
+    private String email;
+    private final List<String> fixturePaths = new ArrayList<>();
 
-    private final FirebaseAuth auth = FirebaseAuth.getInstance();
-    private final FirebaseFirestore db = FirebaseFirestore.getInstance();
-    private final ChildPhotoRepository repository = new ChildPhotoRepository();
+    @Before
+    public void setUp() throws Exception {
+        testId = UUID.randomUUID().toString().replace("-", "");
+        email = "naga-photo-" + testId + "@example.com";
+        FirebaseOptions options = new FirebaseOptions.Builder()
+                .setProjectId(PROJECT)
+                .setApplicationId("1:1234567890:android:1234567890abcdef")
+                .setApiKey("AIza00000000000000000000000000000000000")
+                .build();
+        app = FirebaseApp.initializeApp(ApplicationProvider.getApplicationContext(),
+                options, "photo-test-" + testId);
+        assertEquals(PROJECT, app.getOptions().getProjectId());
+        auth = FirebaseAuth.getInstance(app);
+        auth.useEmulator(HOST, 9099);
+        db = FirebaseFirestore.getInstance(app);
+        db.setFirestoreSettings(new FirebaseFirestoreSettings.Builder()
+                .setPersistenceEnabled(false).build());
+        db.useEmulator(HOST, 8080);
+        FirebaseFunctions functions = FirebaseFunctions.getInstance(app, "asia-northeast3");
+        functions.useEmulator(HOST, 5001);
+        childRepository = new ChildRepository(auth, db, functions);
+        repository = new ChildPhotoRepository(auth, db, childRepository);
+        FirebaseUser user = await(auth.createUserWithEmailAndPassword(email, PASSWORD)).getUser();
+        assertNotNull(user);
+        uid = user.getUid();
+        // 보호자 프로필만 Emulator 관리자 권한으로 준비한다.
+        String path = "users/" + uid;
+        fixturePaths.add(path);
+        JSONObject fields = new JSONObject()
+                .put("name", new JSONObject().put("stringValue", "Photo Parent"))
+                .put("role", new JSONObject().put("stringValue", "PARENT"))
+                .put("kg_id", new JSONObject().put("nullValue", JSONObject.NULL));
+        JSONObject document = new JSONObject()
+                .put("name", "projects/" + PROJECT + "/databases/(default)/documents/" + path)
+                .put("fields", fields);
+        emulatorDocument("POST", path, new JSONObject().put("writes", new JSONArray()
+                .put(new JSONObject().put("update", document))));
+    }
 
-    private <T> T await(Task<T> task) throws Exception {
+    @Test(timeout = 180000)
+    public void childPhotoSinglePhotoPolicy_works() throws Exception {
+        Child child = new Child();
+        child.name = "사진테스트아이";
+        child.birth_date = "2021-03-04";
+        child.gender = "F";
+        String requestId = ChildRepository.newRequestId();
+        String expectedId = uid + "_" + requestId;
+        fixturePaths.add("children/" + expectedId);
+        String childId = await(childRepository.addChild(child, "Mother", requestId));
+        assertEquals(expectedId, childId);
+        assertEquals(ChildStatus.NOT_ENROLLED, await(childRepository.getChild(childId)).status);
+        DocumentReference childRef = db.collection(FirestorePaths.CHILDREN).document(childId);
+        CollectionReference photosRef = childRef.collection(FirestorePaths.PHOTOS);
+
+        String firstImageRef = "test/photos/" + testId + "/photo1.jpg";
+        String firstId = await(repository.addChildPhoto(childId, firstImageRef));
+        fixturePaths.add(photosRef.document(firstId).getPath());
+        assertNotNull(firstId);
+        assertFalse(firstId.isEmpty());
+
+        DocumentReference firstRef = photosRef.document(firstId);
+        assertTrue(read(firstRef).exists());
+        assertEquals(firstImageRef, read(firstRef).getString("image_ref"));
+        assertNotNull(read(firstRef).getTimestamp("registered_at"));
+        // 한 장이므로 등록 즉시 대표 사진이 되어야 한다.
+        assertEquals(firstId, read(childRef).getString("main_photo_id"));
+
+        List<ChildPhoto> photos = await(repository.getChildPhotos(childId));
+        assertEquals(1, photos.size());
+        assertEquals(firstId, photos.get(0).photo_id);
+
+        // 두 번째 사진 등록은 거부하며 기존 대표 사진을 변경하지 않는다.
+        assertTaskFails(repository.addChildPhoto(
+                childId, "test/photos/" + testId + "/photo2.jpg"));
+        assertEquals(1, await(repository.getChildPhotos(childId)).size());
+        assertEquals(firstId, read(childRef).getString("main_photo_id"));
+
+        // 대표 사진 삭제 시 사진 문서와 참조가 모두 정리된다.
+        await(repository.deleteChildPhoto(childId, firstId));
+        assertFalse(read(firstRef).exists());
+        assertNull(read(childRef).getString("main_photo_id"));
+        assertTrue(await(repository.getChildPhotos(childId)).isEmpty());
+
+        // 삭제 후에는 새 사진 1장을 다시 등록할 수 있다.
+        String replacementRef = "test/photos/" + testId + "/replacement.jpg";
+        String replacementId = await(repository.addChildPhoto(childId, replacementRef));
+        fixturePaths.add(photosRef.document(replacementId).getPath());
+        assertEquals(replacementId, read(childRef).getString("main_photo_id"));
+        assertEquals(1, await(repository.getChildPhotos(childId)).size());
+        assertEquals(replacementRef,
+                read(photosRef.document(replacementId)).getString("image_ref"));
+
+        // 존재하지 않는 아이에게 사진을 등록할 수 없다.
+        assertTaskFails(repository.addChildPhoto(
+                "missing_child_" + testId, "test/missing.jpg"));
+
+    }
+
+    private static <T> T await(Task<T> task) throws Exception {
         return Tasks.await(task, 30, TimeUnit.SECONDS);
     }
 
     private DocumentSnapshot read(DocumentReference ref) throws Exception {
         return await(ref.get(Source.SERVER));
-    }
-
-    @Test(timeout = 180000)
-    public void childPhotoSinglePhotoPolicy_works() throws Exception {
-        String testId = UUID.randomUUID().toString().replace("-", "");
-        String email = "naga-photo-" + testId + "@example.com";
-        String childId = "part_a_test_child_" + testId;
-        String uid = null;
-        boolean testPassed = false;
-        List<String> cleanupErrors = new ArrayList<>();
-
-        DocumentReference childRef = db.collection(FirestorePaths.CHILDREN)
-                .document(childId);
-        CollectionReference photosRef = childRef.collection(FirestorePaths.PHOTOS);
-
-        try {
-            auth.signOut();
-            AuthResult result = await(auth.createUserWithEmailAndPassword(email, PASSWORD));
-            FirebaseUser testUser = result.getUser();
-            assertNotNull(testUser);
-            uid = testUser.getUid();
-
-            // 새 Repository의 권한 검증에 맞춰 실제 보호자 UID를 등록한다.
-            Map<String, Object> childData = new HashMap<>();
-            childData.put("name", "사진테스트아이");
-            childData.put("status", ChildStatus.APPROVED);
-            childData.put("guardian_ids", Collections.singletonList(uid));
-            childData.put("main_photo_id", null);
-            await(childRef.set(childData));
-
-            String firstImageRef = "test/photos/" + testId + "/photo1.jpg";
-            String firstId = await(repository.addChildPhoto(childId, firstImageRef));
-            assertNotNull(firstId);
-            assertFalse(firstId.isEmpty());
-
-            DocumentReference firstRef = photosRef.document(firstId);
-            assertTrue(read(firstRef).exists());
-            assertEquals(firstImageRef, read(firstRef).getString("image_ref"));
-            assertNotNull(read(firstRef).getTimestamp("registered_at"));
-            // 한 장이므로 등록 즉시 대표 사진이 되어야 한다.
-            assertEquals(firstId, read(childRef).getString("main_photo_id"));
-
-            List<ChildPhoto> photos = await(repository.getChildPhotos(childId));
-            assertEquals(1, photos.size());
-            assertEquals(firstId, photos.get(0).photo_id);
-
-            // 두 번째 사진 등록은 거부하며 기존 대표 사진을 변경하지 않는다.
-            assertTaskFails(repository.addChildPhoto(
-                    childId, "test/photos/" + testId + "/photo2.jpg"));
-            assertEquals(1, await(repository.getChildPhotos(childId)).size());
-            assertEquals(firstId, read(childRef).getString("main_photo_id"));
-
-            // 대표 사진 삭제 시 사진 문서와 참조가 모두 정리된다.
-            await(repository.deleteChildPhoto(childId, firstId));
-            assertFalse(read(firstRef).exists());
-            assertNull(read(childRef).getString("main_photo_id"));
-            assertTrue(await(repository.getChildPhotos(childId)).isEmpty());
-
-            // 삭제 후에는 새 사진 1장을 다시 등록할 수 있다.
-            String replacementRef = "test/photos/" + testId + "/replacement.jpg";
-            String replacementId = await(repository.addChildPhoto(childId, replacementRef));
-            assertEquals(replacementId, read(childRef).getString("main_photo_id"));
-            assertEquals(1, await(repository.getChildPhotos(childId)).size());
-            assertEquals(replacementRef,
-                    read(photosRef.document(replacementId)).getString("image_ref"));
-
-            // 존재하지 않는 아이에게 사진을 등록할 수 없다.
-            assertTaskFails(repository.addChildPhoto(
-                    "missing_child_" + testId, "test/missing.jpg"));
-
-            testPassed = true;
-        } finally {
-            try {
-                for (QueryDocumentSnapshot doc : await(photosRef.get(Source.SERVER))) {
-                    safeDelete(doc.getReference(), cleanupErrors);
-                }
-            } catch (Exception e) {
-                cleanupErrors.add("사진 목록 정리 실패: " + e.getMessage());
-            }
-            safeDelete(childRef, cleanupErrors);
-
-            if (uid != null) {
-                try {
-                    FirebaseUser current = auth.getCurrentUser();
-                    if (current == null || !uid.equals(current.getUid())) {
-                        current = await(auth.signInWithEmailAndPassword(email, PASSWORD))
-                                .getUser();
-                    }
-                    if (current == null || !uid.equals(current.getUid())) {
-                        cleanupErrors.add("테스트 계정 UID 불일치");
-                    } else {
-                        await(current.delete());
-                    }
-                } catch (Exception e) {
-                    cleanupErrors.add("Auth 계정 정리 실패: " + e.getMessage());
-                }
-            }
-            auth.signOut();
-            if (testPassed && !cleanupErrors.isEmpty()) {
-                fail("기능 테스트는 성공했으나 데이터 정리에 실패했습니다: " + cleanupErrors);
-            }
-        }
     }
 
     private void assertTaskFails(Task<?> task) throws Exception {
@@ -162,11 +176,73 @@ public class ChildPhotoRepositoryInstrumentedTest {
         fail("실패해야 하는 작업이 성공했습니다.");
     }
 
-    private void safeDelete(DocumentReference ref, List<String> errors) {
+    private static void emulatorDocument(String method, String path, JSONObject body)
+            throws Exception {
+        String endpoint = "http://" + HOST + ":8080/v1/projects/" + PROJECT
+                + "/databases/(default)/documents";
+        URL url = new URL("POST".equals(method)
+                ? endpoint + ":commit" : endpoint + "/" + path);
+        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
         try {
-            await(ref.delete());
-        } catch (Exception e) {
-            errors.add(ref.getPath() + ": " + e.getMessage());
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(10000);
+            connection.setReadTimeout(10000);
+            connection.setRequestMethod(method);
+            connection.setRequestProperty("Authorization", "Bearer owner");
+            if (body != null) {
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json");
+                try (OutputStream out = connection.getOutputStream()) {
+                    out.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            int status = connection.getResponseCode();
+            if (status < 200 || status >= 300) {
+                if (!("DELETE".equals(method) && status == 404)) {
+                    throw new IOException("Emulator fixture " + method + " " + path
+                            + " failed: HTTP " + status);
+                }
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    @After
+    public void tearDown() throws Exception {
+        List<Exception> failures = new ArrayList<>();
+        // 보안 규칙을 우회하는 정리는 로컬 Emulator의 테스트 문서에만 수행한다.
+        Collections.reverse(fixturePaths);
+        for (String path : fixturePaths) {
+            try {
+                emulatorDocument("DELETE", path, null);
+            } catch (Exception e) {
+                failures.add(e);
+            }
+        }
+        if (auth != null) {
+            try {
+                FirebaseUser user = auth.getCurrentUser();
+                if (uid != null && (user == null || !uid.equals(user.getUid()))) {
+                    user = await(auth.signInWithEmailAndPassword(email, PASSWORD)).getUser();
+                }
+                if (uid != null && user != null && uid.equals(user.getUid())) {
+                    await(user.delete());
+                }
+            } catch (Exception e) {
+                failures.add(e);
+            } finally {
+                auth.signOut();
+            }
+        }
+        if (db != null) {
+            try { await(db.terminate()); } catch (Exception e) { failures.add(e); }
+        }
+        if (app != null) app.delete();
+        if (!failures.isEmpty()) {
+            Exception error = new Exception("Local emulator fixture cleanup failed");
+            for (Exception failure : failures) error.addSuppressed(failure);
+            throw error;
         }
     }
 }
