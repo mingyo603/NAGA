@@ -875,7 +875,7 @@ service cloud.firestore {
             ])
             && request.resource.data.noti_type in [
               'PICKUP_REQUEST', 'PICKUP_ACCEPTED', 'PICKUP_CANCELED',
-              'HANDOVER', 'CHAT'
+                        'HANDOVER', 'CHAT', 'PICKUP_GUARDIAN_CHANGED'
             ]
             && request.resource.data.title is string
             && request.resource.data.title.size() > 0

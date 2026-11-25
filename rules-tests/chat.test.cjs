@@ -320,3 +320,12 @@ test("C 명예의 전당 공개 여부는 본인만 바꿀 수 있다", async ()
   await assertFails(updateDoc(doc(dbOf("alice"), "users/bob"), { hof_public: false }));
   await assertFails(updateDoc(doc(dbOf("bob"), "users/bob"), { hof_public: "no" }));
 });
+
+test("C 당일 담당자 변경 알림은 보낼 수 있고, 가입 요청 알림은 앱이 직접 만들 수 없다 (서버 전용)", async () => {
+  await assertSucceeds(setDoc(doc(dbOf("alice"), "users/bob/notifications/n1"),
+    notiData({ noti_type: "PICKUP_GUARDIAN_CHANGED", ref_type: "PICKUP", ref_id: PICKUP_ID })));
+  await assertFails(setDoc(doc(dbOf("alice"), "users/bob/notifications/n2"),
+    notiData({ noti_type: "JOIN_REQUEST", ref_type: "CHILD", ref_id: "child_a" })));
+  await assertFails(setDoc(doc(dbOf("alice"), "users/bob/notifications/n3"),
+    notiData({ noti_type: "JOIN_REQUEST", ref_type: "TEACHER_REQUEST", ref_id: "alice" })));
+});
