@@ -77,7 +77,7 @@ public class PickupFlowInstrumentedTest {
         // 가짜 Tmap: 항상 300초(5분), 1200m
         RouteFinder fakeRoutes = (from, to, mode) ->
                 Tasks.forResult(new Route(300, 1200, Collections.emptyList()));
-        HelperStatsRecorder fakeStats = (kg, uid) -> {
+        HelperStatsRecorder fakeStats = (kg, uid, pickupId) -> {
             helpCount.incrementAndGet();
             return Tasks.forResult(null);
         };
@@ -253,7 +253,7 @@ public class PickupFlowInstrumentedTest {
         PickupRequestRepository realRequestRepo =
                 new PickupRequestRepository(db, fakeSender, new ChatRepository(db, fakeSender), realRoutes);
         LocationRepository realLocationRepo =
-                new LocationRepository(db, (kg, uid) -> Tasks.forResult(null), realRoutes);
+                new LocationRepository(db, (kg, uid, pickupId) -> Tasks.forResult(null), realRoutes);
 
         DailyPickup pA = await(pickupRepo.ensureTodayPickup(childA));
         await(pickupRepo.ensureTodayPickup(childB));
@@ -300,7 +300,7 @@ public class PickupFlowInstrumentedTest {
         PickupRequestRepository req =
                 new PickupRequestRepository(db, fakeSender, new ChatRepository(db, fakeSender), (f, t, m) ->
                         Tasks.forResult(new Route(300, 1200, Collections.emptyList())));
-        LocationRepository loc = new LocationRepository(db, (kg, uid) -> Tasks.forResult(null), countingRoutes);
+        LocationRepository loc = new LocationRepository(db, (kg, uid, pickupId) -> Tasks.forResult(null), countingRoutes);
 
         // 대리 하원 준비: 요청 → 수락 → 출발 → 교사 확인
         DailyPickup pA = await(pickupRepo.ensureTodayPickup(childA));
@@ -394,7 +394,7 @@ public class PickupFlowInstrumentedTest {
             int n = routeCalls.incrementAndGet();
             return Tasks.forResult(new Route(n == 1 ? 600 : 240, n == 1 ? 2000 : 800, Collections.emptyList()));
         };
-        LocationRepository loc = new LocationRepository(db, (kg, uid) -> Tasks.forResult(null), countingRoutes);
+        LocationRepository loc = new LocationRepository(db, (kg, uid, pickupId) -> Tasks.forResult(null), countingRoutes);
         loc.setEtaIntervalMs(2000);     // 테스트에서는 1분 대신 2초
 
         handedOverProxy(loc);
