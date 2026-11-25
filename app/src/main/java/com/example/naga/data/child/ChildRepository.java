@@ -4,6 +4,9 @@ import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.Child;
 import com.example.naga.data.common.model.ChildStatus;
 import com.example.naga.data.common.model.KindergartenClass;
+import com.example.naga.data.common.model.ChildGuardian;
+import com.example.naga.data.common.model.User;
+import com.example.naga.data.common.model.UserRole;
 
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
@@ -14,6 +17,7 @@ import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.FieldValue;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.QuerySnapshot;
+import com.google.firebase.firestore.DocumentSnapshot;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -76,7 +80,8 @@ public class ChildRepository {
         data.put("name", child.name.trim());
         data.put("birth_date", child.birth_date);
         data.put("gender", child.gender);
-        data.put("main_photo_id", child.main_photo_id);
+        // 등록 시에는 아직 저장된 사진이 없으므로 임의의 대표 사진 ID를 허용하지 않는다.
+        data.put("main_photo_id", null);
         data.put("status", ChildStatus.PENDING);
         data.put("decided_at", null);
         data.put("decided_by", null);
@@ -90,202 +95,194 @@ public class ChildRepository {
                 );
     }
 
-    // 보호자: 원 가입 요청
-    // 최초 상태는 승인 대기
+    // 보호자: 원생 가입 요청. 보호자 정보와 실제 반 존재 여부를 확인한다.
     public Task<String> requestChildEnrollment(Child child) {
-
         FirebaseUser currentUser = firebaseAuth.getCurrentUser();
-
-        if (currentUser == null) {
-            return error("로그인이 필요합니다.");
+        if (currentUser == null) return error("로그인이 필요합니다.");
+        if (child == null) return error("아이 정보가 필요합니다.");
+        if (isBlank(child.name) || isBlank(child.kg_id) || isBlank(child.class_id)) {
+            return error("아이 이름, 기관 ID, 반 ID가 필요합니다.");
+        }
+        String uid = currentUser.getUid();
+        if (child.guardian_ids == null || child.guardian_ids.isEmpty()
+                || !child.guardian_ids.contains(uid)
+                || child.guardians == null || child.guardians.isEmpty()) {
+            return error("가입 요청자가 보호자 목록과 상세 정보에 포함되어야 합니다.");
+        }
+        Set<String> uniqueIds = new LinkedHashSet<>();
+        int primaryCount = 0;
+        for (String guardianId : child.guardian_ids) {
+            if (isBlank(guardianId) || !uniqueIds.add(guardianId)) {
+                return error("보호자 UID가 비어 있거나 중복되어 있습니다.");
+            }
+            ChildGuardian guardian = child.guardians.get(guardianId);
+            if (guardian == null || isBlank(guardian.relation)) {
+                return error("보호자 관계 정보가 누락되어 있습니다.");
+            }
+            if (guardian.is_primary) primaryCount++;
+        }
+        if (child.guardians.size() != uniqueIds.size() || primaryCount != 1) {
+            return error("보호자 정보가 일치하지 않거나 주 보호자가 하나가 아닙니다.");
         }
 
-        if (child == null) {
-            return error("아이 정보가 필요합니다.");
-        }
-
-        String guardianUid = currentUser.getUid();
-
-        if (child.guardian_ids == null
-                || !child.guardian_ids.contains(guardianUid)) {
-            return error(
-                    "가입 요청자 UID가 보호자 목록에 포함되어야 합니다."
-            );
-        }
-
-        Child requestChild = new Child();
-
-        requestChild.kg_id = child.kg_id;
-        requestChild.class_id = child.class_id;
-        requestChild.name = child.name;
-        requestChild.birth_date = child.birth_date;
-        requestChild.gender = child.gender;
-        requestChild.main_photo_id = child.main_photo_id;
-        requestChild.guardians = child.guardians;
-        requestChild.guardian_ids = child.guardian_ids;
-
-        requestChild.status = ChildStatus.PENDING;
-        requestChild.decided_at = null;
-        requestChild.decided_by = null;
-
-        return createChild(requestChild);
+        DocumentReference userRef = db.collection(FirestorePaths.USERS).document(uid);
+        DocumentReference classRef = db.collection(FirestorePaths.KINDERGARTENS)
+                .document(child.kg_id).collection(FirestorePaths.CLASSES)
+                .document(child.class_id);
+        return userRef.get().onSuccessTask(userSnapshot -> {
+            User user = userSnapshot.toObject(User.class);
+            if (user == null || !UserRole.PARENT.name().equals(user.role)) {
+                return error("보호자 계정만 원생 가입을 신청할 수 있습니다.");
+            }
+            if (!isBlank(user.kg_id) && !user.kg_id.equals(child.kg_id)) {
+                return error("이미 다른 원에 소속된 보호자입니다.");
+            }
+            return classRef.get().onSuccessTask(classSnapshot -> {
+                if (!classSnapshot.exists()) {
+                    return error("가입할 반이 존재하지 않습니다.");
+                }
+                Child requestChild = new Child();
+                requestChild.kg_id = child.kg_id;
+                requestChild.class_id = child.class_id;
+                requestChild.name = child.name;
+                requestChild.birth_date = child.birth_date;
+                requestChild.gender = child.gender;
+                requestChild.main_photo_id = null;
+                requestChild.guardians = new HashMap<>(child.guardians);
+                requestChild.guardian_ids = new ArrayList<>(uniqueIds);
+                return createChild(requestChild);
+            });
+        });
     }
 
-    // 아이 정보 조회
+    // 아이 조회: 보호자 또는 해당 반 담당 교사만 가능하다.
     public Task<Child> getChild(String childId) {
+        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
+        if (currentUser == null) return error("로그인이 필요합니다.");
+        if (isBlank(childId)) return error("아이 ID가 필요합니다.");
+        String uid = currentUser.getUid();
+        return childrenCollection().document(childId).get().onSuccessTask(snapshot -> {
+            Child child = snapshot.toObject(Child.class);
+            if (child == null) return error("아이 정보를 찾을 수 없습니다.");
+            if (child.guardian_ids != null && child.guardian_ids.contains(uid)) {
+                return Tasks.forResult(child);
+            }
+            return verifyClassTeacher(uid, child.kg_id, child.class_id)
+                    .onSuccessTask(unused -> Tasks.forResult(child));
+        });
+    }
 
-        if (!isLoggedIn()) {
-            return error("로그인이 필요합니다.");
+    // 자신의 보호자 UID로만 조회할 수 있다.
+    public Task<QuerySnapshot> getChildrenByGuardian(String guardianUid) {
+        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
+        if (currentUser == null) return error("로그인이 필요합니다.");
+        if (isBlank(guardianUid)) return error("보호자 UID가 필요합니다.");
+        if (!currentUser.getUid().equals(guardianUid)) {
+            return error("본인의 원생 목록만 조회할 수 있습니다.");
         }
+        return childrenCollection().whereArrayContains("guardian_ids", guardianUid).get();
+    }
 
-        if (isBlank(childId)) {
-            return error("아이 ID가 필요합니다.");
-        }
+    // 교사는 자신의 소속 원에서 담당하는 반의 목록만 조회할 수 있다.
+    public Task<QuerySnapshot> getPendingChildrenByClass(String classId) {
+        return getChildrenByClassAndStatus(classId, ChildStatus.PENDING);
+    }
 
-        return childrenCollection()
-                .document(childId)
-                .get()
-                .onSuccessTask(snapshot -> {
+    public Task<QuerySnapshot> getApprovedChildrenByClass(String classId) {
+        return getChildrenByClassAndStatus(classId, ChildStatus.APPROVED);
+    }
 
-                    if (!snapshot.exists()) {
-                        return error(
-                                "아이 정보를 찾을 수 없습니다."
-                        );
+    private Task<QuerySnapshot> getChildrenByClassAndStatus(String classId, int status) {
+        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
+        if (currentUser == null) return error("로그인이 필요합니다.");
+        if (isBlank(classId)) return error("반 ID가 필요합니다.");
+        String uid = currentUser.getUid();
+        return db.collection(FirestorePaths.USERS).document(uid).get()
+                .onSuccessTask(userSnapshot -> {
+                    User user = userSnapshot.toObject(User.class);
+                    if (user == null || !UserRole.TEACHER.name().equals(user.role)
+                            || isBlank(user.kg_id)) {
+                        return error("소속된 원의 교사만 조회할 수 있습니다.");
                     }
-
-                    Child child = snapshot.toObject(Child.class);
-
-                    if (child == null) {
-                        return error(
-                                "아이 정보를 불러올 수 없습니다."
-                        );
-                    }
-
-                    return Tasks.forResult(child);
+                    return verifyClassTeacher(uid, user.kg_id, classId)
+                            .onSuccessTask(unused -> childrenCollection()
+                                    .whereEqualTo("class_id", classId)
+                                    .whereEqualTo("status", status)
+                                    .get());
                 });
     }
 
-    // 보호자 ID 기준 아이 목록 조회
-    public Task<QuerySnapshot> getChildrenByGuardian(
-            String guardianUid) {
-
-        if (!isLoggedIn()) {
-            return error("로그인이 필요합니다.");
-        }
-
-        if (isBlank(guardianUid)) {
-            return error("보호자 UID가 필요합니다.");
-        }
-
-        return childrenCollection()
-                .whereArrayContains(
-                        "guardian_ids",
-                        guardianUid
-                )
-                .get();
+    private Task<Void> verifyClassTeacher(String uid, String kgId, String classId) {
+        if (isBlank(kgId) || isBlank(classId)) return error("기관 또는 반 정보가 없습니다.");
+        DocumentReference userRef = db.collection(FirestorePaths.USERS).document(uid);
+        DocumentReference classRef = db.collection(FirestorePaths.KINDERGARTENS)
+                .document(kgId).collection(FirestorePaths.CLASSES).document(classId);
+        return userRef.get().onSuccessTask(userSnapshot -> {
+            User user = userSnapshot.toObject(User.class);
+            if (user == null || !UserRole.TEACHER.name().equals(user.role)
+                    || !kgId.equals(user.kg_id)) {
+                return error("해당 원에 소속된 교사만 조회할 수 있습니다.");
+            }
+            return classRef.get().onSuccessTask(classSnapshot -> {
+                KindergartenClass kindergartenClass = classSnapshot.toObject(KindergartenClass.class);
+                if (kindergartenClass == null || !uid.equals(kindergartenClass.teacher_id)) {
+                    return error("해당 반의 담당 교사만 조회할 수 있습니다.");
+                }
+                return Tasks.forResult(null);
+            });
+        });
     }
 
-    // 교사: 가입 요청 목록 조회
-    public Task<QuerySnapshot> getPendingChildrenByClass(
-            String classId) {
-
-        if (!isLoggedIn()) {
-            return error("로그인이 필요합니다.");
+    // 원생 기본정보 변경은 해당 아이 보호자만 가능하다.
+    public Task<Void> updateChildInfo(String childId, String name,
+                                      String birthDate, String gender) {
+        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
+        if (currentUser == null) return error("로그인이 필요합니다.");
+        if (isBlank(childId)) return error("아이 ID가 필요합니다.");
+        if (isBlank(name) || isBlank(birthDate) || isBlank(gender)) {
+            return error("이름, 생년월일, 성별 정보가 필요합니다.");
         }
-
-        if (isBlank(classId)) {
-            return error("반 ID가 필요합니다.");
-        }
-
-        return childrenCollection()
-                .whereEqualTo("class_id", classId)
-                .whereEqualTo(
-                        "status",
-                        ChildStatus.PENDING
-                )
-                .get();
+        String uid = currentUser.getUid();
+        DocumentReference childRef = childrenCollection().document(childId);
+        return db.<Void>runTransaction(tx -> {
+            Child child = tx.get(childRef).toObject(Child.class);
+            if (child == null) throw new IllegalStateException("아이 정보가 없습니다.");
+            if (child.guardian_ids == null || !child.guardian_ids.contains(uid)) {
+                throw new IllegalStateException("해당 아이의 보호자만 수정할 수 있습니다.");
+            }
+            Map<String, Object> updates = new HashMap<>();
+            updates.put("name", name.trim());
+            updates.put("birth_date", birthDate.trim());
+            updates.put("gender", gender.trim());
+            tx.update(childRef, updates);
+            return null;
+        });
     }
 
-    // 교사: 승인된 원생 목록 조회
-    public Task<QuerySnapshot> getApprovedChildrenByClass(
-            String classId) {
-
-        if (!isLoggedIn()) {
-            return error("로그인이 필요합니다.");
+    // 사진 문서가 실제로 존재하는 경우에만 대표 사진으로 지정한다.
+    public Task<Void> updateMainPhoto(String childId, String photoId) {
+        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
+        if (currentUser == null) return error("로그인이 필요합니다.");
+        if (isBlank(childId) || isBlank(photoId)) {
+            return error("아이 ID와 사진 ID가 필요합니다.");
         }
-
-        if (isBlank(classId)) {
-            return error("반 ID가 필요합니다.");
-        }
-
-        return childrenCollection()
-                .whereEqualTo("class_id", classId)
-                .whereEqualTo(
-                        "status",
-                        ChildStatus.APPROVED
-                )
-                .get();
-    }
-
-    // 아이 기본정보 수정
-    public Task<Void> updateChildInfo(
-            String childId,
-            String name,
-            String birthDate,
-            String gender) {
-
-        if (!isLoggedIn()) {
-            return error("로그인이 필요합니다.");
-        }
-
-        if (isBlank(childId)) {
-            return error("아이 ID가 필요합니다.");
-        }
-
-        if (isBlank(name)) {
-            return error("아이 이름을 입력해주세요.");
-        }
-
-        if (birthDate == null || gender == null) {
-            return error(
-                    "생년월일과 성별 정보가 필요합니다."
-            );
-        }
-
-        Map<String, Object> updates = new HashMap<>();
-
-        updates.put("name", name.trim());
-        updates.put("birth_date", birthDate);
-        updates.put("gender", gender);
-
-        return childrenCollection()
-                .document(childId)
-                .update(updates);
-    }
-
-    // 아이 대표 사진 ID 변경
-    public Task<Void> updateMainPhoto(
-            String childId,
-            String photoId) {
-
-        if (!isLoggedIn()) {
-            return error("로그인이 필요합니다.");
-        }
-
-        if (isBlank(childId)) {
-            return error("아이 ID가 필요합니다.");
-        }
-
-        if (isBlank(photoId)) {
-            return error("사진 ID가 필요합니다.");
-        }
-
-        return childrenCollection()
-                .document(childId)
-                .update(
-                        "main_photo_id",
-                        photoId
-                );
+        String uid = currentUser.getUid();
+        DocumentReference childRef = childrenCollection().document(childId);
+        DocumentReference photoRef = childRef.collection(FirestorePaths.PHOTOS).document(photoId);
+        return db.<Void>runTransaction(tx -> {
+            DocumentSnapshot childSnapshot = tx.get(childRef);
+            DocumentSnapshot photoSnapshot = tx.get(photoRef);
+            Child child = childSnapshot.toObject(Child.class);
+            if (child == null) throw new IllegalStateException("아이 정보가 없습니다.");
+            if (child.guardian_ids == null || !child.guardian_ids.contains(uid)) {
+                throw new IllegalStateException("해당 아이의 보호자만 대표 사진을 지정할 수 있습니다.");
+            }
+            if (!photoSnapshot.exists()) {
+                throw new IllegalStateException("존재하지 않는 사진을 대표 사진으로 지정할 수 없습니다.");
+            }
+            tx.update(childRef, "main_photo_id", photoId);
+            return null;
+        });
     }
 
     // 교사: 아이 가입 승인
@@ -348,7 +345,14 @@ public class ChildRepository {
                 );
             }
 
-            // 2. 해당 반을 담당하는 교사인지 확인
+            // 2. 소속 원의 교사인지와 해당 반의 담당자인지 확인
+            DocumentReference teacherRef = db.collection(FirestorePaths.USERS)
+                    .document(teacherUid);
+            User actingTeacher = transaction.get(teacherRef).toObject(User.class);
+            if (actingTeacher == null || !UserRole.TEACHER.name().equals(actingTeacher.role)
+                    || !child.kg_id.equals(actingTeacher.kg_id)) {
+                throw new IllegalStateException("해당 원 소속 교사만 승인·거절할 수 있습니다.");
+            }
             DocumentReference classRef = db
                     .collection(FirestorePaths.KINDERGARTENS)
                     .document(child.kg_id)
@@ -406,13 +410,12 @@ public class ChildRepository {
                             .collection(FirestorePaths.USERS)
                             .document(guardianUid);
 
-                    if (!transaction.get(guardianRef).exists()) {
+                    User guardian = transaction.get(guardianRef).toObject(User.class);
+                    if (guardian == null || !UserRole.PARENT.name().equals(guardian.role)
+                            || (!isBlank(guardian.kg_id) && !child.kg_id.equals(guardian.kg_id))) {
                         throw new IllegalStateException(
-                                "보호자 회원 정보를 찾을 수 없습니다: "
-                                        + guardianUid
-                        );
+                                "보호자 회원정보 또는 소속 원이 올바르지 않습니다: " + guardianUid);
                     }
-
                     guardianRefs.add(guardianRef);
                 }
             }

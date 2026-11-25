@@ -165,6 +165,7 @@ public class ChildRepositoryInstrumentedTest {
 
             teacherData.put("name", "테스트교사");
             teacherData.put("role", UserRole.TEACHER.name());
+            teacherData.put("kg_id", kgId);
 
             await(teacherRef.set(teacherData));
 
@@ -203,6 +204,12 @@ public class ChildRepositoryInstrumentedTest {
             approvedChildId = await(
                     repository.requestChildEnrollment(firstChild)
             );
+
+            // 본인 외 보호자의 목록 조회는 차단한다.
+            assertTaskFails(repository.getChildrenByGuardian(secondGuardianUid));
+
+            // 존재하지 않는 사진을 대표 사진으로 지정할 수 없다.
+            assertTaskFails(repository.updateMainPhoto(approvedChildId, "missing_photo"));
 
             // 6. 가입 거절용 아이 등록 요청
             Child secondChild = createTestChild(
@@ -286,6 +293,10 @@ public class ChildRepositoryInstrumentedTest {
                     read(secondGuardianRef).getString("kg_id")
             );
 
+            // 교사는 보호자 전용 정보 수정 작업을 수행할 수 없다.
+            assertTaskFails(repository.updateChildInfo(
+                    approvedChildId, "변경불가", "2020-01-01", "F"));
+
             // 10. 두 번째 아이 거절
             await(repository.rejectChildEnrollment(
                     rejectedChildId
@@ -323,9 +334,33 @@ public class ChildRepositoryInstrumentedTest {
                     )
             );
 
+            // 보호자는 자신의 아이를 조회하고 기본정보를 수정할 수 있다.
+            auth.signOut();
+            await(auth.signInWithEmailAndPassword(guardianEmail, PASSWORD));
+            assertEquals(approvedChildId, await(repository.getChild(approvedChildId)).child_id);
+            await(repository.updateChildInfo(
+                    approvedChildId, "정보수정아이", "2020-01-01", "F"));
+            assertEquals("정보수정아이", read(approvedRef).getString("name"));
+
+            // 존재하는 사진은 대표 사진으로 설정 가능하다.
+            DocumentReference photoRef = approvedRef.collection(FirestorePaths.PHOTOS)
+                    .document("test_main_photo");
+            Map<String, Object> photoData = new HashMap<>();
+            photoData.put("image_ref", "test/photo.jpg");
+            await(photoRef.set(photoData));
+            await(repository.updateMainPhoto(approvedChildId, photoRef.getId()));
+            assertEquals(photoRef.getId(), read(approvedRef).getString("main_photo_id"));
+
             testPassed = true;
 
         } finally {
+
+            // 대표 사진 테스트 문서 정리
+            if (approvedChildId != null) {
+                safeDelete(db.collection(FirestorePaths.CHILDREN)
+                        .document(approvedChildId).collection(FirestorePaths.PHOTOS)
+                        .document("test_main_photo"), cleanupErrors);
+            }
 
             // 테스트용으로 생성한 문서만 삭제
             if (approvedChildId != null) {
@@ -465,6 +500,15 @@ public class ChildRepositoryInstrumentedTest {
         }
 
         return false;
+    }
+
+    private void assertTaskFails(Task<?> task) throws Exception {
+        try {
+            await(task);
+            fail("권한 또는 데이터 검증이 필요한 작업이 성공했습니다.");
+        } catch (java.util.concurrent.ExecutionException expected) {
+            assertNotNull(expected.getCause());
+        }
     }
 
     private void safeDelete(
