@@ -25,7 +25,8 @@ const {
   serverTimestamp,
   increment,
   arrayUnion,
-  GeoPoint
+  GeoPoint,
+  Timestamp
 } = require("firebase/firestore");
 
 let testEnv;
@@ -65,19 +66,25 @@ function dbOf(uid) {
 }
 
 // 메시지 저장 + 방 미리보기 갱신 (ChatRepository.writeMessage 와 같은 모양)
+// 채팅 목록 미리보기 (ChatRepository.preview 와 같게)
+function preview(text) {
+  return text.length > 50 ? text.substring(0, 50) + "…" : text;
+}
+
 function sendMessage(uid, overrides = {}, roomOverrides = {}) {
   const db = dbOf(uid);
   const msgRef = doc(collection(db, `chat_rooms/${ROOM_ID}/messages`));
-  const batch = writeBatch(db);
-  batch.set(msgRef, {
+  const msg = {
     sender_id: uid,
     msg_type: "TEXT",
     content: "안녕하세요",
     created_at: serverTimestamp(),
     ...overrides
-  });
+  };
+  const batch = writeBatch(db);
+  batch.set(msgRef, msg);
   batch.update(doc(db, "chat_rooms", ROOM_ID), {
-    last_msg: "안녕하세요",
+    last_msg: preview(msg.content),
     last_msg_at: serverTimestamp(),
     last_msg_id: msgRef.id,
     [`last_read.${uid}`]: msgRef.id,
@@ -121,7 +128,9 @@ async function seedPickup(overrides = {}) {
       status: 40,
       guardian_id: "bob",
       original_guardian_id: "alice",
+      requested_by: "alice",
       request_status: 20,
+      arrived_home_at: Timestamp.now(),
       ...overrides
     }));
 }
@@ -215,6 +224,12 @@ test("C 메시지: 참여자가 아니거나 남의 이름으로 보내거나 �
   }));
 });
 
+test("C 채팅 목록 미리보기는 실제 메시지 내용과 같아야 한다 (긴 글은 앞 50자 + …)", async () => {
+  await seedRoom();
+  await assertFails(sendMessage("alice", {}, { last_msg: "가짜 미리보기" }));
+  await assertSucceeds(sendMessage("alice", { content: "가".repeat(60) }));
+});
+
 test("C 메시지는 참여자만 읽고, 수정·삭제는 불가", async () => {
   await seedRoom();
   await testEnv.withSecurityRulesDisabled(async (c) =>
@@ -244,13 +259,35 @@ test("C 읽음 처리는 내 읽음 위치만 바꿀 수 있다", async () => {
 
 // ───────── 알림 ─────────
 
-test("C 같은 기관 사람에게 알림을 보낼 수 있다", async () => {
+test("C 같은 채팅방·같은 하원의 관계자에게 알림을 보낼 수 있다", async () => {
+  await seedRoom();
+  await seedPickup();
   await assertSucceeds(setDoc(doc(dbOf("alice"), "users/bob/notifications/n1"), notiData()));
   await assertSucceeds(setDoc(doc(dbOf("alice"), "users/bob/notifications/n2"),
     notiData({ noti_type: "PICKUP_REQUEST", ref_type: "PICKUP", ref_id: PICKUP_ID })));
 });
 
+test("C 알림: 실제 채팅방·하원과 관계없는 사람끼리는 보낼 수 없다", async () => {
+  await seedRoom();
+  await seedPickup();
+  // 채팅방에 없는 carol 에게 / carol 이 채팅 알림 보내기
+  await assertFails(setDoc(doc(dbOf("alice"), "users/carol/notifications/n1"), notiData()));
+  await assertFails(setDoc(doc(dbOf("carol"), "users/bob/notifications/n1"), notiData()));
+  // 하원과 관계없는 carol 에게 / carol 이 하원 알림 보내기
+  const pickupNoti = notiData({ noti_type: "HANDOVER", ref_type: "PICKUP", ref_id: PICKUP_ID });
+  await assertFails(setDoc(doc(dbOf("alice"), "users/carol/notifications/n2"), pickupNoti));
+  await assertFails(setDoc(doc(dbOf("carol"), "users/bob/notifications/n2"), pickupNoti));
+  // 없는 채팅방·하원, 종류와 대상이 안 맞는 알림
+  await assertFails(setDoc(doc(dbOf("alice"), "users/bob/notifications/n3"),
+    notiData({ ref_id: "alice_nobody" })));
+  await assertFails(setDoc(doc(dbOf("alice"), "users/bob/notifications/n4"),
+    notiData({ noti_type: "HANDOVER", ref_type: "PICKUP", ref_id: "nope_20000101" })));
+  await assertFails(setDoc(doc(dbOf("alice"), "users/bob/notifications/n5"),
+    notiData({ noti_type: "HANDOVER" })));
+});
+
 test("C 알림 보내기: 다른 기관·읽음 상태·이상한 종류·긴 제목은 실패", async () => {
+  await seedRoom();
   await assertFails(setDoc(doc(dbOf("alice"), "users/dave/notifications/n1"), notiData()));
   await assertFails(setDoc(doc(dbOf("dave"), "users/bob/notifications/n1"), notiData()));
   await assertFails(setDoc(doc(dbOf("alice"), "users/bob/notifications/n1"),
@@ -303,6 +340,26 @@ test("C 명예의 전당: 점수 부풀리기·남의 문서·지난 달 문서�
   await assertFails(recordHelp("bob", PICKUP_ID, `200001_bob`));
 });
 
+test("C 명예의 전당: 지난 달에 귀가한 하원은 이번 달에 기록 불가", async () => {
+  await seedPickup({ arrived_home_at: Timestamp.fromMillis(Date.now() - 40 * 86400000) });
+  await assertFails(recordHelp("bob", PICKUP_ID));
+});
+
+test("C 명예의 전당: 기존 기록을 지우거나 덮어쓸 수 없다", async () => {
+  await seedPickup();
+  await testEnv.withSecurityRulesDisabled(async (c) =>
+    setDoc(doc(c.firestore(), `kindergartens/kg_a/helper_stats/${COMPACT_MONTH}_bob`), {
+      user_id: "bob", year_month: YEAR_MONTH, help_count: 1, score: 1, pickup_ids: ["old_pickup"]
+    }));
+
+  // 기존 old_pickup 을 빼고 새 건만 남기기 (횟수는 +1)
+  await assertFails(setDoc(doc(dbOf("bob"), `kindergartens/kg_a/helper_stats/${COMPACT_MONTH}_bob`), {
+    user_id: "bob", year_month: YEAR_MONTH, help_count: 2, score: 2, pickup_ids: [PICKUP_ID]
+  }));
+  // 정상 기록은 가능
+  await assertSucceeds(recordHelp("bob", PICKUP_ID));
+});
+
 test("C 명예의 전당은 같은 기관만 볼 수 있다", async () => {
   await testEnv.withSecurityRulesDisabled(async (c) =>
     setDoc(doc(c.firestore(), `kindergartens/kg_a/helper_stats/${COMPACT_MONTH}_bob`), {
@@ -322,6 +379,7 @@ test("C 명예의 전당 공개 여부는 본인만 바꿀 수 있다", async ()
 });
 
 test("C 당일 담당자 변경 알림은 보낼 수 있고, 가입 요청 알림은 앱이 직접 만들 수 없다 (서버 전용)", async () => {
+  await seedPickup();
   await assertSucceeds(setDoc(doc(dbOf("alice"), "users/bob/notifications/n1"),
     notiData({ noti_type: "PICKUP_GUARDIAN_CHANGED", ref_type: "PICKUP", ref_id: PICKUP_ID })));
   await assertFails(setDoc(doc(dbOf("alice"), "users/bob/notifications/n2"),
