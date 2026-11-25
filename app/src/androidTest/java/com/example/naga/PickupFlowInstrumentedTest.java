@@ -112,22 +112,36 @@ public class PickupFlowInstrumentedTest {
     }
 
     @After
-    public void tearDown() throws Exception {
+    public void tearDown() {
+        // 삭제 하나가 실패해도 나머지 정리는 계속한다 (실제 DB에 테스트 데이터가 남지 않게)
         String today = PickupRepository.todayCompact();
         for (String childId : new String[]{childA, childB, childC}) {
             DocumentReference p = pickupRef(FirestorePaths.pickupId(childId, today));
-            PartCTestUtils.deleteAll(db, p.collection(FirestorePaths.TARGETS));
-            await(p.delete());
+            quietly(() -> PartCTestUtils.deleteAll(db, p.collection(FirestorePaths.TARGETS)));
+            quietly(() -> await(p.delete()));
         }
-        await(locRef().delete());
-        await(db.collection("helper_locks").document(helper + "_" + today).delete());
+        quietly(() -> await(locRef().delete()));
+        quietly(() -> await(db.collection("helper_locks").document(helper + "_" + today).delete()));
         for (String other : new String[]{mom, mom2}) {
             String roomId = FirestorePaths.chatRoomId(helper, other);
-            PartCTestUtils.deleteAll(db, FirestorePaths.messages(db, roomId));
-            await(FirestorePaths.chatRoom(db, roomId).delete());
+            quietly(() -> PartCTestUtils.deleteAll(db, FirestorePaths.messages(db, roomId)));
+            quietly(() -> await(FirestorePaths.chatRoom(db, roomId).delete()));
         }
         for (DocumentReference ref : created) {
-            await(ref.delete());
+            quietly(() -> await(ref.delete()));
+        }
+    }
+
+    private interface Cleanup {
+        void run() throws Exception;
+    }
+
+    /** 정리 하나가 실패해도 로그만 남기고 다음 정리를 계속한다 */
+    private static void quietly(Cleanup cleanup) {
+        try {
+            cleanup.run();
+        } catch (Exception e) {
+            android.util.Log.w("PickupFlowTest", "테스트 데이터 정리 실패", e);
         }
     }
 
