@@ -185,8 +185,7 @@ public class TeacherEnrollmentRepository {
     /**
      * 특정 원에 들어온 교사 가입 신청 목록.
      *
-     * 승인 대기, 승인, 거절 기록을 모두 반환한다.
-     * 화면에서는 status 값으로 구분하면 된다.
+     * 승인 대기(status=0)인 신청만 반환한다.
      */
     public Task<List<TeacherRequest>> getTeacherRequests(String kgId) {
 
@@ -215,6 +214,7 @@ public class TeacherEnrollmentRepository {
                     }
 
                     return FirestorePaths.teacherRequests(db, kgId)
+                            .whereEqualTo("status", PENDING)
                             .get()
                             .onSuccessTask(snapshot -> {
 

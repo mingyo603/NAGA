@@ -1,177 +1,158 @@
 package com.example.naga.data.child;
 
 import com.example.naga.data.common.FirestorePaths;
+import com.example.naga.data.common.model.Child;
 import com.example.naga.data.common.model.ChildPhoto;
 
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
 import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.firestore.CollectionReference;
 import com.google.firebase.firestore.DocumentReference;
+import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FieldValue;
 import com.google.firebase.firestore.FirebaseFirestore;
 
-import java.util.HashMap;
 import java.util.List;
+import java.util.HashMap;
 import java.util.Map;
 
 public class ChildPhotoRepository {
 
     private final FirebaseAuth firebaseAuth;
     private final FirebaseFirestore db;
+    private final ChildRepository childRepository;
 
     public ChildPhotoRepository() {
         firebaseAuth = FirebaseAuth.getInstance();
         db = FirebaseFirestore.getInstance();
+        childRepository = new ChildRepository();
     }
 
-    // 로그인 여부 확인
-    private boolean isLoggedIn() {
-        return firebaseAuth.getCurrentUser() != null;
+    private DocumentReference childRef(String childId) {
+        return db.collection(FirestorePaths.CHILDREN).document(childId);
     }
 
-    // 아이 사진 컬렉션
-    // children/{childId}/photos
     private CollectionReference photosCollection(String childId) {
-        return db.collection(FirestorePaths.CHILDREN)
-                .document(childId)
-                .collection(FirestorePaths.PHOTOS);
+        return childRef(childId).collection(FirestorePaths.PHOTOS);
     }
 
-    // 아이 사진 목록 조회
-    // GET /children/{childId}/photos
+    // 사진 조회는 보호자 또는 해당 반 담당 교사만 허용한다.
     public Task<List<ChildPhoto>> getChildPhotos(String childId) {
-
-        if (!isLoggedIn()) {
+        if (firebaseAuth.getCurrentUser() == null) {
             return error("로그인이 필요합니다.");
         }
-
         if (isBlank(childId)) {
             return error("아이 ID가 필요합니다.");
         }
 
-        return photosCollection(childId)
-                .get()
-                .onSuccessTask(querySnapshot ->
-                        Tasks.forResult(
-                                querySnapshot.toObjects(ChildPhoto.class)
-                        )
-                );
+        // ChildRepository.getChild()에서 보호자/담당 교사 권한을 확인한다.
+        return childRepository.getChild(childId)
+                .onSuccessTask(child -> photosCollection(childId)
+                        .get()
+                        .onSuccessTask(snapshot -> Tasks.forResult(
+                                snapshot.toObjects(ChildPhoto.class))));
     }
 
-    // 아이 사진 추가
-    // POST /children/{childId}/photos/{photoId}
-    public Task<String> addChildPhoto(
-            String childId,
-            String imageRef) {
-
-        if (!isLoggedIn()) {
+    // 아이당 사진은 단 한 장. 등록과 대표 사진 설정을 같은 트랜잭션에서 수행한다.
+    // 모든 앱의 사진 추가는 반드시 이 API를 거쳐야 한다.
+    public Task<String> addChildPhoto(String childId, String imageRef) {
+        FirebaseUser current = firebaseAuth.getCurrentUser();
+        if (current == null) {
             return error("로그인이 필요합니다.");
         }
-
         if (isBlank(childId)) {
             return error("아이 ID가 필요합니다.");
         }
-
         if (isBlank(imageRef)) {
             return error("사진 참조 정보가 필요합니다.");
         }
 
-        Map<String, Object> photoData = new HashMap<>();
+        final String uid = current.getUid();
+        final DocumentReference child = childRef(childId);
+        final DocumentReference photo = photosCollection(childId).document();
+        final String photoId = photo.getId();
+        final String trimmedImageRef = imageRef.trim();
 
-        photoData.put("image_ref", imageRef.trim());
+        // 이전 데이터 중 대표 사진 ID만 누락된 사진 문서가 있으면 추가 등록을 막는다.
+        // 동시 등록 경쟁은 아래 child 문서 트랜잭션이 방지한다.
+        return photosCollection(childId).limit(1).get().onSuccessTask(existing -> {
+            if (!existing.isEmpty()) {
+                return error("아이 사진은 1장만 등록할 수 있습니다. 기존 사진을 삭제해주세요.");
+            }
+            return db.runTransaction(transaction -> {
+                DocumentSnapshot snapshot = transaction.get(child);
+                Child childData = snapshot.toObject(Child.class);
+                if (childData == null) {
+                    throw new IllegalStateException("아이 정보를 찾을 수 없습니다.");
+                }
+                if (childData.guardian_ids == null
+                        || !childData.guardian_ids.contains(uid)) {
+                    throw new IllegalStateException("해당 아이의 보호자만 사진을 등록할 수 있습니다.");
+                }
+                if (!isBlank(childData.main_photo_id)) {
+                    throw new IllegalStateException("아이 사진은 1장만 등록할 수 있습니다. 기존 사진을 삭제해주세요.");
+                }
 
-        photoData.put(
-                "registered_at",
-                FieldValue.serverTimestamp()
-        );
-
-        return photosCollection(childId)
-                .add(photoData)
-                .onSuccessTask(documentReference ->
-                        Tasks.forResult(documentReference.getId())
-                );
+                // 같은 아이의 동시 등록은 child 문서 업데이트 충돌로 재시도되므로
+                // 한 요청만 성공하고 나머지는 사진 1장 제한 검사에서 거부된다.
+                Map<String, Object> photoData = new HashMap<>();
+                photoData.put("image_ref", trimmedImageRef);
+                photoData.put("registered_at", FieldValue.serverTimestamp());
+                transaction.set(photo, photoData);
+                transaction.update(child, "main_photo_id", photoId);
+                return photoId;
+            });
+        });
     }
 
-    // 아이 사진 삭제
-    // DELETE /children/{childId}/photos/{photoId}
-    // 대표 사진인 경우 main_photo_id도 함께 정리
-    public Task<Void> deleteChildPhoto(
-            String childId,
-            String photoId) {
-
-        if (!isLoggedIn()) {
+    // 대표 사진 삭제 시 main_photo_id를 함께 비운다.
+    public Task<Void> deleteChildPhoto(String childId, String photoId) {
+        FirebaseUser current = firebaseAuth.getCurrentUser();
+        if (current == null) {
             return error("로그인이 필요합니다.");
         }
-
         if (isBlank(childId)) {
             return error("아이 ID가 필요합니다.");
         }
-
         if (isBlank(photoId)) {
             return error("사진 ID가 필요합니다.");
         }
 
-        DocumentReference childRef =
-                db.collection(FirestorePaths.CHILDREN)
-                        .document(childId);
-
-        DocumentReference photoRef =
-                photosCollection(childId)
-                        .document(photoId);
+        final String uid = current.getUid();
+        final DocumentReference child = childRef(childId);
+        final DocumentReference photo = photosCollection(childId).document(photoId);
 
         return db.<Void>runTransaction(transaction -> {
+            DocumentSnapshot childSnapshot = transaction.get(child);
+            DocumentSnapshot photoSnapshot = transaction.get(photo);
+            Child childData = childSnapshot.toObject(Child.class);
 
-            // 아이 문서 확인
-            com.google.firebase.firestore.DocumentSnapshot
-                    childSnapshot = transaction.get(childRef);
-
-            if (!childSnapshot.exists()) {
-                throw new IllegalStateException(
-                        "아이 정보를 찾을 수 없습니다."
-                );
+            if (childData == null) {
+                throw new IllegalStateException("아이 정보를 찾을 수 없습니다.");
             }
-
-            // 사진 문서 확인
-            com.google.firebase.firestore.DocumentSnapshot
-                    photoSnapshot = transaction.get(photoRef);
-
+            if (childData.guardian_ids == null
+                    || !childData.guardian_ids.contains(uid)) {
+                throw new IllegalStateException("해당 아이의 보호자만 사진을 삭제할 수 있습니다.");
+            }
             if (!photoSnapshot.exists()) {
-                throw new IllegalStateException(
-                        "삭제할 사진을 찾을 수 없습니다."
-                );
+                throw new IllegalStateException("삭제할 사진을 찾을 수 없습니다.");
             }
 
-            // 현재 대표 사진 ID 확인
-            String mainPhotoId =
-                    childSnapshot.getString("main_photo_id");
-
-            // 삭제할 사진이 대표 사진인 경우 참조 해제
-            if (photoId.equals(mainPhotoId)) {
-
-                Map<String, Object> updates = new HashMap<>();
-
-                updates.put("main_photo_id", null);
-
-                transaction.update(childRef, updates);
+            if (photoId.equals(childData.main_photo_id)) {
+                transaction.update(child, "main_photo_id", null);
             }
-
-            // 사진 문서 삭제
-            transaction.delete(photoRef);
-
+            transaction.delete(photo);
             return null;
         });
     }
 
-    // 빈 문자열 확인
     private boolean isBlank(String value) {
         return value == null || value.trim().isEmpty();
     }
 
-    // 오류를 Task 형태로 반환
     private <T> Task<T> error(String message) {
-        return Tasks.forException(
-                new IllegalArgumentException(message)
-        );
+        return Tasks.forException(new IllegalArgumentException(message));
     }
 }
