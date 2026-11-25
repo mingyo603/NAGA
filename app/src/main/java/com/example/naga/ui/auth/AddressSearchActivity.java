@@ -1,19 +1,27 @@
 package com.example.naga.ui.auth;
 
 import android.app.Activity;
-import android.os.Bundle;
 import android.content.Intent;
+import android.os.Bundle;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
-import android.webkit.WebViewClient;
+
+import androidx.annotation.NonNull;
+import androidx.webkit.WebViewAssetLoader;
+import androidx.webkit.WebViewClientCompat;
 
 public class AddressSearchActivity extends Activity {
 
-    private WebView webView;
+    private static final String ASSET_HOST =
+            "appassets.androidplatform.net";
 
-    private final String ADDRESS_URL =
-            "https://yo00onseo.github.io/naga-address/";
+    private static final String ADDRESS_URL =
+            "https://" + ASSET_HOST + "/assets/address_search.html";
+
+    private WebView webView;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -22,21 +30,45 @@ public class AddressSearchActivity extends Activity {
         webView = new WebView(this);
         setContentView(webView);
 
+        WebViewAssetLoader assetLoader =
+                new WebViewAssetLoader.Builder()
+                        .addPathHandler(
+                                "/assets/",
+                                new WebViewAssetLoader.AssetsPathHandler(this)
+                        )
+                        .build();
+
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
 
         webView.addJavascriptInterface(
                 new AddressBridge(),
                 "Android"
         );
 
-        webView.setWebViewClient(new WebViewClient() {
+        webView.setWebViewClient(new WebViewClientCompat() {
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(
+                    WebView view,
+                    WebResourceRequest request
+            ) {
+                return assetLoader.shouldInterceptRequest(
+                        request.getUrl()
+                );
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(
-                    WebView view,
-                    String url
+                    @NonNull WebView view,
+                    @NonNull WebResourceRequest request
             ) {
-                return !url.startsWith(ADDRESS_URL);
+                return request.isForMainFrame()
+                        && !ASSET_HOST.equals(
+                        request.getUrl().getHost()
+                );
             }
         });
 
@@ -51,12 +83,17 @@ public class AddressSearchActivity extends Activity {
                 String address
         ) {
             runOnUiThread(() -> {
+
+                if (address == null || address.trim().isEmpty()) {
+                    return;
+                }
+
                 Intent intent = new Intent();
 
                 intent.putExtra("zipcode", zipcode);
                 intent.putExtra("address", address);
 
-                setResult(RESULT_OK, intent);
+                setResult(Activity.RESULT_OK, intent);
                 finish();
             });
         }
@@ -67,6 +104,7 @@ public class AddressSearchActivity extends Activity {
         if (webView != null) {
             webView.destroy();
         }
+
         super.onDestroy();
     }
 }

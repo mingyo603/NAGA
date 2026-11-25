@@ -8,6 +8,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
@@ -44,6 +45,19 @@ public class ChildRegisterActivity extends AppCompatActivity {
 
     ActivityResultLauncher<String> galleryLauncher;
 
+    // 이전 화면에서 전달받은 회원가입 정보
+    String signupName = "";
+    String signupPhone = "";
+    String signupEmail = "";
+    String signupPassword = "";
+
+    String signupAddress = "";
+    String signupAddressDetail = "";
+    String signupZipcode = "";
+
+    double signupLatitude = Double.NaN;
+    double signupLongitude = Double.NaN;
+
     int ORANGE = 0xFFFFB300;
     int SELECTED_BACKGROUND = 0xFFFFF4E0;
     int DEFAULT_BACKGROUND = 0xFFFFFFFF;
@@ -55,6 +69,9 @@ public class ChildRegisterActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.child_register);
+
+        // 회원가입 정보 전달받기
+        receiveSignupData();
 
         icBack = findViewById(R.id.ic_back);
 
@@ -72,6 +89,7 @@ public class ChildRegisterActivity extends AppCompatActivity {
 
         btnSave = findViewById(R.id.btn_save);
 
+        // 갤러리 실행
         galleryLauncher = registerForActivityResult(
                 new ActivityResultContracts.GetContent(),
                 uri -> {
@@ -101,12 +119,14 @@ public class ChildRegisterActivity extends AppCompatActivity {
         etName.addTextChangedListener(new android.text.TextWatcher() {
             @Override
             public void beforeTextChanged(
-                    CharSequence s, int start, int count, int after) {
+                    CharSequence s, int start, int count, int after
+            ) {
             }
 
             @Override
             public void onTextChanged(
-                    CharSequence s, int start, int before, int count) {
+                    CharSequence s, int start, int before, int count
+            ) {
                 updateSaveButton();
             }
 
@@ -117,6 +137,7 @@ public class ChildRegisterActivity extends AppCompatActivity {
 
         updateSaveButton();
 
+        // 아이 정보 저장 및 다음 화면 이동
         btnSave.setOnClickListener(v -> {
 
             String childName = etName.getText().toString().trim();
@@ -127,7 +148,17 @@ public class ChildRegisterActivity extends AppCompatActivity {
                 return;
             }
 
-            // ===== 테스트용 아이 정보 저장 시작 =====
+            // 주소 좌표 확인
+            if (!hasValidSignupGeo()) {
+                Toast.makeText(
+                        this,
+                        "주소 정보가 올바르지 않습니다. 이전 화면에서 주소를 다시 확인해주세요.",
+                        Toast.LENGTH_LONG
+                ).show();
+                return;
+            }
+
+            // ===== 테스트용 아이 정보 저장 =====
 
             String childId = "test_child_001";
 
@@ -143,15 +174,83 @@ public class ChildRegisterActivity extends AppCompatActivity {
 
             // ===== 테스트용 아이 정보 저장 끝 =====
 
+            // 가입 완료 화면으로 이동
             Intent intent = new Intent(
                     ChildRegisterActivity.this,
                     SignupCompleteActivity.class
             );
 
+            // 회원가입 정보 전달
+            intent.putExtra("name", signupName);
+            intent.putExtra("phone", signupPhone);
+            intent.putExtra("email", signupEmail);
+            intent.putExtra("password", signupPassword);
+
+            // 주소 정보 전달
+            intent.putExtra("address", signupAddress);
+            intent.putExtra("addressDetail", signupAddressDetail);
+            intent.putExtra("zipcode", signupZipcode);
+
+            // 주소 좌표 전달
+            intent.putExtra("latitude", signupLatitude);
+            intent.putExtra("longitude", signupLongitude);
+
+            // 아이 정보 전달
+            intent.putExtra("childId", childId);
+            intent.putExtra("childName", childName);
+            intent.putExtra("childBirth", selectedBirth);
+            intent.putExtra("childGender", selectedGender);
+
             startActivity(intent);
         });
     }
 
+    // 이전 화면에서 회원가입 정보 받기
+    void receiveSignupData() {
+
+        Intent intent = getIntent();
+
+        signupName = intent.getStringExtra("name");
+        signupPhone = intent.getStringExtra("phone");
+        signupEmail = intent.getStringExtra("email");
+        signupPassword = intent.getStringExtra("password");
+
+        signupAddress = intent.getStringExtra("address");
+        signupAddressDetail = intent.getStringExtra("addressDetail");
+        signupZipcode = intent.getStringExtra("zipcode");
+
+        signupLatitude = intent.getDoubleExtra(
+                "latitude",
+                Double.NaN
+        );
+
+        signupLongitude = intent.getDoubleExtra(
+                "longitude",
+                Double.NaN
+        );
+
+        if (signupName == null) signupName = "";
+        if (signupPhone == null) signupPhone = "";
+        if (signupEmail == null) signupEmail = "";
+        if (signupPassword == null) signupPassword = "";
+
+        if (signupAddress == null) signupAddress = "";
+        if (signupAddressDetail == null) signupAddressDetail = "";
+        if (signupZipcode == null) signupZipcode = "";
+    }
+
+    // 주소 좌표 유효성 검사
+    boolean hasValidSignupGeo() {
+
+        return Double.isFinite(signupLatitude)
+                && Double.isFinite(signupLongitude)
+                && signupLatitude >= -90
+                && signupLatitude <= 90
+                && signupLongitude >= -180
+                && signupLongitude <= 180;
+    }
+
+    // 생년월일 선택
     void showDatePicker() {
 
         Calendar calendar = Calendar.getInstance();
@@ -184,6 +283,7 @@ public class ChildRegisterActivity extends AppCompatActivity {
         datePickerDialog.show();
     }
 
+    // 성별 선택
     void selectGender(String gender) {
 
         selectedGender = gender;
@@ -212,6 +312,7 @@ public class ChildRegisterActivity extends AppCompatActivity {
         updateSaveButton();
     }
 
+    // 저장 버튼 활성화
     void updateSaveButton() {
 
         String name = etName.getText().toString().trim();
