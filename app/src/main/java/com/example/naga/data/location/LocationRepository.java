@@ -151,7 +151,11 @@ public class LocationRepository {
                     }
                     return toMove.size();
                 }))
-                .addOnSuccessListener(n -> resetRouteState());
+                .onSuccessTask(n -> {
+                    // 결과를 돌려주기 전에 초기화 (바로 이어지는 위치 전송의 ETA가 버려지지 않게)
+                    resetRouteState();
+                    return Tasks.forResult(n);
+                });
     }
 
     // ── 2. 위치 갱신 (+ 인계 후 ETA) ──────────────────
