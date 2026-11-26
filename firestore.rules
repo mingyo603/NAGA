@@ -400,10 +400,7 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // 명예의 전당 통계
-      match /helper_stats/{statId} {
-        allow read, write: if false;
-      }
+      // 명예의 전당 통계 규칙은 아래 Part C 의 /kindergartens/{kgId}/helper_stats/{statId}
     }
 
     // 초대코드 확보 문서
@@ -698,6 +695,33 @@ service cloud.firestore {
         && onlyPickupKeys(['status', 'arrived_home_at']);
     }
 
+    // 요청 보내기 조건 (보호자 → 대상자): 응답 대기로만, 나에게는 불가
+    // 대상자는 같은 기관 보호자이고 요청 받기를 켠 사람,
+    // 그리고 같은 반·같은 날짜에 직접 데리러 오는 담당자 (helper_pickup_id = 대상자가 맡은 하원)
+    // 하원은 대기 상태·요청 가능한 날짜(오늘 포함 7일: 오늘 ~ 6일 뒤)
+    function canSendTarget(pickupId, uid) {
+      return isGuardian(pickupChild(get(pickupPath(pickupId)).data))
+        && uid != request.auth.uid
+        && exists(userPath(uid))
+        && get(userPath(uid)).data.get('role', '') == 'PARENT'
+        && get(userPath(uid)).data.get('accepts_requests', false) == true
+        && get(userPath(uid)).data.get('kg_id', '')
+          == get(pickupPath(pickupId)).data.kg_id
+        && isNearbyCandidate(
+          get(pickupPath(pickupId)).data,
+          request.resource.data.get('helper_pickup_id', ''),
+          uid
+        )
+        && get(pickupPath(pickupId)).data.status == 10
+        && isRequestableDate(get(pickupPath(pickupId)).data.pickup_date)
+        && request.resource.data.user_id == uid
+        && request.resource.data.pickup_date
+          == get(pickupPath(pickupId)).data.pickup_date
+        && request.resource.data.response == 0
+        && request.resource.data.get('responded_at', null) == null
+        && getAfter(pickupPath(pickupId)).data.request_status == 10;
+    }
+
     // 하원 정보
     match /daily_pickups/{pickupId} {
 
@@ -732,38 +756,30 @@ service cloud.firestore {
           || isGuardian(pickupChild(get(pickupPath(pickupId)).data))
           || exists(targetPath(pickupId, request.auth.uid));
 
-        // 요청 보내기 (보호자): 응답 대기로만, 나에게는 불가
-        // 대상자는 같은 기관 보호자이고 요청 받기를 켠 사람,
-        // 그리고 같은 반·같은 날짜에 직접 데리러 오는 담당자 (helper_pickup_id = 대상자가 맡은 하원)
-        // 하원은 대기 상태·요청 가능한 날짜(오늘 포함 7일: 오늘 ~ 6일 뒤)
-        allow create, update: if isGuardian(pickupChild(get(pickupPath(pickupId)).data))
-          && uid != request.auth.uid
-          && exists(userPath(uid))
-          && get(userPath(uid)).data.get('role', '') == 'PARENT'
-          && get(userPath(uid)).data.get('accepts_requests', false) == true
-          && get(userPath(uid)).data.get('kg_id', '')
-            == get(pickupPath(pickupId)).data.kg_id
-          && isNearbyCandidate(
-            get(pickupPath(pickupId)).data,
-            request.resource.data.get('helper_pickup_id', ''),
-            uid
-          )
-          && get(pickupPath(pickupId)).data.status == 10
-          && isRequestableDate(get(pickupPath(pickupId)).data.pickup_date)
-          && request.resource.data.user_id == uid
-          && request.resource.data.pickup_date
-            == get(pickupPath(pickupId)).data.pickup_date
-          && request.resource.data.response == 0
-          && request.resource.data.get('responded_at', null) == null
-          && getAfter(pickupPath(pickupId)).data.request_status == 10;
+        // 요청 보내기 (보호자): 새 대상자 추가
+        allow create: if canSendTarget(pickupId, uid);
+
+        // 기존 대상자 문서 덮어쓰기는 "새 요청을 시작할 때"만
+        // (요청이 끝난 뒤 같은 사람에게 다시 요청하는 경우. 앱이 지난 문서를 덮어씀)
+        // 진행 중인 요청에서 거절·마감된 대상자를 다시 대기로 되돌리기는 불가
+        allow update: if canSendTarget(pickupId, uid)
+          && (
+            get(pickupPath(pickupId)).data.get('request_status', null) != 10
+            || !requestNotTimedOut(get(pickupPath(pickupId)).data)
+          );
 
         // 수락·거절 (대상자 본인): 대기 → 1 또는 2
+        // 수락(1)은 같은 요청에서 하원 담당자가 본인으로 바뀔 때만 (혼자 수락 표시 불가)
         allow update: if isOwner(uid)
           && resource.data.response == 0
           && request.resource.data.response in [1, 2]
           && request.resource.data.responded_at == request.time
           && request.resource.data.diff(resource.data)
-            .affectedKeys().hasOnly(['response', 'responded_at']);
+            .affectedKeys().hasOnly(['response', 'responded_at'])
+          && (
+            request.resource.data.response == 2
+            || getAfter(pickupPath(pickupId)).data.get('guardian_id', null) == uid
+          );
 
         // 다른 사람이 수락했거나 요청이 취소됨: 대기 → 3
         allow update: if resource.data.response == 0
