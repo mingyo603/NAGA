@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="76dp"
+    android:orientation="horizontal"
+    android:gravity="center"
+    android:background="#FFFFFF"
+    android:elevation="8dp">
+
+    <!-- 홈 -->
+    <LinearLayout
+        android:id="@id/nav_home"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:clickable="true"
+        android:focusable="true">
+
+        <ImageView
+            android:id="@+id/icon_home"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:src="@drawable/ic_nav_home"
+            android:scaleType="fitCenter" />
+
+        <TextView
+            android:id="@+id/label_home"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="홈"
+            android:textColor="#FFB21E"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <View
+            android:id="@+id/indicator_home"
+            android:layout_width="32dp"
+            android:layout_height="3dp"
+            android:layout_marginTop="5dp"
+            android:background="#FFB21E" />
+
+    </LinearLayout>
+
+    <!-- 원생 관리 -->
+    <LinearLayout
+        android:id="@id/nav_children"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:clickable="true"
+        android:focusable="true">
+
+        <ImageView
+            android:id="@+id/icon_children"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:src="@drawable/ic_nav_children"
+            android:scaleType="fitCenter" />
+
+        <TextView
+            android:id="@+id/label_children"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="원생 관리"
+            android:textColor="#999999"
+            android:textSize="12sp" />
+
+        <View
+            android:id="@+id/indicator_children"
+            android:layout_width="32dp"
+            android:layout_height="3dp"
+            android:layout_marginTop="5dp"
+            android:background="@android:color/transparent" />
+
+    </LinearLayout>
+
+    <!-- 마이페이지 -->
+    <LinearLayout
+        android:id="@id/nav_mypage"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:clickable="true"
+        android:focusable="true">
+
+        <ImageView
+            android:id="@+id/icon_mypage"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:src="@drawable/ic_nav_mypage"
+            android:scaleType="fitCenter" />
+
+        <TextView
+            android:id="@+id/label_mypage"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="마이페이지"
+            android:textColor="#999999"
+            android:textSize="12sp" />
+
+        <View
+            android:id="@+id/indicator_mypage"
+            android:layout_width="32dp"
+            android:layout_height="3dp"
+            android:layout_marginTop="5dp"
+            android:background="@android:color/transparent" />
+
+    </LinearLayout>
+
+</LinearLayout>
