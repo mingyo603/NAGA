@@ -627,19 +627,18 @@ public class PickupRequestRepository {
         });
     }
 
-    // ── 6. 하원 요청 취소 (보호자·도우미 양쪽) ────────────
+    // ── 6. 대리 하원 취소 (수락한 도우미만, 하원 전날까지) ────
 
     /**
-     * 하원이 대기(10)일 때 요청을 취소한다. request_status 80, 대기 중 후보 response 3.
-     * - 아이 보호자: 요청 중(10)·수락(20) 모두 취소 가능
-     * - 수락한 도우미: 수락(20)된 요청을 취소 가능
-     * 수락된 요청을 취소하면 guardian_id 를 원래 담당자(original_guardian_id)로 되돌리고
-     * PICKUP_CANCELED 알림을 보낸다 (취소한 본인은 빼고):
-     * PICKUP_CANCELED 알림 "대리 하원이 취소됐어요" (본문에 누가 취소했는지 표시, 취소한 본인은 제외):
-     * - 원래 담당자: "다시 데리러 가 주세요" (요청자와 같은 사람이어도 이 문구)
-     * - 도우미: "데리러 가지 않아도 돼요" / 요청자(원래 담당자가 아닐 때): "원래 담당 보호자가 데리러 가요"
+     * 수락된(20) 대리 하원을 도우미가 취소한다. 하원 전날까지만 가능하고, 하원 당일부터는 취소할 수 없다.
+     * - 요청 중(10)인 요청은 취소하지 않는다. 아무도 수락하지 않으면 1시간 뒤 자동 만료(90)된다.
+     * - 요청한 보호자는 취소할 수 없다. (필요하면 채팅으로 도우미에게 부탁)
+     * 취소하면 request_status 80, guardian_id 를 원래 담당자(original_guardian_id)로 되돌린다.
+     * PICKUP_CANCELED 알림 "대리 하원이 취소됐어요" (취소한 도우미 본인은 제외):
+     * - 원래 담당자: "도우미가 대리 하원을 취소했어요. 다시 데리러 가 주세요" (요청자와 같은 사람이어도 이 문구)
+     * - 요청한 보호자(원래 담당자가 아닐 때): "... 원래 담당 보호자가 데리러 가요"
      *
-     * @param myUid 취소하는 사람 UID
+     * @param myUid 취소하는 사람 UID (수락한 도우미)
      */
     public Task<Void> cancelRequest(String pickupId, String myUid) {
         if (myUid == null) {
@@ -652,59 +651,46 @@ public class PickupRequestRepository {
                     DailyPickup p = tx.get(ref).toObject(DailyPickup.class);
                     Map<String, PickupTarget> targets = readTargets(tx, targetsSnap);
 
-                    if (p == null || !isRequestActive(p)) {
-                        throw new FirebaseFirestoreException("취소할 요청이 없어요",
+                    if (p == null || p.request_status == null
+                            || p.request_status != PickupStatus.REQUEST_ACCEPTED) {
+                        throw new FirebaseFirestoreException(
+                                "취소할 수 있는 대리 하원이 없어요. 수락 전 요청은 1시간이 지나면 자동으로 만료돼요",
                                 FirebaseFirestoreException.Code.FAILED_PRECONDITION);
                     }
-                    if (p.status != PickupStatus.WAITING) {
-                        throw new FirebaseFirestoreException("이미 출발했거나 끝난 하원은 취소할 수 없어요",
-                                FirebaseFirestoreException.Code.FAILED_PRECONDITION);
-                    }
-                    boolean accepted = p.request_status == PickupStatus.REQUEST_ACCEPTED;
-                    boolean isHelper = accepted && myUid.equals(p.guardian_id);
-                    // 도우미는 남의 아이 문서를 읽을 수 없으니(보안 규칙), 되돌릴 담당자가 저장돼 있으면 읽지 않는다
-                    Child child = isHelper && p.original_guardian_id != null
-                            ? null
-                            : tx.get(db.collection(FirestorePaths.CHILDREN).document(p.child_id))
-                                    .toObject(Child.class);
-                    boolean isGuardian = child != null && child.guardian_ids != null
-                            && child.guardian_ids.contains(myUid);
-                    if (!isHelper && !isGuardian) {
-                        throw new FirebaseFirestoreException("요청한 보호자나 수락한 도우미만 취소할 수 있어요",
+                    if (!myUid.equals(p.guardian_id)) {
+                        throw new FirebaseFirestoreException("대리 하원은 수락한 도우미만 취소할 수 있어요",
                                 FirebaseFirestoreException.Code.PERMISSION_DENIED);
                     }
+                    if (p.status != PickupStatus.WAITING) {
+                        throw new FirebaseFirestoreException("이미 인계됐거나 끝난 하원은 취소할 수 없어요",
+                                FirebaseFirestoreException.Code.FAILED_PRECONDITION);
+                    }
+                    if (p.pickup_date == null || p.pickup_date.compareTo(PickupRepository.today()) <= 0) {
+                        throw new FirebaseFirestoreException("하원 당일에는 대리 하원을 취소할 수 없어요. 전날까지만 취소할 수 있어요",
+                                FirebaseFirestoreException.Code.FAILED_PRECONDITION);
+                    }
 
+                    // 도우미는 남의 아이 문서를 읽지 않는다 (original_guardian_id → requested_by 순서로 되돌림)
+                    String helper = p.guardian_id;
+                    String restore = restoreGuardian(p, null);
+                    tx.update(ref,
+                            "request_status", PickupStatus.REQUEST_CANCELED,
+                            "guardian_id", restore);
+
+                    // 취소한 도우미 본인에게는 보내지 않고, 한 사람에게 한 번만 보낸다.
+                    String title = "대리 하원이 취소됐어요";
                     List<Noti> notis = new ArrayList<>();
-                    if (accepted) {
-                        String helper = p.guardian_id;
-                        String restore = restoreGuardian(p, child);
-                        tx.update(ref,
-                                "request_status", PickupStatus.REQUEST_CANCELED,
-                                "guardian_id", restore);
-
-                        // 누가 취소했는지 본문에 밝힌다. 취소한 본인에게는 보내지 않고, 한 사람에게 한 번만 보낸다.
-                        String who = isHelper ? "도우미가" : "보호자가";
-                        String title = "대리 하원이 취소됐어요";
-                        Set<String> notified = new HashSet<>();
-                        notified.add(myUid);
-
-                        // 1) 원래 담당자: 다시 데리러 가야 하니 가장 먼저 (요청자와 같은 사람이어도 이 문구를 받음)
-                        if (notified.add(restore)) {
-                            notis.add(new Noti(restore, title,
-                                    who + " 대리 하원을 취소했어요. 다시 데리러 가 주세요"));
-                        }
-                        // 2) 도우미: 안 가도 됨 (보호자가 취소한 경우)
-                        if (notified.add(helper)) {
-                            notis.add(new Noti(helper, title,
-                                    who + " 대리 하원을 취소했어요. 데리러 가지 않아도 돼요"));
-                        }
-                        // 3) 요청한 보호자 (원래 담당자가 아닌 경우)
-                        if (p.requested_by != null && notified.add(p.requested_by)) {
-                            notis.add(new Noti(p.requested_by, title,
-                                    who + " 대리 하원을 취소했어요. 원래 담당 보호자가 데리러 가요"));
-                        }
-                    } else {
-                        tx.update(ref, "request_status", PickupStatus.REQUEST_CANCELED);
+                    Set<String> notified = new HashSet<>();
+                    notified.add(helper);
+                    // 1) 원래 담당자: 다시 데리러 가야 하니 가장 먼저
+                    if (notified.add(restore)) {
+                        notis.add(new Noti(restore, title,
+                                "도우미가 대리 하원을 취소했어요. 다시 데리러 가 주세요"));
+                    }
+                    // 2) 요청한 보호자 (원래 담당자가 아닌 경우)
+                    if (p.requested_by != null && notified.add(p.requested_by)) {
+                        notis.add(new Noti(p.requested_by, title,
+                                "도우미가 대리 하원을 취소했어요. 원래 담당 보호자가 데리러 가요"));
                     }
 
                     for (Map.Entry<String, PickupTarget> e : targets.entrySet()) {
@@ -716,13 +702,8 @@ public class PickupRequestRepository {
                     }
                     return notis;
                 }))
-                .onSuccessTask(notis -> {
-                    Task<Void> sent = sendAllQuietly(notis, NotiType.PICKUP_CANCELED, pickupId);
-                    if (notis.isEmpty()) return sent;   // 수락 전 취소: 담당자 그대로
-                    // 수락된 요청 취소: 담당자가 원래 사람으로 돌아감 → 교사에게도 알림
-                    return Tasks.whenAll(sent,
-                            PickupRepository.notifyTeacherGuardianChanged(db, notificationSender, pickupId));
-                });
+                .onSuccessTask(notis -> sendAllQuietly(notis, NotiType.PICKUP_CANCELED, pickupId));
+        // 하원 전날까지만 취소되므로 "당일 담당자 변경" 교사 알림은 보내지 않는다
     }
 
     // ── 내부 공용 ────────────────────────────────────

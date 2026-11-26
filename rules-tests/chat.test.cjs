@@ -66,9 +66,13 @@ function dbOf(uid) {
 }
 
 // 메시지 저장 + 방 미리보기 갱신 (ChatRepository.writeMessage 와 같은 모양)
-// 채팅 목록 미리보기 (ChatRepository.preview 와 같게)
+// 채팅 목록 미리보기 (ChatRepository.preview 와 같게: 앞 50칸 + …, 50번째 칸이 이모지 앞 절반이면 49칸)
 function preview(text) {
-  return text.length > 50 ? text.substring(0, 50) + "…" : text;
+  if (text.length <= 50) return text;
+  let end = 50;
+  const c = text.charCodeAt(49);
+  if (c >= 0xD800 && c <= 0xDBFF) end = 49;
+  return text.substring(0, end) + "…";
 }
 
 function sendMessage(uid, overrides = {}, roomOverrides = {}) {
@@ -330,16 +334,16 @@ test("C 수락 알림: 수락 상태에서 수락한 도우미가 요청자에�
   await assertFails(sendNoti("bob", "alice", pickupNoti("PICKUP_CANCELED")));  // 취소 안 됨
 });
 
-test("C 취소 알림: 취소 상태에서 보호자나 수락했던 도우미가 관계자에게만", async () => {
+test("C 취소 알림: 취소 상태에서 수락했던 도우미만 관계자에게", async () => {
   await seedPickup({ status: 10, guardian_id: "alice", request_status: 80 });
   await testEnv.withSecurityRulesDisabled(async (c) =>
     setDoc(doc(c.firestore(), `daily_pickups/${PICKUP_ID}/targets/bob`),
       { user_id: "bob", pickup_date: TODAY, response: 1 }));
 
   await assertSucceeds(sendNoti("bob", "alice", pickupNoti("PICKUP_CANCELED")));
-  await assertSucceeds(sendNoti("alice", "bob", pickupNoti("PICKUP_CANCELED")));
+  await assertFails(sendNoti("alice", "bob", pickupNoti("PICKUP_CANCELED")));   // 보호자는 취소하지 않음
   await assertFails(sendNoti("carol", "alice", pickupNoti("PICKUP_CANCELED"))); // 관계없는 사람
-  await assertFails(sendNoti("alice", "carol", pickupNoti("PICKUP_CANCELED")));
+  await assertFails(sendNoti("bob", "carol", pickupNoti("PICKUP_CANCELED")));
 });
 
 test("C 인계 알림: 인계 완료 상태에서 인계한 담당 교사가 아이 보호자에게만", async () => {
@@ -352,13 +356,22 @@ test("C 인계 알림: 인계 완료 상태에서 인계한 담당 교사가 아
   await assertFails(sendNoti("teacher", "alice", pickupNoti("HANDOVER")));
 });
 
-test("C 하원 알림 중 읽는 문서가 가장 많은 경우도 읽기 한도 안에서 성공한다", async () => {
-  // 취소 알림을 담당 교사에게: 하원·아이·반·대상자 문서 2개를 모두 읽는 경우
+test("C 취소 알림은 원래 담당자·요청자에게만 (교사에게는 보낼 수 없음)", async () => {
   await seedPickup({ status: 10, guardian_id: "alice", request_status: 80 });
   await testEnv.withSecurityRulesDisabled(async (c) =>
     setDoc(doc(c.firestore(), `daily_pickups/${PICKUP_ID}/targets/bob`),
       { user_id: "bob", pickup_date: TODAY, response: 1 }));
-  await assertSucceeds(sendNoti("bob", "teacher", pickupNoti("PICKUP_CANCELED")));
+  await assertFails(sendNoti("bob", "teacher", pickupNoti("PICKUP_CANCELED")));
+});
+
+test("C 하원 알림 중 읽는 문서가 가장 많은 경우도 읽기 한도 안에서 성공한다", async () => {
+  // 담당자 변경 알림: 하원·아이·반·대상자 문서를 모두 읽는 경우 (보내는 사람이 대상자로만 관계자)
+  await seedPickup({ status: 10, guardian_id: "alice", original_guardian_id: null,
+    requested_by: null, request_status: 80 });
+  await testEnv.withSecurityRulesDisabled(async (c) =>
+    setDoc(doc(c.firestore(), `daily_pickups/${PICKUP_ID}/targets/bob`),
+      { user_id: "bob", pickup_date: TODAY, response: 1 }));
+  await assertSucceeds(sendNoti("bob", "teacher", pickupNoti("PICKUP_GUARDIAN_CHANGED")));
 });
 
 test("C 알림: 실제 채팅방·하원과 관계없는 사람끼리는 보낼 수 없다", async () => {
@@ -390,6 +403,31 @@ test("C 알림 보내기: 다른 기관·읽음 상태·이상한 종류·긴 �
     notiData({ noti_type: "HACK" })));
   await assertFails(setDoc(doc(dbOf("alice"), "users/bob/notifications/n1"),
     notiData({ title: "가".repeat(129) })));
+});
+
+test("C 이모지가 섞인 긴 메시지도 보낼 수 있다 (이모지가 50번째 칸에 걸리면 빼고 자름)", async () => {
+  await seedRoom();
+  // 50번째 칸이 이모지 경계: 그대로 50칸
+  await assertSucceeds(sendMessage("alice", { content: "😀".repeat(30) + "가".repeat(30) }));
+  // 50번째 칸이 이모지 중간: 49칸 + …
+  await assertSucceeds(sendMessage("alice", { content: "가" + "😀".repeat(30) }));
+  // 미리보기를 멋대로 바꾸면 여전히 실패
+  await assertFails(sendMessage("alice", { content: "가" + "😀".repeat(30) }, { last_msg: "가짜" }));
+});
+
+test("C 일반 글에서는 49칸 미리보기를 거부한다 (50번째 칸에 이모지가 걸칠 때만 허용)", async () => {
+  await seedRoom();
+  const hangul = "가".repeat(60);
+
+  // 정상 미리보기(50칸)는 통과
+  await assertSucceeds(sendMessage("alice", { content: hangul }));
+
+  // 같은 글에 한 칸 짧은 49칸 미리보기는 거부
+  await assertFails(sendMessage("alice", { content: hangul }, { last_msg: hangul.substring(0, 49) + "…" }));
+
+  // 이모지가 섞였어도 50번째 칸에 걸치지 않으면 49칸은 거부
+  const emojiEarly = "😀" + "가".repeat(60);   // 이모지는 0~1칸, 49·50번째 칸은 한글
+  await assertFails(sendMessage("alice", { content: emojiEarly }, { last_msg: emojiEarly.substring(0, 49) + "…" }));
 });
 
 test("C 알림은 받은 사람만 읽고 읽음 처리할 수 있다", async () => {
