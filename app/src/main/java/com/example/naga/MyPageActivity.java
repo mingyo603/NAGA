@@ -2,9 +2,9 @@ package com.example.naga;
 
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.text.InputFilter;
 import android.widget.EditText;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.activity.EdgeToEdge;
 import androidx.appcompat.app.AlertDialog;
@@ -81,6 +81,9 @@ public class MyPageActivity extends AppCompatActivity {
 
                     EditText input = new EditText(this);
                     input.setSingleLine(true);
+                    input.setFilters(new InputFilter[]{
+                            new InputFilter.LengthFilter(5)
+                    });
                     input.setText(nameView.getText());
                     input.setSelection(input.getText().length());
 
