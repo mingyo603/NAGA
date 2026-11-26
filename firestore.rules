@@ -906,10 +906,17 @@ service cloud.firestore {
           return text.size() > 50 ? text[0:50] + '…' : text;
         }
 
-        // 50번째 칸이 이모지 중간이면 앱은 그 이모지를 빼고 49칸으로 자른다
+        // 50번째 칸(49번 인덱스)부터 이모지 하나가 걸쳐 있는지
+        // (text[49:51]이 글자 하나 = 이모지 앞 절반 + 뒤 절반)
+        function emojiAcrossPreviewEnd(text) {
+          return text.size() > 50 && text[49:51].matches('^.$');
+        }
+
+        // 미리보기: 기본은 앞 50칸 + …
+        // 50번째 칸에 이모지가 걸칠 때만 그 이모지를 뺀 앞 49칸 + … 허용
         function validPreview(preview, text) {
           return preview == previewOf(text)
-            || (text.size() > 50 && preview == text[0:49] + '…');
+            || (emojiAcrossPreviewEnd(text) && preview == text[0:49] + '…');
         }
 
         // 하원 관계자: 데려갈 사람·원래 담당자·요청한 보호자·요청 대상자·아이 보호자·담당 교사

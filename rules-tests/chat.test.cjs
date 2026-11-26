@@ -406,6 +406,21 @@ test("C 이모지가 섞인 긴 메시지도 보낼 수 있다 (이모지가 50�
   await assertFails(sendMessage("alice", { content: "가" + "😀".repeat(30) }, { last_msg: "가짜" }));
 });
 
+test("C 일반 글에서는 49칸 미리보기를 거부한다 (50번째 칸에 이모지가 걸칠 때만 허용)", async () => {
+  await seedRoom();
+  const hangul = "가".repeat(60);
+
+  // 정상 미리보기(50칸)는 통과
+  await assertSucceeds(sendMessage("alice", { content: hangul }));
+
+  // 같은 글에 한 칸 짧은 49칸 미리보기는 거부
+  await assertFails(sendMessage("alice", { content: hangul }, { last_msg: hangul.substring(0, 49) + "…" }));
+
+  // 이모지가 섞였어도 50번째 칸에 걸치지 않으면 49칸은 거부
+  const emojiEarly = "😀" + "가".repeat(60);   // 이모지는 0~1칸, 49·50번째 칸은 한글
+  await assertFails(sendMessage("alice", { content: emojiEarly }, { last_msg: emojiEarly.substring(0, 49) + "…" }));
+});
+
 test("C 알림은 받은 사람만 읽고 읽음 처리할 수 있다", async () => {
   await testEnv.withSecurityRulesDisabled(async (c) =>
     setDoc(doc(c.firestore(), "users/bob/notifications/n1"),
