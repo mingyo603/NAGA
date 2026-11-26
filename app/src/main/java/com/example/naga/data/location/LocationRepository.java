@@ -98,15 +98,16 @@ public class LocationRepository {
     // ── 1. 출발 ─────────────────────────────────────
 
     /**
-     * 내가 도우미로 맡은(요청 수락 20) 오늘 하원 중 대기(10)인 것을 전부 이동 중(20)으로 바꾸고
-     * live_locations/{나} 문서를 만든다. 자기 아이 하원은 위치를 공유하지 않으므로 대상이 아니다.
-     * 위치를 볼 수 있는 사람(viewer_ids) = 데려가는 아이들의 보호자 전원 + 그 반 담당 교사.
-     * 이미 출발해서 위치 문서가 있으면(예: 이동 중에 새 요청을 수락) 처음 출발 시각은 그대로 두고
-     * 새 하원의 보호자·교사를 viewer_ids 에 추가한다.
+     * 유치원에서 아이를 인계받은 뒤 "출발"할 때 부른다. 위치 공유는 유치원 → 목적지 구간만 한다.
+     * 내가 도우미로 맡은(요청 수락 20) 오늘 하원 중 교사가 인계 확인(30)을 누른 것이 있으면
+     * live_locations/{나} 문서를 만들어 위치 공유를 시작한다. 하원 문서 상태는 바꾸지 않는다(30 그대로).
+     * 자기 아이 하원은 위치를 공유하지 않으므로 대상이 아니다.
+     * 위치를 볼 수 있는 사람(viewer_ids) = 데려가는 아이의 보호자 전원 + 그 반 담당 교사.
+     * 출발 성공 후 화면에서 LocationTrackingService.start(context, myUid) 를 부른다.
      *
-     * @param start 출발 위치
+     * @param start 출발 위치 (보통 유치원)
      * @param mode  이동 수단 (TravelMode.WALK / CAR). ETA 계산에도 쓴다
-     * @return 이동 중으로 바뀐 하원 건 수
+     * @return 위치 공유를 시작한 하원 건 수
      */
     public Task<Integer> depart(String myUid, GeoPoint start, TravelMode mode) {
         DocumentReference locRef = locationRef(myUid);
@@ -119,22 +120,19 @@ public class LocationRepository {
                     List<DailyPickup> movePickups = new ArrayList<>();
                     for (QueryDocumentSnapshot doc : snap) {
                         DailyPickup p = tx.get(doc.getReference()).toObject(DailyPickup.class);
-                        if (p == null || p.status != PickupStatus.WAITING || !isProxy(p)) continue;
+                        if (p == null || p.status != PickupStatus.HANDED_OVER || !isProxy(p)) continue;
                         toMove.add(doc.getReference());
                         movePickups.add(p);
                     }
                     if (toMove.isEmpty()) {
                         throw new FirebaseFirestoreException(
-                                "출발할 대리 하원이 없어요. 위치 공유는 하원 요청을 수락했을 때만 해요",
+                                "출발할 대리 하원이 없어요. 선생님이 인계 확인을 누른 뒤에 출발할 수 있어요",
                                 FirebaseFirestoreException.Code.FAILED_PRECONDITION);
                     }
                     // 위치를 볼 수 있는 사람: 아이 보호자 전원 + 담당 교사
                     Set<String> viewers = collectViewers(tx, movePickups);
 
-                    // ── 쓰기 ──
-                    for (DocumentReference ref : toMove) {
-                        tx.update(ref, "status", PickupStatus.MOVING);
-                    }
+                    // ── 쓰기 ── (하원 문서는 건드리지 않고 위치 문서만)
                     Map<String, Object> loc = new HashMap<>();
                     loc.put("geo", start);
                     loc.put("travel_mode", mode.name());
@@ -145,7 +143,7 @@ public class LocationRepository {
                         loc.put("viewer_ids", FieldValue.arrayUnion(viewers.toArray()));
                         tx.update(locRef, loc);
                     } else {
-                        loc.put("eta_min", null);           // 인계 완료 전에는 ETA 없음
+                        loc.put("eta_min", null);           // 첫 위치 전송 때 Tmap으로 계산
                         loc.put("remaining_m", null);
                         loc.put("departed_at", FieldValue.serverTimestamp());
                         loc.put("viewer_ids", new ArrayList<>(viewers));
