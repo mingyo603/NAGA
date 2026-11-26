@@ -566,3 +566,15 @@ Object.assign(exports, require("./kindergartenManagement"));
 
 
 Object.assign(exports, require("./teacherDirectory"));
+
+// Recovery can leave a phone-only account if the app terminates before cleanup.
+const { getAuth } = require("firebase-admin/auth");
+const { cleanupRecoveryAccounts } = require("./accountRecoveryCleanup");
+exports.cleanupOrphanRecoveryAccounts = onSchedule(
+  { schedule: "every 5 minutes", timeZone: "Asia/Seoul", maxInstances: 1, concurrency: 1 },
+  async () => {
+    const result = await cleanupRecoveryAccounts(getAuth(), getFirestore());
+    logger.info("Recovery account cleanup", result);
+    if (result.failed) throw new Error("Some recovery accounts could not be checked or removed");
+  }
+);
