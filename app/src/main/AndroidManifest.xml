@@ -168,6 +168,11 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- 학부모 홈 -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="false" />
+
         <!-- 하원 및 보호자 기능 -->
         <activity
             android:name=".PickupActivity"
