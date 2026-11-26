@@ -36,6 +36,8 @@ android {
             optimization {
                 enable = false
             }
+            // release 빌드에서는 local.properties 값과 관계없이 Functions 에뮬레이터를 쓰지 않음
+            buildConfigField("String", "FUNCTIONS_EMULATOR_HOST", "\"\"")
         }
     }
 
