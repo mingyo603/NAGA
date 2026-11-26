@@ -780,16 +780,25 @@ service cloud.firestore {
           );
 
         // 다른 사람이 수락했거나 도우미가 취소함: 대기 → 3 (마감)
-        // 수락한 도우미가, 같은 요청에서 하원이 수락(20)·취소(80)로 바뀔 때만
+        // 같은 요청에서 실제로 상태가 바뀔 때, 그 일을 한 도우미 본인만
+        // - 수락: 요청 중(10) → 수락(20), 바뀐 뒤 담당자 = 나
+        // - 취소: 수락(20) → 취소(80), 바뀌기 전 담당자 = 나
         allow update: if resource.data.response == 0
           && request.resource.data.response == 3
           && request.resource.data.responded_at == request.time
           && request.resource.data.diff(resource.data)
             .affectedKeys().hasOnly(['response', 'responded_at'])
-          && getAfter(pickupPath(pickupId)).data.get('request_status', null) in [20, 80]
           && (
-            isOwner(get(pickupPath(pickupId)).data.guardian_id)
-            || isOwner(getAfter(pickupPath(pickupId)).data.guardian_id)
+            (
+              get(pickupPath(pickupId)).data.get('request_status', null) == 10
+              && getAfter(pickupPath(pickupId)).data.get('request_status', null) == 20
+              && isOwner(getAfter(pickupPath(pickupId)).data.guardian_id)
+            )
+            || (
+              get(pickupPath(pickupId)).data.get('request_status', null) == 20
+              && getAfter(pickupPath(pickupId)).data.get('request_status', null) == 80
+              && isOwner(get(pickupPath(pickupId)).data.guardian_id)
+            )
           );
 
         // 새 요청을 시작할 때 지난 요청의 대상자 정리 (보호자)
@@ -947,12 +956,15 @@ service cloud.firestore {
                 || toUid == p.get('original_guardian_id', null))
             )
             || (
-              // 취소: 취소(80), 수락했던 도우미가 → 하원 관계자에게
+              // 취소: 취소(80), 수락했던 도우미가 → 원래 담당자(되돌아간 담당자)·요청한 보호자에게만
               type == 'PICKUP_CANCELED'
               && rs == 80
               && exists(targetPath(pickupId, me))
               && get(targetPath(pickupId, me)).data.response == 1
-              && isPickupParty(pickupId, p, toUid)
+              && toUid != me
+              && (toUid == p.get('guardian_id', null)
+                || toUid == p.get('original_guardian_id', null)
+                || toUid == p.get('requested_by', null))
             )
             || (
               // 인계: 인계 완료(30)·귀가(40), 인계한 담당 교사가 → 아이 보호자에게
@@ -1147,7 +1159,8 @@ service cloud.firestore {
     // (위치 공유는 유치원 → 목적지 구간만. 유치원으로 가는 동안은 공유하지 않음)
     function isMovingProxyOf(data, uid) {
       return isActiveProxyOf(data, uid)
-        && data.get('status', 0) == 30;
+        && data.get('status', 0) == 30
+        && data.get('pickup_date', '') == kstDatePlus(0);   // 오늘 하원만 (지난·미래 하원 문서로는 불가)
     }
 
     // 실시간 위치
