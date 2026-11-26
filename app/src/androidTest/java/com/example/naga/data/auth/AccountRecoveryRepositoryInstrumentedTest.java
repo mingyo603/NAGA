@@ -63,6 +63,13 @@ public class AccountRecoveryRepositoryInstrumentedTest {
             }
         } finally { c.disconnect(); }
     }
+    private static JSONArray lookupPhone(String phone) throws Exception {
+        JSONObject result = request("POST", AUTH + "/identitytoolkit.googleapis.com/v1/projects/"
+                + PROJECT + "/accounts:lookup", new JSONObject().put("phoneNumber",
+                new JSONArray().put(phone)), true);
+        JSONArray users = result.optJSONArray("users");
+        return users == null ? new JSONArray() : users;
+    }
     private static String[] sms(String phone) throws Exception {
         String session = request("POST", AUTH + "/identitytoolkit.googleapis.com/v1/accounts:sendVerificationCode?key=" + KEY,
                 new JSONObject().put("phoneNumber", phone), false).getString("sessionInfo");
@@ -114,7 +121,11 @@ public class AccountRecoveryRepositoryInstrumentedTest {
             String[] wrong = sms(number);
             wrong[1] = "000000".equals(wrong[1]) ? "111111" : "000000";
             expectFailure(recover(repo, number, wrong), FirebaseAuthInvalidCredentialsException.class);
+            // Positive control: the admin lookup must find the registered phone.
+            assertEquals(uid, lookupPhone(number).getJSONObject(0).getString("localId"));
+            assertEquals(0, lookupPhone(unknown).length());
             expectFailure(recover(repo, unknown, sms(unknown)), AccountRecoveryRepository.NoAccountException.class);
+            assertEquals("Temporary Auth account must be deleted", 0, lookupPhone(unknown).length());
             assertEquals(uid, auth.getCurrentUser().getUid());
             // A fresh successful recovery also checks the repository can be reused after failures.
             assertEquals(email, await(recover(repo, number, sms(number))));

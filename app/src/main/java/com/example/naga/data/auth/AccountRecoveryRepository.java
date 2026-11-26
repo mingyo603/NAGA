@@ -17,13 +17,16 @@ import com.google.firebase.auth.PhoneAuthOptions;
 import com.google.firebase.auth.PhoneAuthProvider;
 import com.google.firebase.auth.UserInfo;
 import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.FirebaseFirestoreSettings;
+import com.google.firebase.firestore.MemoryCacheSettings;
 import com.google.firebase.firestore.Source;
 
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /** Phone verification for account recovery, isolated from the main login session.
- *  Create one instance per screen; invoke public methods on the main thread. */
+ *  Create one instance per screen; invoke public methods on the main thread.
+ *  FindIdActivity must call close() in onDestroy(), including when verification is running. */
 public final class AccountRecoveryRepository implements AutoCloseable {
     private final FirebaseApp app;
     private final FirebaseAuth auth;
@@ -47,6 +50,9 @@ public final class AccountRecoveryRepository implements AutoCloseable {
                 "account-recovery-" + UUID.randomUUID());
         auth = FirebaseAuth.getInstance(app);
         db = FirebaseFirestore.getInstance(app);
+        db.setFirestoreSettings(new FirebaseFirestoreSettings.Builder()
+                .setLocalCacheSettings(MemoryCacheSettings.newBuilder().build())
+                .build());
         if (emulatorHost != null) {
             auth.useEmulator(emulatorHost, 9099);
             db.useEmulator(emulatorHost, 8080);
