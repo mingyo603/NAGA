@@ -226,7 +226,7 @@ public class ReceivedRequestStore {
         initializeTestData();
 
         // 수락한 도우미만 하원 전날까지 취소 가능
-        if (!canCancelAcceptedRequest(requestId)) {
+        if (requestId == null) {
             return false;
         }
 
@@ -272,7 +272,7 @@ public class ReceivedRequestStore {
 
             initializeTestData();
 
-            if (requestId == null) {
+            if (!canCancelAcceptedRequest(requestId)) {
                 return false;
             }
 
