@@ -661,26 +661,24 @@ service cloud.firestore {
         ]);
     }
 
-    // 요청 취소 (아이 보호자 또는 수락한 도우미): 대기 상태일 때 80
-    // - 요청 중(10) 취소: 데려갈 사람 그대로
-    // - 수락(20) 후 취소: 데려갈 사람을 원래 담당자(original_guardian_id)로 반드시 되돌림
-    //   (예전 문서처럼 original_guardian_id 가 없으면 아이 보호자 중 한 명)
+    // 대리 하원 취소: 수락(20)된 요청을 "수락한 도우미"만, 하원 전날까지만 (당일부터 취소 불가)
+    // - 요청 중(10)인 요청은 취소하지 않음 (아무도 수락하지 않으면 1시간 뒤 서버가 만료 처리)
+    // - 요청한 보호자는 취소 불가
+    // - 데려갈 사람을 원래 담당자(original_guardian_id)로 반드시 되돌림
+    //   (예전 문서처럼 original_guardian_id 가 없으면 요청한 보호자)
     function canCancelRequest() {
       let d = request.resource.data;
-      let child = pickupChild(resource.data);
       let original = resource.data.get('original_guardian_id', null);
-      let isHelper = isProxy(resource.data)
-        && resource.data.guardian_id == request.auth.uid;
 
-      return (isGuardian(child) || isHelper)
+      return isProxy(resource.data)
+        && resource.data.guardian_id == request.auth.uid
         && resource.data.status == 10
-        && isRequestActive(resource.data)
+        && resource.data.pickup_date > kstDatePlus(0)
         && d.request_status == 80
         && onlyPickupKeys(['request_status', 'guardian_id'])
         && (
-          (!isProxy(resource.data) && d.guardian_id == resource.data.guardian_id)
-          || (isProxy(resource.data) && original != null && d.guardian_id == original)
-          || (isProxy(resource.data) && original == null && d.guardian_id in child.guardian_ids)
+          (original != null && d.guardian_id == original)
+          || (original == null && d.guardian_id == resource.data.get('requested_by', null))
         );
     }
 
@@ -781,15 +779,16 @@ service cloud.firestore {
             || getAfter(pickupPath(pickupId)).data.get('guardian_id', null) == uid
           );
 
-        // 다른 사람이 수락했거나 요청이 취소됨: 대기 → 3
+        // 다른 사람이 수락했거나 도우미가 취소함: 대기 → 3 (마감)
+        // 수락한 도우미가, 같은 요청에서 하원이 수락(20)·취소(80)로 바뀔 때만
         allow update: if resource.data.response == 0
           && request.resource.data.response == 3
           && request.resource.data.responded_at == request.time
           && request.resource.data.diff(resource.data)
             .affectedKeys().hasOnly(['response', 'responded_at'])
+          && getAfter(pickupPath(pickupId)).data.get('request_status', null) in [20, 80]
           && (
-            isGuardian(pickupChild(get(pickupPath(pickupId)).data))
-            || isOwner(get(pickupPath(pickupId)).data.guardian_id)
+            isOwner(get(pickupPath(pickupId)).data.guardian_id)
             || isOwner(getAfter(pickupPath(pickupId)).data.guardian_id)
           );
 
@@ -948,12 +947,11 @@ service cloud.firestore {
                 || toUid == p.get('original_guardian_id', null))
             )
             || (
-              // 취소: 취소(80), 아이 보호자나 수락했던 도우미가 → 하원 관계자에게
+              // 취소: 취소(80), 수락했던 도우미가 → 하원 관계자에게
               type == 'PICKUP_CANCELED'
               && rs == 80
-              && (me in guardians
-                || (exists(targetPath(pickupId, me))
-                  && get(targetPath(pickupId, me)).data.response == 1))
+              && exists(targetPath(pickupId, me))
+              && get(targetPath(pickupId, me)).data.response == 1
               && isPickupParty(pickupId, p, toUid)
             )
             || (

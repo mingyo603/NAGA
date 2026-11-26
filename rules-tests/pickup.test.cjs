@@ -612,51 +612,74 @@ test("B 받은 요청 목록은 내 것만 조회할 수 있다", async () => {
     where("user_id", "==", "helper"))));
 });
 
-// ───────── 취소 ─────────
+// ───────── 취소 (수락한 도우미만, 하원 전날까지) ─────────
 
-test("B 보호자는 요청 중인 요청을 취소할 수 있다", async () => {
-  await seedPending();
-  const db = dbOf("dad");
-  const batch = writeBatch(db);
-  batch.update(doc(db, "daily_pickups", PICKUP_ID), { request_status: 80 });
-  batch.update(doc(db, `daily_pickups/${PICKUP_ID}/targets/helper`),
-    { response: 3, responded_at: serverTimestamp() });
-  batch.update(doc(db, `daily_pickups/${PICKUP_ID}/targets/dad2`),
-    { response: 3, responded_at: serverTimestamp() });
-  await assertSucceeds(batch.commit());
-});
+// 내일 하원에 helper 가 수락한 대리 하원 (취소 가능한 경우)
+const TOMORROW = new Date(Date.now() + 9 * 3600000 + 86400000).toISOString().slice(0, 10);
+const TOMORROW_ID = `child_a_${TOMORROW.replace(/-/g, "")}`;
 
-test("B 수락한 도우미는 취소할 수 있고 데려갈 사람은 보호자로 돌아간다", async () => {
-  await seedAccepted();
+async function seedAcceptedTomorrow() {
+  await testEnv.withSecurityRulesDisabled(async (c) => {
+    const db = c.firestore();
+    await setDoc(doc(db, "daily_pickups", TOMORROW_ID), basePickup({
+      pickup_date: TOMORROW,
+      guardian_id: "helper",
+      original_guardian_id: "mom",
+      request_status: 20,
+      requested_by: "mom",
+      requested_at: Timestamp.now()
+    }));
+    await setDoc(doc(db, `daily_pickups/${TOMORROW_ID}/targets/helper`),
+      targetData("helper", { pickup_date: TOMORROW, response: 1, responded_at: Timestamp.now() }));
+    await setDoc(doc(db, `daily_pickups/${TOMORROW_ID}/targets/dad2`),
+      targetData("dad2", { pickup_date: TOMORROW }));
+  });
+}
+
+test("B 수락한 도우미는 하원 전날까지 취소할 수 있고 데려갈 사람은 원래 담당자로 돌아간다", async () => {
+  await seedAcceptedTomorrow();
   const db = dbOf("helper");
   const batch = writeBatch(db);
-  batch.update(doc(db, "daily_pickups", PICKUP_ID), {
+  batch.update(doc(db, "daily_pickups", TOMORROW_ID), {
     request_status: 80,
     guardian_id: "mom"
   });
-  batch.update(doc(db, `daily_pickups/${PICKUP_ID}/targets/dad2`),
+  batch.update(doc(db, `daily_pickups/${TOMORROW_ID}/targets/dad2`),
     { response: 3, responded_at: serverTimestamp() });
   await assertSucceeds(batch.commit());
 });
 
-test("B 취소: 관계없는 사람은 불가, 도우미가 남에게 넘기는 것도 불가", async () => {
-  await seedAccepted();
-  await assertFails(updateDoc(doc(dbOf("dad2"), "daily_pickups", PICKUP_ID),
-    { request_status: 80 }));
+test("B 하원 당일에는 도우미도 취소할 수 없다", async () => {
+  await seedAccepted();   // 오늘 하원
   await assertFails(updateDoc(doc(dbOf("helper"), "daily_pickups", PICKUP_ID),
-    { request_status: 80, guardian_id: "dad2" }));
+    { request_status: 80, guardian_id: "mom" }));
 });
 
-test("B 수락 후 취소는 반드시 원래 담당자(original_guardian_id)로 되돌려야 한다", async () => {
-  await seedAccepted();
-  // 도우미가 담당자로 남은 채 취소 불가
-  await assertFails(updateDoc(doc(dbOf("helper"), "daily_pickups", PICKUP_ID),
+test("B 요청한 보호자는 취소할 수 없다 (요청 중·수락 모두)", async () => {
+  await seedPending();
+  await assertFails(updateDoc(doc(dbOf("mom"), "daily_pickups", PICKUP_ID),
     { request_status: 80 }));
-  // 보호자라도 원래 담당자(mom)가 아닌 다른 보호자(dad)로 바꾸며 취소 불가
   await assertFails(updateDoc(doc(dbOf("dad"), "daily_pickups", PICKUP_ID),
-    { request_status: 80, guardian_id: "dad" }));
-  await assertSucceeds(updateDoc(doc(dbOf("dad"), "daily_pickups", PICKUP_ID),
+    { request_status: 80 }));
+  // 요청 중 대상자를 마음대로 마감(3) 처리하는 것도 불가
+  await assertFails(updateDoc(doc(dbOf("mom"), `daily_pickups/${PICKUP_ID}/targets/helper`),
+    { response: 3, responded_at: serverTimestamp() }));
+
+  await seedAcceptedTomorrow();
+  await assertFails(updateDoc(doc(dbOf("mom"), "daily_pickups", TOMORROW_ID),
     { request_status: 80, guardian_id: "mom" }));
+});
+
+test("B 취소: 관계없는 사람은 불가, 도우미가 남에게 넘기거나 담당자로 남은 채 취소 불가", async () => {
+  await seedAcceptedTomorrow();
+  await assertFails(updateDoc(doc(dbOf("dad2"), "daily_pickups", TOMORROW_ID),
+    { request_status: 80 }));
+  await assertFails(updateDoc(doc(dbOf("helper"), "daily_pickups", TOMORROW_ID),
+    { request_status: 80, guardian_id: "dad2" }));
+  await assertFails(updateDoc(doc(dbOf("helper"), "daily_pickups", TOMORROW_ID),
+    { request_status: 80 }));
+  await assertFails(updateDoc(doc(dbOf("helper"), "daily_pickups", TOMORROW_ID),
+    { request_status: 80, guardian_id: "dad" }));
 });
 
 // ───────── 출발·귀가 ─────────
