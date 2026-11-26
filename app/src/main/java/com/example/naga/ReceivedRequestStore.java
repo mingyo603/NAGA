@@ -222,17 +222,32 @@ public class ReceivedRequestStore {
             String requestId
     ) {
 
+
         initializeTestData();
 
+        // 수락한 도우미만 하원 전날까지 취소 가능
         if (requestId == null) {
             return false;
         }
+
+
+        // 한국 시간 기준 내일 0시
+        Calendar tomorrow = Calendar.getInstance(
+                TimeZone.getTimeZone("Asia/Seoul")
+        );
+        tomorrow.set(Calendar.HOUR_OF_DAY, 0);
+        tomorrow.set(Calendar.MINUTE, 0);
+        tomorrow.set(Calendar.SECOND, 0);
+        tomorrow.set(Calendar.MILLISECOND, 0);
+        tomorrow.add(Calendar.DAY_OF_MONTH, 1);
+
 
         for (ReceivedRequest request : allRequests) {
 
             if (!requestId.equals(request.id)) {
                 continue;
             }
+
 
             return request.requestStatus
                     == DemoScenarioData.REQUEST_ACCEPTED
@@ -241,7 +256,9 @@ public class ReceivedRequestStore {
                     && DemoScenarioData.CURRENT_USER_UID.equals(
                     request.guardianUid
             )
-                    && request.originalGuardianUid != null;
+                    && request.originalGuardianUid != null
+                    && request.pickupTimeMillis >= tomorrow.getTimeInMillis();
+
         }
 
         return false;
@@ -255,7 +272,7 @@ public class ReceivedRequestStore {
 
             initializeTestData();
 
-            if (requestId == null) {
+            if (!canCancelAcceptedRequest(requestId)) {
                 return false;
             }
 

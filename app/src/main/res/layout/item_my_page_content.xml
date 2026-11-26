@@ -350,29 +350,36 @@
             android:layout_height="1dp"
             android:background="#F0F0F0" />
 
-        <!-- 클릭 동작 미정 -->
+        <!-- 집 주소 항목: 클릭 시 로컬 테스트용 수정 팝업 표시 -->
         <LinearLayout
             android:id="@+id/row_my_home_address"
             android:layout_width="match_parent"
             android:layout_height="48dp"
             android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:foreground="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true">
 
             <TextView
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
                 android:text="집 주소"
                 android:textSize="12sp"
                 android:textColor="#252525" />
 
             <TextView
                 android:id="@+id/text_my_home_address"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="12dp"
                 android:layout_marginEnd="7dp"
+                android:gravity="end"
                 android:text="햇살아파트 101동"
                 android:textSize="10sp"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:textColor="#999999" />
 
             <ImageView

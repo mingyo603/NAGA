@@ -17,16 +17,75 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
 
-        <!-- 화면 전환 테스트용 임시 안내 -->
-        <TextView
+
+        <!-- 하원 진행 상태 영역 -->
+        <ScrollView
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:gravity="center"
-            android:text="위치 확인 화면"
-            android:textSize="20sp"
-            android:textStyle="bold"
-            android:textColor="#333333" />
+            android:layout_height="match_parent"
+            android:fillViewport="true">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="20dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="하원 진행 현황"
+                    android:textSize="22sp"
+                    android:textStyle="bold"
+                    android:textColor="#252525" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="20dp"
+                    android:padding="16dp"
+                    android:orientation="vertical"
+                    android:background="@drawable/bg_notification_card">
+
+                    <TextView
+                        android:id="@+id/text_location_child"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="하원 일정 확인 중"
+                        android:textSize="17sp"
+                        android:textStyle="bold"
+                        android:textColor="#252525" />
+
+                    <TextView
+                        android:id="@+id/text_location_status"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:text="하원 대기"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
+                        android:textColor="#9866D3" />
+
+                    <TextView
+                        android:id="@+id/text_location_datetime"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:textSize="13sp"
+                        android:textColor="#777777" />
+
+                    <TextView
+                        android:id="@+id/text_location_guide"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="16dp"
+                        android:textSize="13sp"
+                        android:textColor="#666666" />
+
+                </LinearLayout>
+
+            </LinearLayout>
+        </ScrollView>
+
 
     </FrameLayout>
 
