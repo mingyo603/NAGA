@@ -543,6 +543,44 @@ test("B 잠금 문서를 진행 중인 다른 하원에서 몰래 옮길 수 없
   }));
 });
 
+test("B 대상자가 하원 수락 없이 혼자 자기 응답만 '수락(1)'으로 바꿀 수 없다", async () => {
+  await seedPending();
+  await assertFails(updateDoc(doc(dbOf("helper"), `daily_pickups/${PICKUP_ID}/targets/helper`),
+    { response: 1, responded_at: serverTimestamp() }));
+});
+
+test("B 진행 중인 요청에서 거절한 대상자를 보호자가 다시 대기로 덮어쓸 수 없다", async () => {
+  await seedPending();
+  await testEnv.withSecurityRulesDisabled(async (c) =>
+    updateDoc(doc(c.firestore(), `daily_pickups/${PICKUP_ID}/targets/helper`),
+      { response: 2, responded_at: Timestamp.now() }));
+  await assertFails(setDoc(doc(dbOf("mom"), `daily_pickups/${PICKUP_ID}/targets/helper`),
+    targetData("helper")));
+});
+
+test("B 요청이 취소된 뒤 같은 사람에게 다시 요청할 때는 지난 대상자 문서를 덮어쓸 수 있다", async () => {
+  await testEnv.withSecurityRulesDisabled(async (c) => {
+    const db = c.firestore();
+    await setDoc(doc(db, "daily_pickups", PICKUP_ID), basePickup({
+      request_status: 80, request_message: "부탁해요", requested_by: "mom",
+      requested_at: Timestamp.now()
+    }));
+    await setDoc(doc(db, `daily_pickups/${PICKUP_ID}/targets/helper`),
+      targetData("helper", { response: 3, responded_at: Timestamp.now() }));
+  });
+
+  const db = dbOf("mom");
+  const batch = writeBatch(db);
+  batch.update(doc(db, "daily_pickups", PICKUP_ID), {
+    request_status: 10,
+    request_message: "다시 부탁해요",
+    requested_by: "mom",
+    requested_at: serverTimestamp()
+  });
+  batch.set(doc(db, `daily_pickups/${PICKUP_ID}/targets/helper`), targetData("helper"));
+  await assertSucceeds(batch.commit());
+});
+
 test("B 거절은 대상자 본인만, 대기 → 거절로만", async () => {
   await seedPending();
   const reject = (uid, target) => updateDoc(
