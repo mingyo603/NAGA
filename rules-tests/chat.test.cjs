@@ -330,16 +330,16 @@ test("C 수락 알림: 수락 상태에서 수락한 도우미가 요청자에�
   await assertFails(sendNoti("bob", "alice", pickupNoti("PICKUP_CANCELED")));  // 취소 안 됨
 });
 
-test("C 취소 알림: 취소 상태에서 보호자나 수락했던 도우미가 관계자에게만", async () => {
+test("C 취소 알림: 취소 상태에서 수락했던 도우미만 관계자에게", async () => {
   await seedPickup({ status: 10, guardian_id: "alice", request_status: 80 });
   await testEnv.withSecurityRulesDisabled(async (c) =>
     setDoc(doc(c.firestore(), `daily_pickups/${PICKUP_ID}/targets/bob`),
       { user_id: "bob", pickup_date: TODAY, response: 1 }));
 
   await assertSucceeds(sendNoti("bob", "alice", pickupNoti("PICKUP_CANCELED")));
-  await assertSucceeds(sendNoti("alice", "bob", pickupNoti("PICKUP_CANCELED")));
+  await assertFails(sendNoti("alice", "bob", pickupNoti("PICKUP_CANCELED")));   // 보호자는 취소하지 않음
   await assertFails(sendNoti("carol", "alice", pickupNoti("PICKUP_CANCELED"))); // 관계없는 사람
-  await assertFails(sendNoti("alice", "carol", pickupNoti("PICKUP_CANCELED")));
+  await assertFails(sendNoti("bob", "carol", pickupNoti("PICKUP_CANCELED")));
 });
 
 test("C 인계 알림: 인계 완료 상태에서 인계한 담당 교사가 아이 보호자에게만", async () => {
