@@ -549,6 +549,17 @@ test("B 대상자가 하원 수락 없이 혼자 자기 응답만 '수락(1)'으
     { response: 1, responded_at: serverTimestamp() }));
 });
 
+test("B 대상자 마감(3)은 실제 수락·취소가 일어날 때 그 도우미만 할 수 있다", async () => {
+  // 이미 수락된 상태에서 상태 변화 없이 다른 대상자를 마감 처리 불가
+  await seedAccepted();
+  await assertFails(updateDoc(doc(dbOf("helper"), `daily_pickups/${PICKUP_ID}/targets/dad2`),
+    { response: 3, responded_at: serverTimestamp() }));
+  // 요청 중에 대상자가 혼자 다른 대상자를 마감 처리 불가
+  await seedPending();
+  await assertFails(updateDoc(doc(dbOf("helper"), `daily_pickups/${PICKUP_ID}/targets/dad2`),
+    { response: 3, responded_at: serverTimestamp() }));
+});
+
 test("B 진행 중인 요청에서 거절한 대상자를 보호자가 다시 대기로 덮어쓸 수 없다", async () => {
   await seedPending();
   await testEnv.withSecurityRulesDisabled(async (c) =>
@@ -783,6 +794,27 @@ test("B viewer_ids 에 관계없는 사람을 넣어도 위치를 볼 수 없다
     locationData(["mom", "dad2", "outsider"])));
   await assertFails(getDoc(doc(dbOf("dad2"), "live_locations/helper")));
   await assertFails(getDoc(doc(dbOf("outsider"), "live_locations/helper")));
+});
+
+test("B 오늘 하원이 아니면(지난·미래 날짜) 위치 공유를 시작하거나 볼 수 없다", async () => {
+  for (const days of [-1, 1]) {
+    const date = new Date(Date.now() + 9 * 3600000 + days * 86400000).toISOString().slice(0, 10);
+    const pid = `child_a_${date.replace(/-/g, "")}`;
+    await testEnv.withSecurityRulesDisabled(async (c) => {
+      const db = c.firestore();
+      await deleteDoc(doc(db, "live_locations/helper"));
+      await setDoc(doc(db, "daily_pickups", pid), basePickup({
+        pickup_date: date, status: 30, guardian_id: "helper",
+        original_guardian_id: "mom", request_status: 20, requested_by: "mom"
+      }));
+    });
+    await assertFails(setDoc(doc(dbOf("helper"), "live_locations/helper"),
+      locationData(["mom"], pid)));
+
+    await testEnv.withSecurityRulesDisabled(async (c) =>
+      setDoc(doc(c.firestore(), "live_locations/helper"), locationData(["mom"], pid)));
+    await assertFails(getDoc(doc(dbOf("mom"), "live_locations/helper")));
+  }
 });
 
 test("B 인계 전(이동 중 20)이나 귀가 완료(40) 뒤에는 남은 위치 문서도 볼 수 없다", async () => {

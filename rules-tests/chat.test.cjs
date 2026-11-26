@@ -352,13 +352,22 @@ test("C 인계 알림: 인계 완료 상태에서 인계한 담당 교사가 아
   await assertFails(sendNoti("teacher", "alice", pickupNoti("HANDOVER")));
 });
 
-test("C 하원 알림 중 읽는 문서가 가장 많은 경우도 읽기 한도 안에서 성공한다", async () => {
-  // 취소 알림을 담당 교사에게: 하원·아이·반·대상자 문서 2개를 모두 읽는 경우
+test("C 취소 알림은 원래 담당자·요청자에게만 (교사에게는 보낼 수 없음)", async () => {
   await seedPickup({ status: 10, guardian_id: "alice", request_status: 80 });
   await testEnv.withSecurityRulesDisabled(async (c) =>
     setDoc(doc(c.firestore(), `daily_pickups/${PICKUP_ID}/targets/bob`),
       { user_id: "bob", pickup_date: TODAY, response: 1 }));
-  await assertSucceeds(sendNoti("bob", "teacher", pickupNoti("PICKUP_CANCELED")));
+  await assertFails(sendNoti("bob", "teacher", pickupNoti("PICKUP_CANCELED")));
+});
+
+test("C 하원 알림 중 읽는 문서가 가장 많은 경우도 읽기 한도 안에서 성공한다", async () => {
+  // 담당자 변경 알림: 하원·아이·반·대상자 문서를 모두 읽는 경우 (보내는 사람이 대상자로만 관계자)
+  await seedPickup({ status: 10, guardian_id: "alice", original_guardian_id: null,
+    requested_by: null, request_status: 80 });
+  await testEnv.withSecurityRulesDisabled(async (c) =>
+    setDoc(doc(c.firestore(), `daily_pickups/${PICKUP_ID}/targets/bob`),
+      { user_id: "bob", pickup_date: TODAY, response: 1 }));
+  await assertSucceeds(sendNoti("bob", "teacher", pickupNoti("PICKUP_GUARDIAN_CHANGED")));
 });
 
 test("C 알림: 실제 채팅방·하원과 관계없는 사람끼리는 보낼 수 없다", async () => {
