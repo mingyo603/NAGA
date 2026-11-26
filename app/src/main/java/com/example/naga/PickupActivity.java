@@ -47,6 +47,7 @@ public class PickupActivity extends AppCompatActivity {
     private final List<ReceivedRequest> requestList = new ArrayList<>();
 
     private ReceivedRequestAdapter receivedAdapter;
+    private boolean receivedTabSelected = false;
 
     // 하원 정보 수정 화면 실행용
     private ActivityResultLauncher<Intent> editInfoLauncher;
@@ -538,6 +539,7 @@ public class PickupActivity extends AppCompatActivity {
 
     // 3. 선택한 탭의 색상 변경
     private void updateTabDesign(boolean receivedSelected) {
+        receivedTabSelected = receivedSelected;
 
         if (receivedSelected) {
 
@@ -591,6 +593,25 @@ public class PickupActivity extends AppCompatActivity {
     // 4. 탭을 전환하면 스크롤 맨 위로 이동
     private void resetScrollPosition() {
         scrollPickup.post(() -> scrollPickup.scrollTo(0, 0));
+    }
+
+
+    // 다른 화면에서 돌아왔을 때 받은 요청 목록 갱신
+    @Override
+    protected void onResume() {
+        super.onResume();
+
+        if (receivedAdapter == null) {
+            return;
+        }
+
+        // 최신 로컬 요청 상태 반영
+        prepareTestData();
+        receivedAdapter.notifyDataSetChanged();
+
+        // 빈 목록 안내 및 새 요청 표시 점 갱신
+        updateReceivedEmptyState();
+        updateTabDesign(receivedTabSelected);
     }
 
 
