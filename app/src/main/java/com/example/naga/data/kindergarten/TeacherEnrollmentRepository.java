@@ -47,11 +47,13 @@ public class TeacherEnrollmentRepository {
     private final FirebaseFunctions functions;
 
     public TeacherEnrollmentRepository() {
-        auth = FirebaseAuth.getInstance();
-        db = FirebaseFirestore.getInstance();
-        functions = FirebaseFunctions.getInstance(
-                "asia-northeast3"
-        );
+        this(FirebaseAuth.getInstance(), FirebaseFirestore.getInstance(), FirebaseFunctions.getInstance("asia-northeast3"));
+    }
+
+    public TeacherEnrollmentRepository(FirebaseAuth auth, FirebaseFirestore db, FirebaseFunctions functions) {
+        this.auth = auth;
+        this.db = db;
+        this.functions = functions;
     }
 
     private DocumentReference userRef(String uid) {
