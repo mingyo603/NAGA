@@ -67,7 +67,7 @@ public class ChildPhotoRepositoryInstrumentedTest {
         FirebaseOptions options = new FirebaseOptions.Builder()
                 .setProjectId(PROJECT)
                 .setApplicationId("1:1234567890:android:1234567890abcdef")
-                .setApiKey("AIza00000000000000000000000000000000000")
+                .setApiKey("AIza" + testId + "000")
                 .build();
         app = FirebaseApp.initializeApp(ApplicationProvider.getApplicationContext(),
                 options, "photo-test-" + testId);
