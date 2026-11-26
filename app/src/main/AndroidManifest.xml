@@ -11,6 +11,48 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.NAGA">
+
+        <!-- 하원 요청 화면 -->
+        <activity
+            android:name=".PickupActivity"
+            android:exported="false" />
+
+        <!-- 위치 확인 화면 -->
+        <activity
+            android:name=".LocationActivity"
+            android:exported="false" />
+
+        <!-- 채팅 목록 화면 -->
+        <activity
+            android:name=".ChatListActivity"
+            android:exported="false" />
+
+        <!-- 마이페이지 화면 -->
+        <activity
+            android:name=".MyPageActivity"
+            android:exported="false" />
+
+        <!-- 하원 정보 수정 화면 -->
+        <activity
+            android:name=".PickupEditActivity"
+            android:exported="false" />
+
+        <!-- 명예의 전당 상세 화면 -->
+        <activity
+            android:name=".HallOfFameActivity"
+            android:exported="false" />
+
+        <!-- 알림창 -->
+        <activity
+            android:name=".NotificationActivity"
+            android:exported="false" />
+
+        <!-- 채팅방 -->
+        <activity
+            android:name=".ChatRoomActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

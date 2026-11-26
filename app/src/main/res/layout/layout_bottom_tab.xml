@@ -1,0 +1,187 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="100dp"
+    android:clipChildren="false"
+    android:clipToPadding="false">
+
+    <!-- TabBar의 흰색 배경 -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="76dp"
+        android:layout_gravity="bottom"
+        android:background="@drawable/bg_bottom_tab" />
+
+    <!-- 다섯 개 탭을 가로로 배치 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="76dp"
+        android:layout_gravity="bottom"
+        android:orientation="horizontal">
+
+        <!-- 1. 홈 -->
+        <LinearLayout
+            android:id="@+id/tab_home"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:clickable="true"
+            android:focusable="true"
+            android:contentDescription="홈">
+
+            <ImageView
+                android:id="@+id/icon_tab_home"
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:src="@drawable/ic_tab_home"
+                app:tint="#929292"
+                android:contentDescription="@null" />
+
+            <TextView
+                android:id="@+id/text_tab_home"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:text="홈"
+                android:textSize="11sp"
+                android:textColor="#929292" />
+        </LinearLayout>
+
+        <!-- 2. 하원 일정 -->
+        <LinearLayout
+            android:id="@+id/tab_location"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:clickable="true"
+            android:focusable="true"
+            android:contentDescription="하원 일정">
+
+            <ImageView
+                android:id="@+id/icon_tab_location"
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:src="@drawable/ic_tab_location"
+                app:tint="#929292"
+                android:contentDescription="@null" />
+
+            <TextView
+                android:id="@+id/text_tab_location"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:text="하원 일정"
+                android:textSize="11sp"
+                android:textColor="#929292" />
+        </LinearLayout>
+
+        <!-- 3. 하원 요청 -->
+        <LinearLayout
+            android:id="@+id/tab_request"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:clickable="true"
+            android:focusable="true"
+            android:contentDescription="하원 요청">
+
+            <!-- 위에 원형 버튼이 겹쳐지는 공간 -->
+            <Space
+                android:layout_width="26dp"
+                android:layout_height="32dp" />
+
+            <TextView
+                android:id="@+id/text_tab_request"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="하원 요청"
+                android:textSize="11sp"
+                android:textColor="#929292" />
+        </LinearLayout>
+
+        <!-- 4. 채팅 -->
+        <LinearLayout
+            android:id="@+id/tab_chat"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:clickable="true"
+            android:focusable="true"
+            android:contentDescription="채팅">
+
+            <ImageView
+                android:id="@+id/icon_tab_chat"
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:src="@drawable/ic_tab_chat"
+                app:tint="#929292"
+                android:contentDescription="@null" />
+
+            <TextView
+                android:id="@+id/text_tab_chat"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:text="채팅"
+                android:textSize="11sp"
+                android:textColor="#929292" />
+        </LinearLayout>
+
+        <!-- 5. 마이페이지 -->
+        <LinearLayout
+            android:id="@+id/tab_mypage"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:clickable="true"
+            android:focusable="true"
+            android:contentDescription="마이페이지">
+
+            <ImageView
+                android:id="@+id/icon_tab_mypage"
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:src="@drawable/ic_tab_user"
+                app:tint="#929292"
+                android:contentDescription="@null" />
+
+            <TextView
+                android:id="@+id/text_tab_mypage"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:text="마이페이지"
+                android:textSize="11sp"
+                android:textColor="#929292" />
+        </LinearLayout>
+
+    </LinearLayout>
+
+    <!-- 가운데 위로 돌출된 주황색 + 버튼 -->
+    <ImageView
+        android:id="@+id/btn_tab_plus"
+        android:layout_width="68dp"
+        android:layout_height="68dp"
+        android:layout_gravity="top|center_horizontal"
+        android:background="@drawable/bg_tab_plus"
+        android:src="@drawable/ic_tab_plus"
+        app:tint="#FFFFFF"
+        android:padding="19dp"
+        android:elevation="8dp"
+        android:clickable="true"
+        android:focusable="true"
+        android:contentDescription="하원 요청" />
+
+</FrameLayout>
