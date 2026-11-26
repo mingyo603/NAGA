@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="100dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+
+    <!-- 문서 -->
+    <path
+        android:fillColor="#FFF1CC"
+        android:pathData="M27,13 L57,13 L75,31 L75,81
+            C75,84 72,87 69,87 L27,87
+            C24,87 22,84 22,81 L22,19
+            C22,16 24,13 27,13 Z" />
+
+    <!-- 문서 접힌 부분 -->
+    <path
+        android:fillColor="#FFE3A3"
+        android:pathData="M57,13 L57,27
+            C57,30 59,32 62,32 L75,32 Z" />
+
+    <!-- 문서 내용 선 -->
+    <path
+        android:fillColor="#FFB21E"
+        android:pathData="M32,43 L62,43 L62,47 L32,47 Z
+            M32,53 L48,53 L48,57 L32,57 Z" />
+
+    <!-- 종료 표시 X -->
+    <path
+        android:fillColor="#FFB21E"
+        android:pathData="M59,57 L64,52 L68,56 L63,61
+            L68,66 L64,70 L59,65 L54,70 L50,66
+            L55,61 L50,56 L54,52 Z" />
+
+</vector>
