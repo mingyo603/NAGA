@@ -28,11 +28,11 @@ import com.example.naga.data.child.ChildRepository;
 import com.example.naga.data.common.model.Kindergarten;
 import com.example.naga.data.common.model.KindergartenClass;
 import com.example.naga.data.kindergarten.KindergartenRepository;
-import com.google.android.gms.tasks.Task;
 import com.google.android.material.card.MaterialCardView;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class JoinCenterActivity extends AppCompatActivity {
 
@@ -127,22 +127,31 @@ public class JoinCenterActivity extends AppCompatActivity {
 
             final int position = i;
 
-            // 숫자만 입력 허용
+            // 영문 대문자와 숫자만 입력 허용
+            // 소문자는 자동으로 대문자로 변환
             codeInputs[i].setFilters(new InputFilter[]{
                     (source, start, end, dest, dstart, dend) -> {
+
                         StringBuilder filtered = new StringBuilder();
 
                         for (int j = start; j < end; j++) {
-                            char c = source.charAt(j);
 
-                            if (c >= '0' && c <= '9') {
+                            char c = Character.toUpperCase(
+                                    source.charAt(j)
+                            );
+
+                            if ((c >= 'A' && c <= 'Z')
+                                    || (c >= '0' && c <= '9')) {
+
                                 filtered.append(c);
                             }
                         }
 
                         String result = filtered.toString();
 
-                        if (result.equals(source.subSequence(start, end).toString())) {
+                        if (result.equals(
+                                source.subSequence(start, end).toString()
+                        )) {
                             return null;
                         }
 
@@ -222,7 +231,10 @@ public class JoinCenterActivity extends AppCompatActivity {
     // 붙여넣은 코드 분배
     void distributePastedCode(String input, int startPosition) {
 
-        String code = input.replaceAll("[^0-9]", "");
+        // 영문 대문자와 숫자만 추출
+        String code = input
+                .toUpperCase(Locale.ROOT)
+                .replaceAll("[^A-Z0-9]", "");
 
         int availableLength = 6 - startPosition;
         int inputLength = Math.min(code.length(), availableLength);
@@ -270,7 +282,9 @@ public class JoinCenterActivity extends AppCompatActivity {
             return;
         }
 
-        if (!enteredCode.matches("[0-9]{6}")) {
+        // 영문 대문자 + 숫자 6자리 검사
+        if (!enteredCode.matches("[A-Z0-9]{6}")) {
+            enteredInviteCode = "";
             hideCenterInfo();
             return;
         }
@@ -611,6 +625,7 @@ public class JoinCenterActivity extends AppCompatActivity {
                     "등록된 아이 정보를 찾을 수 없습니다.",
                     Toast.LENGTH_LONG
             ).show();
+
             return;
         }
 
