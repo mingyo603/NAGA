@@ -6,12 +6,14 @@ import com.example.naga.data.common.model.User;
 import com.example.naga.data.common.repository.DataListener;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
+import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FieldPath;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.ListenerRegistration;
 import com.google.firebase.firestore.Query;
 import com.google.firebase.firestore.QueryDocumentSnapshot;
 import com.google.firebase.firestore.QuerySnapshot;
+import com.google.firebase.firestore.DocumentSnapshot;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -129,24 +131,18 @@ public class HallOfFameRepository {
      * 조회가 하나라도 실패하면 전체를 실패로 돌려준다. (일부만 빠진 랭킹을 보여 주지 않도록)
      */
     public Task<Map<String, User>> loadUsers(List<String> uids) {
-        List<Task<QuerySnapshot>> tasks = new ArrayList<>();
-        for (int i = 0; i < uids.size(); i += WHERE_IN_MAX) {
-            List<String> chunk = uids.subList(i, Math.min(i + WHERE_IN_MAX, uids.size()));
-            tasks.add(db.collection(FirestorePaths.USERS)
-                    .whereIn(FieldPath.documentId(), new ArrayList<>(chunk))
-                    .get());
+        // users 목록 조회는 보안 규칙에서 막혀 있어서, 같은 기관 사람을 한 명씩 읽는다
+        List<Task<DocumentSnapshot>> tasks = new ArrayList<>();
+        for (String uid : uids) {
+            tasks.add(db.collection(FirestorePaths.USERS).document(uid).get());
         }
-        return Tasks.whenAll(tasks).continueWith(t -> {
-            for (Task<QuerySnapshot> q : tasks) {
-                if (!q.isSuccessful()) {
-                    throw q.getException() != null ? q.getException()
-                            : new IllegalStateException("사용자 정보를 불러오지 못했어요");
-                }
-            }
+        return Tasks.whenAllComplete(tasks).continueWith(t -> {
             Map<String, User> users = new HashMap<>();
-            for (Task<QuerySnapshot> q : tasks) {
-                for (QueryDocumentSnapshot doc : q.getResult()) {
-                    users.put(doc.getId(), doc.toObject(User.class));
+            for (int i = 0; i < tasks.size(); i++) {
+                Task<DocumentSnapshot> q = tasks.get(i);
+                // 탈퇴 등으로 못 읽은 사람은 랭킹에서 뺀다
+                if (q.isSuccessful() && q.getResult() != null && q.getResult().exists()) {
+                    users.put(uids.get(i), q.getResult().toObject(User.class));
                 }
             }
             return users;

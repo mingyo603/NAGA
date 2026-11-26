@@ -136,8 +136,11 @@ public class LocationTracker {
                 .addOnFailureListener(e -> {
                     Log.w(TAG, "위치 전송 실패", e);
                     // 위치 문서가 없음 = 출발 전이거나 귀가 완료로 지워짐 → 더 보낼 필요 없음
+
+                    // 보안 규칙 때문에 지워진 문서에 쓰면 NOT_FOUND 대신 PERMISSION_DENIED 가 옴 → 둘 다 멈춤
                     if (e instanceof FirebaseFirestoreException
-                            && ((FirebaseFirestoreException) e).getCode() == FirebaseFirestoreException.Code.NOT_FOUND) {
+                            && (((FirebaseFirestoreException) e).getCode() == FirebaseFirestoreException.Code.NOT_FOUND
+                            || ((FirebaseFirestoreException) e).getCode() == FirebaseFirestoreException.Code.PERMISSION_DENIED)) {
                         stop();
                         if (onStoppedListener != null) onStoppedListener.onStopped();
                     }
