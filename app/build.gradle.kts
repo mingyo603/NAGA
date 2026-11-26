@@ -27,6 +27,8 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "TMAP_APP_KEY", "\"${localProps.getProperty("TMAP_APP_KEY", "")}\"")
+        // 비어 있으면 실제 Cloud Functions, 값이 있으면 그 주소의 Functions 에뮬레이터 사용 (local.properties)
+        buildConfigField("String", "FUNCTIONS_EMULATOR_HOST", "\"${localProps.getProperty("FUNCTIONS_EMULATOR_HOST", "")}\"")
     }
 
     buildTypes {
