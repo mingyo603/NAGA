@@ -66,9 +66,13 @@ function dbOf(uid) {
 }
 
 // 메시지 저장 + 방 미리보기 갱신 (ChatRepository.writeMessage 와 같은 모양)
-// 채팅 목록 미리보기 (ChatRepository.preview 와 같게)
+// 채팅 목록 미리보기 (ChatRepository.preview 와 같게: 앞 50칸 + …, 50번째 칸이 이모지 앞 절반이면 49칸)
 function preview(text) {
-  return text.length > 50 ? text.substring(0, 50) + "…" : text;
+  if (text.length <= 50) return text;
+  let end = 50;
+  const c = text.charCodeAt(49);
+  if (c >= 0xD800 && c <= 0xDBFF) end = 49;
+  return text.substring(0, end) + "…";
 }
 
 function sendMessage(uid, overrides = {}, roomOverrides = {}) {
@@ -390,6 +394,16 @@ test("C 알림 보내기: 다른 기관·읽음 상태·이상한 종류·긴 �
     notiData({ noti_type: "HACK" })));
   await assertFails(setDoc(doc(dbOf("alice"), "users/bob/notifications/n1"),
     notiData({ title: "가".repeat(129) })));
+});
+
+test("C 이모지가 섞인 긴 메시지도 보낼 수 있다 (이모지가 50번째 칸에 걸리면 빼고 자름)", async () => {
+  await seedRoom();
+  // 50번째 칸이 이모지 경계: 그대로 50칸
+  await assertSucceeds(sendMessage("alice", { content: "😀".repeat(30) + "가".repeat(30) }));
+  // 50번째 칸이 이모지 중간: 49칸 + …
+  await assertSucceeds(sendMessage("alice", { content: "가" + "😀".repeat(30) }));
+  // 미리보기를 멋대로 바꾸면 여전히 실패
+  await assertFails(sendMessage("alice", { content: "가" + "😀".repeat(30) }, { last_msg: "가짜" }));
 });
 
 test("C 알림은 받은 사람만 읽고 읽음 처리할 수 있다", async () => {
