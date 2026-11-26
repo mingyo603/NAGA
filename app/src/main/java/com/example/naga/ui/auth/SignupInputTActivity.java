@@ -139,6 +139,10 @@ public class SignupInputTActivity extends AppCompatActivity {
         tvPasswordConfirmError = findViewById(R.id.tv_password_confirm_error);
         tvTimer = findViewById(R.id.tv_timer);
 
+        etName.setFilters(new InputFilter[]{
+                new InputFilter.LengthFilter(5)
+        });
+
         etPhone.setFilters(new InputFilter[]{
                 new InputFilter.LengthFilter(11)
         });
@@ -887,6 +891,7 @@ public class SignupInputTActivity extends AppCompatActivity {
 
         boolean canNext =
                 !name.isEmpty()
+                        && name.length() <= 5
                         && isValidPhone(phone)
                         && isVerified
                         && phoneCredential != null
