@@ -69,7 +69,7 @@ public class KindergartenRepositoryInstrumentedTest {
 
         String kgId = "part_a_test_kg_" + testId;
         String classId = "part_a_test_class_" + testId;
-        String inviteCode = "A" + String.format(java.util.Locale.US, "%05d", new java.security.SecureRandom().nextInt(100000));
+        String inviteCode = KindergartenTestEmulator.randomInviteCode();
 
         String testUid = null;
         boolean testPassed = false;
