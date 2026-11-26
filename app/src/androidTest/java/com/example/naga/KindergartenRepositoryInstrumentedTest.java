@@ -20,6 +20,9 @@ import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.FirebaseFirestore;
 
 import org.junit.Test;
+import org.junit.Before;
+import org.junit.After;
+import com.google.firebase.functions.FirebaseFunctionsException;
 import org.junit.runner.RunWith;
 
 import java.util.ArrayList;
@@ -36,11 +39,19 @@ public class KindergartenRepositoryInstrumentedTest {
 
     private static final String PASSWORD = "Test123456!";
 
-    private final FirebaseAuth auth = FirebaseAuth.getInstance();
-    private final FirebaseFirestore db = FirebaseFirestore.getInstance();
+    private final KindergartenTestEmulator emulator = new KindergartenTestEmulator();
+    private FirebaseAuth auth;
+    private FirebaseFirestore db;
+    private KindergartenRepository repository;
 
-    private final KindergartenRepository repository =
-            new KindergartenRepository();
+    @Before public void setUp() {
+        emulator.open();
+        auth = emulator.auth;
+        db = emulator.db;
+        repository = new KindergartenRepository(auth, db, emulator.functions);
+    }
+
+    @After public void tearDown() throws Exception { emulator.close(); }
 
     private <T> T await(Task<T> task) throws Exception {
         return Tasks.await(task, 30, TimeUnit.SECONDS);
@@ -58,7 +69,7 @@ public class KindergartenRepositoryInstrumentedTest {
 
         String kgId = "part_a_test_kg_" + testId;
         String classId = "part_a_test_class_" + testId;
-        String inviteCode = "invite_" + testId;
+        String inviteCode = KindergartenTestEmulator.randomInviteCode();
 
         String testUid = null;
         boolean testPassed = false;
@@ -87,6 +98,11 @@ public class KindergartenRepositoryInstrumentedTest {
 
             assertNotNull(testUser);
             testUid = testUser.getUid();
+            Map<String, Object> member = new HashMap<>();
+            member.put("role", UserRole.TEACHER.name());
+            member.put("name", "조회 테스트 교사");
+            member.put("kg_id", kgId);
+            KindergartenTestEmulator.seed("users/" + testUid, member);
 
             // 2. 테스트용 유치원 등록
             Map<String, Object> kgData = new HashMap<>();
@@ -105,7 +121,7 @@ public class KindergartenRepositoryInstrumentedTest {
                     )
             );
 
-            await(kgRef.set(kgData));
+            KindergartenTestEmulator.seed(kgRef.getPath(), kgData);
 
             // 3. 테스트용 반 등록
             Map<String, Object> classData = new HashMap<>();
@@ -113,7 +129,7 @@ public class KindergartenRepositoryInstrumentedTest {
             classData.put("name", "테스트반");
             classData.put("teacher_id", testUid);
 
-            await(classRef.set(classData));
+            KindergartenTestEmulator.seed(classRef.getPath(), classData);
 
             // 4. 유치원 조회
             Kindergarten kindergarten = await(
@@ -181,15 +197,8 @@ public class KindergartenRepositoryInstrumentedTest {
             );
 
             // 9. 초대 코드 만료 처리
-            await(kgRef.update(
-                    "invite_code_expires_at",
-                    new Timestamp(
-                            new Date(
-                                    System.currentTimeMillis()
-                                            - 3600000L
-                            )
-                    )
-            ));
+            kgData.put("invite_code_expires_at", new Timestamp(new Date(System.currentTimeMillis() - 3600000L)));
+            KindergartenTestEmulator.seed(kgRef.getPath(), kgData);
 
             // 10. 만료된 초대 코드 거부 확인
             boolean expiredCodeRejected = false;
@@ -205,11 +214,8 @@ public class KindergartenRepositoryInstrumentedTest {
 
                 Throwable cause = e.getCause();
 
-                if (cause != null
-                        && cause.getMessage() != null
-                        && cause.getMessage().contains(
-                        "만료된 초대 코드"
-                )) {
+                if (cause instanceof FirebaseFunctionsException
+                        && ((FirebaseFunctionsException) cause).getCode() == FirebaseFunctionsException.Code.FAILED_PRECONDITION) {
 
                     expiredCodeRejected = true;
                 }
@@ -226,6 +232,10 @@ public class KindergartenRepositoryInstrumentedTest {
 
             safeDelete(classRef, cleanupErrors);
             safeDelete(kgRef, cleanupErrors);
+            if (testUid != null) {
+                safeDelete(db.document("users/" + testUid), cleanupErrors);
+                safeDelete(db.document("invite_attempts/" + testUid), cleanupErrors);
+            }
 
             FirebaseUser currentUser =
                     auth.getCurrentUser();
@@ -305,14 +315,14 @@ public class KindergartenRepositoryInstrumentedTest {
             userData.put("name", "반 생성 테스트 교사");
             userData.put("kg_id", kgId);
 
-            await(userRef.set(userData));
+            KindergartenTestEmulator.seed(userRef.getPath(), userData);
 
             // 3. 테스트용 유치원 생성
             Map<String, Object> kgData = new HashMap<>();
             kgData.put("name", "반 생성 테스트 유치원");
             kgData.put("address", "테스트 전용 주소");
 
-            await(kgRef.set(kgData));
+            KindergartenTestEmulator.seed(kgRef.getPath(), kgData);
 
             // 4. Repository API로 반 생성
             String createdClassId = await(
@@ -467,7 +477,7 @@ public class KindergartenRepositoryInstrumentedTest {
             List<String> errors) {
 
         try {
-            await(reference.delete());
+            KindergartenTestEmulator.delete(reference.getPath());
 
         } catch (Exception e) {
             errors.add(

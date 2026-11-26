@@ -31,8 +31,13 @@ public class UserRepository {
     private final FirebaseFirestore db;
 
     public UserRepository() {
-        firebaseAuth = FirebaseAuth.getInstance();
-        db = FirebaseFirestore.getInstance();
+        this(FirebaseAuth.getInstance(), FirebaseFirestore.getInstance());
+    }
+
+    // Allows integration tests to supply isolated local Firebase instances.
+    public UserRepository(FirebaseAuth firebaseAuth, FirebaseFirestore db) {
+        this.firebaseAuth = firebaseAuth;
+        this.db = db;
     }
 
     // 현재 로그인한 사용자 UID 확인
