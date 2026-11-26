@@ -28,3 +28,7 @@ firebase-debug.log
 firebase-debug.*.log
 firestore-debug.log
 ui-debug.log
+
+.idea/misc.xml
+.idea/deploymentTargetSelector.xml
+.idea/deviceManager.xml
