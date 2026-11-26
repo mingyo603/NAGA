@@ -66,9 +66,13 @@ function dbOf(uid) {
 }
 
 // 메시지 저장 + 방 미리보기 갱신 (ChatRepository.writeMessage 와 같은 모양)
-// 채팅 목록 미리보기 (ChatRepository.preview 와 같게)
+// 채팅 목록 미리보기 (ChatRepository.preview 와 같게: 앞 50칸 + …, 50번째 칸이 이모지 앞 절반이면 49칸)
 function preview(text) {
-  return text.length > 50 ? text.substring(0, 50) + "…" : text;
+  if (text.length <= 50) return text;
+  let end = 50;
+  const c = text.charCodeAt(49);
+  if (c >= 0xD800 && c <= 0xDBFF) end = 49;
+  return text.substring(0, end) + "…";
 }
 
 function sendMessage(uid, overrides = {}, roomOverrides = {}) {
@@ -390,6 +394,31 @@ test("C 알림 보내기: 다른 기관·읽음 상태·이상한 종류·긴 �
     notiData({ noti_type: "HACK" })));
   await assertFails(setDoc(doc(dbOf("alice"), "users/bob/notifications/n1"),
     notiData({ title: "가".repeat(129) })));
+});
+
+test("C 이모지가 섞인 긴 메시지도 보낼 수 있다 (이모지가 50번째 칸에 걸리면 빼고 자름)", async () => {
+  await seedRoom();
+  // 50번째 칸이 이모지 경계: 그대로 50칸
+  await assertSucceeds(sendMessage("alice", { content: "😀".repeat(30) + "가".repeat(30) }));
+  // 50번째 칸이 이모지 중간: 49칸 + …
+  await assertSucceeds(sendMessage("alice", { content: "가" + "😀".repeat(30) }));
+  // 미리보기를 멋대로 바꾸면 여전히 실패
+  await assertFails(sendMessage("alice", { content: "가" + "😀".repeat(30) }, { last_msg: "가짜" }));
+});
+
+test("C 일반 글에서는 49칸 미리보기를 거부한다 (50번째 칸에 이모지가 걸칠 때만 허용)", async () => {
+  await seedRoom();
+  const hangul = "가".repeat(60);
+
+  // 정상 미리보기(50칸)는 통과
+  await assertSucceeds(sendMessage("alice", { content: hangul }));
+
+  // 같은 글에 한 칸 짧은 49칸 미리보기는 거부
+  await assertFails(sendMessage("alice", { content: hangul }, { last_msg: hangul.substring(0, 49) + "…" }));
+
+  // 이모지가 섞였어도 50번째 칸에 걸치지 않으면 49칸은 거부
+  const emojiEarly = "😀" + "가".repeat(60);   // 이모지는 0~1칸, 49·50번째 칸은 한글
+  await assertFails(sendMessage("alice", { content: emojiEarly }, { last_msg: emojiEarly.substring(0, 49) + "…" }));
 });
 
 test("C 알림은 받은 사람만 읽고 읽음 처리할 수 있다", async () => {
