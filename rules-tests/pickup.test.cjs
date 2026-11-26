@@ -661,14 +661,10 @@ test("B 수락 후 취소는 반드시 원래 담당자(original_guardian_id)로
 
 // ───────── 출발·귀가 ─────────
 
-test("B 출발은 대리 하원을 맡은 도우미만 (자기 아이 하원은 불가)", async () => {
-  await testEnv.withSecurityRulesDisabled(async (c) =>
-    setDoc(doc(c.firestore(), "daily_pickups", PICKUP_ID), basePickup()));
-  await assertFails(updateDoc(doc(dbOf("mom"), "daily_pickups", PICKUP_ID), { status: 20 }));
-
+test("B 출발은 하원 상태를 바꾸지 않는다 (이동 중 20 으로 바꾸기는 누구도 불가)", async () => {
   await seedAccepted();
   await assertFails(updateDoc(doc(dbOf("mom"), "daily_pickups", PICKUP_ID), { status: 20 }));
-  await assertSucceeds(updateDoc(doc(dbOf("helper"), "daily_pickups", PICKUP_ID), { status: 20 }));
+  await assertFails(updateDoc(doc(dbOf("helper"), "daily_pickups", PICKUP_ID), { status: 20 }));
 });
 
 test("B 귀가 완료는 데려간 사람만, 인계 완료(30)에서만", async () => {
@@ -715,7 +711,7 @@ function locationData(viewers, pickupId = PICKUP_ID) {
 }
 
 test("B 위치 문서는 본인만 만들고·바꾸고·지울 수 있다", async () => {
-  await seedAccepted(20);   // helper 가 child_a 를 데려가는 중
+  await seedAccepted(30);   // 인계 완료: helper 가 child_a 를 데리고 목적지로 가는 중
   await assertFails(setDoc(doc(dbOf("mom"), "live_locations/helper"),
     locationData(["mom"])));
   await assertSucceeds(setDoc(doc(dbOf("helper"), "live_locations/helper"),
@@ -732,11 +728,13 @@ test("B 위치 문서는 본인만 만들고·바꾸고·지울 수 있다", asy
 });
 
 test("B 위치 문서는 지금 데려가는 중인 내 대리 하원을 가리켜야 한다", async () => {
-  // 출발 전(10): 위치 공유 시작 불가
+  // 인계 전(10·20): 유치원으로 가는 동안은 위치 공유 시작 불가
   await seedAccepted(10);
   await assertFails(setDoc(doc(dbOf("helper"), "live_locations/helper"), locationData(["mom"])));
-  // 하원 ID 없이 / 남이 맡은 하원을 가리키며 시작 불가
   await seedAccepted(20);
+  await assertFails(setDoc(doc(dbOf("helper"), "live_locations/helper"), locationData(["mom"])));
+  // 하원 ID 없이 / 남이 맡은 하원을 가리키며 시작 불가
+  await seedAccepted(30);
   const noPickup = locationData(["mom"]);
   delete noPickup.pickup_id;
   await assertFails(setDoc(doc(dbOf("helper"), "live_locations/helper"), noPickup));
@@ -744,7 +742,7 @@ test("B 위치 문서는 지금 데려가는 중인 내 대리 하원을 가리�
 });
 
 test("B 위치는 그 하원 아이의 보호자와 담당 교사만 볼 수 있다", async () => {
-  await seedAccepted(20);
+  await seedAccepted(30);
   await testEnv.withSecurityRulesDisabled(async (c) =>
     setDoc(doc(c.firestore(), "live_locations/helper"), locationData(["mom", "teacher"])));
 
@@ -757,14 +755,19 @@ test("B 위치는 그 하원 아이의 보호자와 담당 교사만 볼 수 있
 });
 
 test("B viewer_ids 에 관계없는 사람을 넣어도 위치를 볼 수 없다", async () => {
-  await seedAccepted(20);
+  await seedAccepted(30);
   await assertSucceeds(setDoc(doc(dbOf("helper"), "live_locations/helper"),
     locationData(["mom", "dad2", "outsider"])));
   await assertFails(getDoc(doc(dbOf("dad2"), "live_locations/helper")));
   await assertFails(getDoc(doc(dbOf("outsider"), "live_locations/helper")));
 });
 
-test("B 귀가 완료(40) 뒤에는 남은 위치 문서도 볼 수 없다", async () => {
+test("B 인계 전(이동 중 20)이나 귀가 완료(40) 뒤에는 남은 위치 문서도 볼 수 없다", async () => {
+  await seedAccepted(20);
+  await testEnv.withSecurityRulesDisabled(async (c) =>
+    setDoc(doc(c.firestore(), "live_locations/helper"), locationData(["mom"])));
+  await assertFails(getDoc(doc(dbOf("mom"), "live_locations/helper")));
+
   await seedAccepted(40);
   await testEnv.withSecurityRulesDisabled(async (c) =>
     setDoc(doc(c.firestore(), "live_locations/helper"), locationData(["mom"])));

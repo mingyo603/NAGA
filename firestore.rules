@@ -684,14 +684,8 @@ service cloud.firestore {
         );
     }
 
-    // 출발 (도우미): 대리 하원만 10 → 20
-    function canDepart() {
-      return isOwner(resource.data.guardian_id)
-        && isProxy(resource.data)
-        && resource.data.status == 10
-        && request.resource.data.status == 20
-        && onlyPickupKeys(['status']);
-    }
+    // 출발: 하원 문서 상태는 바꾸지 않음 (인계 완료 30 그대로)
+    // 도우미는 교사가 인계 확인(30)을 누른 뒤 "출발"하면 위치 공유만 시작함 (live_locations)
 
     // 귀가 완료 (데려간 사람): 30 → 40
     function canArriveHome() {
@@ -749,7 +743,6 @@ service cloud.firestore {
         || canStartRequest()
         || canAcceptRequest(pickupId)
         || canCancelRequest()
-        || canDepart()
         || canArriveHome();
 
       // 만료 처리는 Cloud Functions(관리자 권한)에서만
@@ -1152,10 +1145,11 @@ service cloud.firestore {
           allow delete: if false;
         }
 
-    // 위치를 데려가는 중인 하원인지: uid 가 맡은 대리 하원이고 이동 중(20)·인계 완료(30)
+    // 위치를 공유하는 하원인지: uid 가 맡은 대리 하원이고 인계 완료(30)
+    // (위치 공유는 유치원 → 목적지 구간만. 유치원으로 가는 동안은 공유하지 않음)
     function isMovingProxyOf(data, uid) {
       return isActiveProxyOf(data, uid)
-        && data.get('status', 0) in [20, 30];
+        && data.get('status', 0) == 30;
     }
 
     // 실시간 위치
