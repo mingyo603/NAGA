@@ -1,0 +1,240 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="18dp"
+    android:background="#FFF6DC">
+
+    <!-- 화면 제목 -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="픽업 도움 요청하기"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:textColor="#222222" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="지금 픽업이 어려운가요? &#10;함께하는 우리 아이 하원을 요청해보세요!"
+        android:textSize="12sp"
+        android:textColor="#888888" />
+
+    <!-- 요청할 하원 정보 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:orientation="vertical"
+        android:padding="14dp"
+        android:background="@drawable/bg_pickup_request_card">
+
+
+        <!-- 요청할 하원 정보 카드 제목 및 수정 버튼 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center_vertical"
+                android:drawableStart="@drawable/ic_calendar"
+                android:drawableTint="#FF9900"
+                android:drawablePadding="7dp"
+                android:text="요청할 하원 정보"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:textColor="#222222" />
+
+            <LinearLayout
+                android:id="@+id/btn_edit_pickup_info"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:orientation="horizontal"
+                android:gravity="center"
+                android:paddingHorizontal="12dp"
+                android:background="@drawable/bg_pickup_edit_action"
+                android:clickable="true"
+                android:focusable="true">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="수정"
+                    android:textSize="13sp"
+                    android:textColor="#333333" />
+
+                <ImageView
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:layout_marginStart="4dp"
+                    android:rotation="180"
+                    android:src="@drawable/ic_chevl"
+                    android:contentDescription="수정 화면으로 이동" />
+
+            </LinearLayout>
+
+        </LinearLayout>
+
+
+        <!-- 아동 정보 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:padding="12dp"
+            android:background="@drawable/bg_pickup_request_child">
+
+            <!-- 아동 프로필 -->
+            <TextView
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:gravity="center"
+                android:text="서"
+                android:textSize="20sp"
+                android:textStyle="bold"
+                android:textColor="#986B52"
+                android:background="@drawable/bg_pickup_request_avatar"/>
+
+            <!-- 아동 이름 -->
+            <TextView
+                android:id="@+id/tvChildInfo"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="12dp"
+                android:text="김서연"
+                android:textSize="16sp"
+                android:textStyle="bold"
+                android:textColor="#333333"/>
+
+            <!-- 나이 -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="5dp"
+                android:text="만 5세"
+                android:textSize="11sp"
+                android:textColor="#8752C9"
+                android:background="@drawable/bg_pickup_request_child"/>
+
+        </LinearLayout>
+
+        <!-- 하원 시간과 장소 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <!-- 하원 날짜 -->
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="horizontal"
+                android:gravity="top">
+
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:src="@drawable/ic_calendar"
+                    app:tint="#FF9900"
+                    android:contentDescription="하원 시간"/>
+
+                <TextView
+                    android:id="@+id/tvPickupDate"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="6dp"
+                    android:text="하원 시간&#10;10월 8일 (화)&#10;오후 4:00"
+                    android:textColor="#333333"
+                    android:textSize="12sp"/>
+
+            </LinearLayout>
+
+            <!-- 가운데 구분선 -->
+            <View
+                android:layout_width="1dp"
+                android:layout_height="74dp"
+                android:layout_marginHorizontal="8dp"
+                android:background="#E9E9E9"/>
+
+            <!-- 하원 장소 -->
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="horizontal"
+                android:gravity="top">
+
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:src="@drawable/ic_tab_location"
+                    app:tint="#FF5353"
+                    android:contentDescription="하원 장소"/>
+
+                <TextView
+                    android:id="@+id/tvPickupPlace"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="6dp"
+                    android:text="하원 장소&#10;하늘유치원&#10;서울시 강남구 햇살로 12"
+                    android:textColor="#333333"
+                    android:textSize="12sp"/>
+
+            </LinearLayout>
+
+        </LinearLayout>
+
+        <!-- 요청 메시지 -->
+        <TextView
+            android:id="@+id/tvRequestMessage"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:padding="14dp"
+            android:background="@drawable/bg_pickup_request_message"
+            android:text="요청 메세지 (선택)&#10;오늘 회의가 길어져서 하원이 어려워요. 부탁드립니다!"
+            android:textColor="#333333"
+            android:textSize="13sp" />
+
+    </LinearLayout>
+
+    <!-- 근처 가능한 보호자 -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="24dp"
+        android:layout_marginBottom="10dp"
+        android:text="근처 가능한 보호자"
+        android:textSize="17sp"
+        android:textStyle="bold"
+        android:textColor="#222222" />
+
+
+    <!-- 근처 가능한 보호자 목록 -->
+    <LinearLayout
+        android:id="@+id/container_nearby_guardians"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical" />
+
+
+</LinearLayout>
