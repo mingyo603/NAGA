@@ -241,7 +241,7 @@ service cloud.firestore {
         && validConsent(data.AGE_14);
     }
 
-    function validPrivateRegistration(data) {
+    function validPrivateRegistration(data, userData) {
       return data.keys().hasOnly([
           'phone', 'email', 'consents', 'addresses', 'notification_settings'
         ])
@@ -249,7 +249,13 @@ service cloud.firestore {
         && data.email is string && data.email != ''
         && data.email == request.auth.token.get('email', '')
         && validConsents(data.consents)
-        && data.addresses is map && data.addresses.size() > 0
+        && ((data.get('addresses', null) is map
+            && data.addresses.size() > 0
+            && userData.get('home_geo', null) is latlng)
+          || (userData.role == 'TEACHER'
+            && userData.get('home_geo', null) == null
+            && (data.get('addresses', null) == null
+              || (data.addresses is map && data.addresses.size() == 0))))
         && (data.get('notification_settings', null) == null
           || data.notification_settings is map);
     }
@@ -263,7 +269,8 @@ service cloud.firestore {
         && hasNoKindergarten(data)
         && validName(data.name)
         && data.accepts_requests is bool
-        && data.home_geo is latlng
+        && (data.get('home_geo', null) is latlng
+          || (data.role == 'TEACHER' && data.get('home_geo', null) == null))
         && (data.get('profile_img', null) == null || data.profile_img is string)
         && (data.get('hof_public', null) == null || data.hof_public is bool);
     }
@@ -292,14 +299,16 @@ service cloud.firestore {
     // 사용자 정보
     match /users/{uid} {
 
+      // 같은 기관 사람: 대리 하원 근처 보호자 목록·목적지(집 좌표)에 필요 (Part B)
       allow get: if isOwner(uid)
-        || canReadTeacherApplicant(uid);
+        || canReadTeacherApplicant(uid)
+        || isMember(resource.data.get('kg_id', ''));
 
       allow list: if false;
 
       allow create: if isOwner(uid)
         && validUserRegistration(request.resource.data)
-        && validPrivateRegistration(getAfter(privatePath(uid)).data);
+        && validPrivateRegistration(getAfter(privatePath(uid)).data, request.resource.data);
 
       allow update: if (
         isOwner(uid)
@@ -313,7 +322,7 @@ service cloud.firestore {
       match /private/info {
         allow read: if isOwner(uid);
         allow create: if isOwner(uid)
-          && validPrivateRegistration(request.resource.data)
+          && validPrivateRegistration(request.resource.data, getAfter(userPath(uid)).data)
           && validUserRegistration(getAfter(userPath(uid)).data);
         allow update: if isOwner(uid) && validPrivateUpdate();
         allow delete: if false;
@@ -398,10 +407,7 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // 명예의 전당 통계
-      match /helper_stats/{statId} {
-        allow read, write: if false;
-      }
+      // 명예의 전당 통계 규칙은 아래 Part C 의 /kindergartens/{kgId}/helper_stats/{statId}
     }
 
     // 초대코드 확보 문서
@@ -474,45 +480,725 @@ service cloud.firestore {
       }
     }
 
+    // ───────── Part B: 하원·대리 하원 요청·위치 ─────────
+    // 상태 코드: status 10 대기 / 20 이동 중 / 30 인계 완료 / 40 귀가 완료 / 90 결석
+    //           request_status null 없음 / 10 요청 중 / 20 수락 / 80 취소 / 90 만료(서버)
+    //           targets.response 0 대기 / 1 수락 / 2 거절 / 3 마감
+
+    // 하원 문서 경로
+    function pickupPath(pickupId) {
+      return /databases/$(database)/documents/daily_pickups/$(pickupId);
+    }
+
+    // 요청 대상자 문서 경로
+    function targetPath(pickupId, uid) {
+      return /databases/$(database)/documents/daily_pickups/$(pickupId)/targets/$(uid);
+    }
+
+    // 하원 문서의 아이 정보
+    function pickupChild(pickupData) {
+      return get(childPath(pickupData.child_id)).data;
+    }
+
+    // 하원 문서에서 바뀐 필드가 keys 안에만 있는지
+    function onlyPickupKeys(keys) {
+      return request.resource.data.diff(resource.data)
+        .affectedKeys().hasOnly(keys);
+    }
+
+    // 요청 중 또는 수락 상태
+    function isRequestActive(data) {
+      return data.get('request_status', null) in [10, 20];
+    }
+
+    // 대리 하원(요청 수락)인지
+    function isProxy(data) {
+      return data.get('request_status', null) == 20;
+    }
+
+    // 요청 후 1시간이 지나지 않았는지 (지나면 수락 불가, 서버가 만료 처리)
+    function requestNotTimedOut(data) {
+      return data.get('requested_at', null) is timestamp
+        && request.time < data.requested_at + duration.value(1, 'h');
+    }
+
+    // 한국 시간 기준 오늘부터 days 일 뒤 날짜 "yyyy-MM-dd"
+    function kstDatePlus(days) {
+      let t = request.time + duration.value(9 + days * 24, 'h');
+      return string(t.year())
+        + '-' + string(t.month() + 100)[1:3]
+        + '-' + string(t.day() + 100)[1:3];
+    }
+
+    // 요청할 수 있는 날짜인지 (오늘 포함 7일: 오늘 ~ 6일 뒤)
+    function isRequestableDate(pickupDate) {
+      return pickupDate is string
+        && pickupDate >= kstDatePlus(0)
+        && pickupDate <= kstDatePlus(6);
+    }
+
+    // 하원 수락 잠금 문서 경로: {uid}_{yyyyMMdd}
+    function lockPath(uid, pickupDate) {
+      return /databases/$(database)/documents/helper_locks/$(uid + '_' + pickupDate.replace('-', ''));
+    }
+
+    // 근처 보호자 후보인지 (findNearbyGuardians 기준과 같음):
+    // 대상자가 같은 기관·같은 반·같은 날짜 하원의 담당자이고,
+    // 그 하원이 결석이 아니며 요청 중·수락 상태도 아님 (직접 데리러 오는 사람)
+    function isNearbyCandidate(myPickup, helperPickupId, uid) {
+      return helperPickupId is string
+        && helperPickupId != ''
+        && exists(pickupPath(helperPickupId))
+        && get(pickupPath(helperPickupId)).data.get('guardian_id', null) == uid
+        && get(pickupPath(helperPickupId)).data.get('kg_id', null) == myPickup.kg_id
+        && get(pickupPath(helperPickupId)).data.get('class_id', null) == myPickup.class_id
+        && get(pickupPath(helperPickupId)).data.get('pickup_date', null) == myPickup.pickup_date
+        && get(pickupPath(helperPickupId)).data.get('status', 0) != 90
+        && !(get(pickupPath(helperPickupId)).data.get('request_status', null) in [10, 20]);
+    }
+
+    // uid 가 도우미로 맡아 아직 진행 중인 대리 하원인지 (수락 20, 귀가·결석 전)
+    function isActiveProxyOf(data, uid) {
+      return data.get('guardian_id', null) == uid
+        && data.get('request_status', null) == 20
+        && !(data.get('status', 0) in [40, 90]);
+    }
+
+    // 새 하원 문서: 아이 정보와 맞고, 대기 상태로만 생성
+    function validNewPickup(pickupId) {
+      let d = request.resource.data;
+      let child = get(childPath(d.child_id)).data;
+
+      return d.keys().hasOnly([
+          'child_id', 'kg_id', 'class_id', 'pickup_date',
+          'scheduled_time', 'status', 'guardian_id',
+          'request_status', 'request_message', 'requested_by',
+          'original_guardian_id', 'requested_at',
+          'dest_geo', 'dest_label',
+          'teacher_id', 'handed_at', 'arrived_home_at'
+        ])
+        && d.child_id is string
+        && pickupId == d.child_id + '_' + d.pickup_date.replace('-', '')
+        && child.get('status', 0) == 1
+        && d.kg_id == child.kg_id
+        && d.class_id == child.class_id
+        && d.status == 10
+        && d.guardian_id in child.guardian_ids
+        && d.get('request_status', null) == null
+        && d.get('requested_by', null) == null
+        && d.get('original_guardian_id', null) == null
+        && d.get('teacher_id', null) == null
+        && d.get('handed_at', null) == null
+        && d.get('arrived_home_at', null) == null;
+    }
+
+    // 일정 수정 (보호자): 대기·요청 없음일 때 시각·데려갈 보호자만
+    function canEditSchedule() {
+      return isGuardian(pickupChild(resource.data))
+        && resource.data.status == 10
+        && !isRequestActive(resource.data)
+        && onlyPickupKeys(['scheduled_time', 'guardian_id'])
+        && request.resource.data.guardian_id
+          in pickupChild(resource.data).guardian_ids;
+    }
+
+    // 결석 처리 (보호자): 대기·요청 없음일 때 10 → 90
+    function canMarkAbsent() {
+      return isGuardian(pickupChild(resource.data))
+        && resource.data.status == 10
+        && !isRequestActive(resource.data)
+        && request.resource.data.status == 90
+        && onlyPickupKeys(['status']);
+    }
+
+    // 인계 완료 (담당 교사): 10·20 → 30
+    function canHandOver() {
+      return isClassTeacher(resource.data.kg_id, resource.data.class_id)
+        && resource.data.status in [10, 20]
+        && request.resource.data.status == 30
+        && request.resource.data.teacher_id == request.auth.uid
+        && request.resource.data.handed_at == request.time
+        && onlyPickupKeys(['status', 'teacher_id', 'handed_at']);
+    }
+
+    // 하원 요청 시작 (보호자): 대기 상태, 수락된 요청이 없을 때 request_status 10
+    function canStartRequest() {
+      let d = request.resource.data;
+
+      return isGuardian(pickupChild(resource.data))
+        && resource.data.status == 10
+        && resource.data.get('request_status', null) != 20
+        && isRequestableDate(resource.data.pickup_date)
+        && d.request_status == 10
+        && d.requested_by == request.auth.uid
+        && d.requested_at == request.time
+        && onlyPickupKeys([
+          'request_status', 'request_message', 'requested_by',
+          'requested_at', 'dest_geo', 'dest_label'
+        ]);
+    }
+
+    // 요청 수락 (대상자 본인): 내 응답이 대기일 때만, 데려갈 사람을 나로
+    // 같은 날 잠금 문서도 이 하원으로 함께 써야 함 (잠금 규칙이 진행 중인 다른 대리 하원을 막음)
+    function canAcceptRequest(pickupId) {
+      let d = request.resource.data;
+
+      return isSignedIn()
+        && resource.data.status == 10
+        && resource.data.get('request_status', null) == 10
+        && requestNotTimedOut(resource.data)
+        && resource.data.pickup_date >= kstDatePlus(0)
+        && getAfter(lockPath(request.auth.uid, resource.data.pickup_date))
+          .data.pickup_id == pickupId
+        && exists(targetPath(pickupId, request.auth.uid))
+        && get(targetPath(pickupId, request.auth.uid)).data.response == 0
+        && getAfter(targetPath(pickupId, request.auth.uid)).data.response == 1
+        && d.request_status == 20
+        && d.guardian_id == request.auth.uid
+        && d.original_guardian_id == resource.data.guardian_id
+        && onlyPickupKeys([
+          'original_guardian_id', 'guardian_id', 'request_status'
+        ]);
+    }
+
+    // 요청 취소 (아이 보호자 또는 수락한 도우미): 대기 상태일 때 80
+    // - 요청 중(10) 취소: 데려갈 사람 그대로
+    // - 수락(20) 후 취소: 데려갈 사람을 원래 담당자(original_guardian_id)로 반드시 되돌림
+    //   (예전 문서처럼 original_guardian_id 가 없으면 아이 보호자 중 한 명)
+    function canCancelRequest() {
+      let d = request.resource.data;
+      let child = pickupChild(resource.data);
+      let original = resource.data.get('original_guardian_id', null);
+      let isHelper = isProxy(resource.data)
+        && resource.data.guardian_id == request.auth.uid;
+
+      return (isGuardian(child) || isHelper)
+        && resource.data.status == 10
+        && isRequestActive(resource.data)
+        && d.request_status == 80
+        && onlyPickupKeys(['request_status', 'guardian_id'])
+        && (
+          (!isProxy(resource.data) && d.guardian_id == resource.data.guardian_id)
+          || (isProxy(resource.data) && original != null && d.guardian_id == original)
+          || (isProxy(resource.data) && original == null && d.guardian_id in child.guardian_ids)
+        );
+    }
+
+    // 출발 (도우미): 대리 하원만 10 → 20
+    function canDepart() {
+      return isOwner(resource.data.guardian_id)
+        && isProxy(resource.data)
+        && resource.data.status == 10
+        && request.resource.data.status == 20
+        && onlyPickupKeys(['status']);
+    }
+
+    // 귀가 완료 (데려간 사람): 30 → 40
+    function canArriveHome() {
+      return isOwner(resource.data.guardian_id)
+        && resource.data.status == 30
+        && request.resource.data.status == 40
+        && request.resource.data.arrived_home_at == request.time
+        && onlyPickupKeys(['status', 'arrived_home_at']);
+    }
+
+    // 요청 보내기 조건 (보호자 → 대상자): 응답 대기로만, 나에게는 불가
+    // 대상자는 같은 기관 보호자이고 요청 받기를 켠 사람,
+    // 그리고 같은 반·같은 날짜에 직접 데리러 오는 담당자 (helper_pickup_id = 대상자가 맡은 하원)
+    // 하원은 대기 상태·요청 가능한 날짜(오늘 포함 7일: 오늘 ~ 6일 뒤)
+    function canSendTarget(pickupId, uid) {
+      return isGuardian(pickupChild(get(pickupPath(pickupId)).data))
+        && uid != request.auth.uid
+        && exists(userPath(uid))
+        && get(userPath(uid)).data.get('role', '') == 'PARENT'
+        && get(userPath(uid)).data.get('accepts_requests', false) == true
+        && get(userPath(uid)).data.get('kg_id', '')
+          == get(pickupPath(pickupId)).data.kg_id
+        && isNearbyCandidate(
+          get(pickupPath(pickupId)).data,
+          request.resource.data.get('helper_pickup_id', ''),
+          uid
+        )
+        && get(pickupPath(pickupId)).data.status == 10
+        && isRequestableDate(get(pickupPath(pickupId)).data.pickup_date)
+        && request.resource.data.user_id == uid
+        && request.resource.data.pickup_date
+          == get(pickupPath(pickupId)).data.pickup_date
+        && request.resource.data.response == 0
+        && request.resource.data.get('responded_at', null) == null
+        && getAfter(pickupPath(pickupId)).data.request_status == 10;
+    }
+
     // 하원 정보
     match /daily_pickups/{pickupId} {
-      allow read, write: if false;
 
+      // 같은 기관 사람(근처 보호자 찾기·교사 홈), 데려갈 사람, 아이 보호자
+      // 문서가 아직 없으면 "없음"만 알려 줌 (오늘 일정 만들기 전 확인)
+      allow read: if (isSignedIn() && resource == null)
+        || isMember(resource.data.kg_id)
+        || isOwner(resource.data.guardian_id)
+        || isGuardian(get(childPath(resource.data.child_id)).data);
+
+      allow create: if isSignedIn()
+        && validNewPickup(pickupId)
+        && isGuardian(get(childPath(request.resource.data.child_id)).data);
+
+      allow update: if canEditSchedule()
+        || canMarkAbsent()
+        || canHandOver()
+        || canStartRequest()
+        || canAcceptRequest(pickupId)
+        || canCancelRequest()
+        || canDepart()
+        || canArriveHome();
+
+      // 만료 처리는 Cloud Functions(관리자 권한)에서만
+      allow delete: if false;
+
+      // 하원 요청 대상자
       match /targets/{uid} {
-        allow read, write: if false;
+
+        // 본인, 아이 보호자, 같은 요청의 다른 대상자(수락 시 나머지를 마감 처리)
+        allow read: if isOwner(uid)
+          || isGuardian(pickupChild(get(pickupPath(pickupId)).data))
+          || exists(targetPath(pickupId, request.auth.uid));
+
+        // 요청 보내기 (보호자): 새 대상자 추가
+        allow create: if canSendTarget(pickupId, uid);
+
+        // 기존 대상자 문서 덮어쓰기는 "새 요청을 시작할 때"만
+        // (요청이 끝난 뒤 같은 사람에게 다시 요청하는 경우. 앱이 지난 문서를 덮어씀)
+        // 진행 중인 요청에서 거절·마감된 대상자를 다시 대기로 되돌리기는 불가
+        allow update: if canSendTarget(pickupId, uid)
+          && (
+            get(pickupPath(pickupId)).data.get('request_status', null) != 10
+            || !requestNotTimedOut(get(pickupPath(pickupId)).data)
+          );
+
+        // 수락·거절 (대상자 본인): 대기 → 1 또는 2
+        // 수락(1)은 같은 요청에서 하원 담당자가 본인으로 바뀔 때만 (혼자 수락 표시 불가)
+        allow update: if isOwner(uid)
+          && resource.data.response == 0
+          && request.resource.data.response in [1, 2]
+          && request.resource.data.responded_at == request.time
+          && request.resource.data.diff(resource.data)
+            .affectedKeys().hasOnly(['response', 'responded_at'])
+          && (
+            request.resource.data.response == 2
+            || getAfter(pickupPath(pickupId)).data.get('guardian_id', null) == uid
+          );
+
+        // 다른 사람이 수락했거나 요청이 취소됨: 대기 → 3
+        allow update: if resource.data.response == 0
+          && request.resource.data.response == 3
+          && request.resource.data.responded_at == request.time
+          && request.resource.data.diff(resource.data)
+            .affectedKeys().hasOnly(['response', 'responded_at'])
+          && (
+            isGuardian(pickupChild(get(pickupPath(pickupId)).data))
+            || isOwner(get(pickupPath(pickupId)).data.guardian_id)
+            || isOwner(getAfter(pickupPath(pickupId)).data.guardian_id)
+          );
+
+        // 새 요청을 시작할 때 지난 요청의 대상자 정리 (보호자)
+        allow delete: if isGuardian(pickupChild(get(pickupPath(pickupId)).data));
       }
     }
 
-    // 하원 수락 중복 방지
-    match /helper_locks/{lockId} {
-      allow read, write: if false;
+    // 오늘 날짜 yyyyMMdd (한국 시간)
+    function todayCompactKst() {
+      let t = request.time + duration.value(9, 'h');
+      return string(t.year())
+        + string(t.month() + 100)[1:3]
+        + string(t.day() + 100)[1:3];
     }
 
-    // 채팅방
-    match /chat_rooms/{roomId} {
+    // 대리 하원 도우미의 아이 정보 조회 (Part B)
+    // 오늘 이 아이를 맡은 도우미는 위치 공유 대상(보호자)·취소 시 되돌릴 보호자를 알아야 함
+    match /children/{childId} {
+      // 귀가 완료(40)·결석(90) 뒤에는 볼 수 없음
+      allow get: if isSignedIn()
+        && exists(pickupPath(childId + '_' + todayCompactKst()))
+        && isActiveProxyOf(
+          get(pickupPath(childId + '_' + todayCompactKst())).data,
+          request.auth.uid
+        );
+    }
+
+    // 받은 하원 요청 목록 (컬렉션 그룹 조회, 본인 것만)
+    match /{path=**}/targets/{uid} {
+      allow list: if isSignedIn()
+        && resource.data.user_id == request.auth.uid;
+    }
+
+    // 하원 수락 중복 방지: 문서 ID = {uid}_{yyyyMMdd}, 본인 것만
+    match /helper_locks/{lockId} {
 
       allow read: if isSignedIn()
-        && request.auth.uid in resource.data.participants;
+        && lockId.matches(request.auth.uid + '_[0-9]{8}');
 
-      allow write: if false;
+      allow create, update: if isSignedIn()
+        && lockId.matches(request.auth.uid + '_[0-9]{8}')
+        && request.resource.data.keys().hasOnly([
+          'user_id', 'pickup_id', 'pickup_date', 'updated_at'
+        ])
+        && request.resource.data.user_id == request.auth.uid
+        && request.resource.data.updated_at == request.time
+        // 가리키는 하원: 같은 날짜, 내가 맡은 대리 하원
+        && lockId == request.auth.uid + '_'
+          + getAfter(pickupPath(request.resource.data.pickup_id))
+            .data.pickup_date.replace('-', '')
+        && isActiveProxyOf(
+          getAfter(pickupPath(request.resource.data.pickup_id)).data,
+          request.auth.uid
+        )
+        // 이미 다른 진행 중인 대리 하원을 잠그고 있으면 바꿀 수 없음 (한 번에 한 곳만)
+        && (
+          resource == null
+          || resource.data.pickup_id == request.resource.data.pickup_id
+          || !isActiveProxyOf(
+            get(pickupPath(resource.data.pickup_id)).data,
+            request.auth.uid
+          )
+        );
 
-      // 채팅 메시지
-      match /messages/{msgId} {
+      allow delete: if false;
+    }
 
-        allow read: if isSignedIn()
-          && request.auth.uid in
-            get(
-              /databases/$(database)/documents/chat_rooms/$(roomId)
-            ).data.participants;
+        // ───────── Part C: 채팅·알림·명예의 전당 ─────────
 
-        allow write: if false;
-      }
+        // 채팅방 문서 경로
+        function chatRoomPath(roomId) {
+          return /databases/$(database)/documents/chat_rooms/$(roomId);
+        }
+
+        // 메시지 문서 경로
+        function messagePath(roomId, msgId) {
+          return /databases/$(database)/documents/chat_rooms/$(roomId)/messages/$(msgId);
+        }
+
+        // 상대가 나와 같은 기관 사용자인지
+        function isSameKgUser(otherUid) {
+          return isSignedIn()
+            && exists(userPath(otherUid))
+            && isMember(get(userPath(otherUid)).data.get('kg_id', ''));
+        }
+
+        // 이번 달 yyyyMM / yyyy-MM (한국 시간)
+        function kstCompactMonth() {
+          let t = request.time + duration.value(9, 'h');
+          return string(t.year()) + string(t.month() + 100)[1:3];
+        }
+
+        function kstYearMonth() {
+          let t = request.time + duration.value(9, 'h');
+          return string(t.year()) + '-' + string(t.month() + 100)[1:3];
+        }
+
+        // 시각 → 한국 시간 yyyyMM
+        function compactMonthOf(ts) {
+          let t = ts + duration.value(9, 'h');
+          return string(t.year()) + string(t.month() + 100)[1:3];
+        }
+
+        // 채팅 목록 미리보기 (ChatRepository.preview 와 같게: 50자 넘으면 앞 50자 + …)
+        function previewOf(text) {
+          return text.size() > 50 ? text[0:50] + '…' : text;
+        }
+
+        // 하원 관계자: 데려갈 사람·원래 담당자·요청한 보호자·요청 대상자·아이 보호자·담당 교사
+        function isPickupParty(pickupId, p, uid) {
+          return uid == p.get('guardian_id', null)
+            || uid == p.get('original_guardian_id', null)
+            || uid == p.get('requested_by', null)
+            || exists(targetPath(pickupId, uid))
+            || uid in get(childPath(p.child_id)).data.get('guardian_ids', [])
+            || (
+              exists(classPath(p.kg_id, p.class_id))
+              && uid == get(classPath(p.kg_id, p.class_id)).data.get('teacher_id', null)
+            );
+        }
+
+        // 채팅 알림: 같은 기관, 둘 다 채팅방 참여자, 방의 마지막 메시지를 내가 보냈을 때만
+        function validChatNoti(roomId, toUid) {
+          return isSameKgUser(toUid)
+            && exists(chatRoomPath(roomId))
+            && request.auth.uid in get(chatRoomPath(roomId)).data.participants
+            && toUid in get(chatRoomPath(roomId)).data.participants
+            && get(chatRoomPath(roomId)).data.get('last_msg_id', null) is string
+            && get(messagePath(roomId, get(chatRoomPath(roomId)).data.last_msg_id))
+              .data.sender_id == request.auth.uid;
+        }
+
+        // 하원 알림: 알림 종류마다 하원 상태(실제로 그 일이 일어났는지)와 보내는·받는 사람을 확인
+        // (읽는 문서: 하원·아이·반·대상자 문서뿐이라 읽기 한도 안에 들어감)
+        function validPickupNoti(type, pickupId, toUid) {
+          let me = request.auth.uid;
+          let p = get(pickupPath(pickupId)).data;
+          let guardians = get(childPath(p.child_id)).data.get('guardian_ids', []);
+          let rs = p.get('request_status', null);
+
+          return (
+              // 요청: 요청 중(10), 아이 보호자가 → 응답 대기 중인 요청 대상자에게
+              type == 'PICKUP_REQUEST'
+              && rs == 10
+              && me in guardians
+              && exists(targetPath(pickupId, toUid))
+              && get(targetPath(pickupId, toUid)).data.response == 0
+            )
+            || (
+              // 수락: 수락(20), 수락한 도우미가 → 요청한 보호자·원래 담당자에게
+              type == 'PICKUP_ACCEPTED'
+              && rs == 20
+              && me == p.get('guardian_id', null)
+              && (toUid == p.get('requested_by', null)
+                || toUid == p.get('original_guardian_id', null))
+            )
+            || (
+              // 취소: 취소(80), 아이 보호자나 수락했던 도우미가 → 하원 관계자에게
+              type == 'PICKUP_CANCELED'
+              && rs == 80
+              && (me in guardians
+                || (exists(targetPath(pickupId, me))
+                  && get(targetPath(pickupId, me)).data.response == 1))
+              && isPickupParty(pickupId, p, toUid)
+            )
+            || (
+              // 인계: 인계 완료(30)·귀가(40), 인계한 담당 교사가 → 아이 보호자에게
+              type == 'HANDOVER'
+              && p.get('status', 0) in [30, 40]
+              && me == p.get('teacher_id', null)
+              && exists(classPath(p.kg_id, p.class_id))
+              && me == get(classPath(p.kg_id, p.class_id)).data.get('teacher_id', null)
+              && toUid in guardians
+            )
+            || (
+              // 당일 담당자 변경: 오늘 하원, 하원 관계자가 → 그 반 담당 교사에게
+              type == 'PICKUP_GUARDIAN_CHANGED'
+              && p.get('pickup_date', '') == kstDatePlus(0)
+              && exists(classPath(p.kg_id, p.class_id))
+              && toUid == get(classPath(p.kg_id, p.class_id)).data.get('teacher_id', null)
+              && isPickupParty(pickupId, p, me)
+            );
+        }
+
+        // 알림 종류와 가리키는 대상이 맞고, 실제 이벤트·권한이 맞는지
+        function validNotiRef(toUid) {
+          let d = request.resource.data;
+
+          return (
+              d.noti_type == 'CHAT'
+              && d.get('ref_type', null) == 'CHAT_ROOM'
+              && d.get('ref_id', null) is string
+              && validChatNoti(d.ref_id, toUid)
+            )
+            || (
+              d.noti_type in [
+                'PICKUP_REQUEST', 'PICKUP_ACCEPTED', 'PICKUP_CANCELED',
+                'HANDOVER', 'PICKUP_GUARDIAN_CHANGED'
+              ]
+              && d.get('ref_type', null) == 'PICKUP'
+              && d.get('ref_id', null) is string
+              && exists(pickupPath(d.ref_id))
+              && validPickupNoti(d.noti_type, d.ref_id, toUid)
+            );
+        }
+
+        // 채팅방: 문서 ID = 두 사람 UID를 사전순으로 이은 것 (a_b)
+        match /chat_rooms/{roomId} {
+
+          // 참여자만. 아직 없는 방은 "없음"만 확인 가능 (방 열기 전 확인)
+          allow read: if isSignedIn()
+            && (resource == null
+              || request.auth.uid in resource.data.participants);
+
+          // 방 만들기: 나 + 같은 기관 상대 1명, 빈 방으로만
+          allow create: if isSignedIn()
+            && request.resource.data.keys().hasOnly([
+              'room_id', 'participants', 'last_read',
+              'last_msg', 'last_msg_at', 'last_msg_id'
+            ])
+            && request.resource.data.participants.size() == 2
+            && request.auth.uid in request.resource.data.participants
+            && (
+              (request.resource.data.participants[0] < request.resource.data.participants[1]
+                && roomId == request.resource.data.participants[0]
+                  + '_' + request.resource.data.participants[1])
+              || (request.resource.data.participants[1] < request.resource.data.participants[0]
+                && roomId == request.resource.data.participants[1]
+                  + '_' + request.resource.data.participants[0])
+            )
+            && isSameKgUser(request.resource.data.participants[0])
+            && isSameKgUser(request.resource.data.participants[1])
+            && request.resource.data.get('last_msg', null) == null
+            && request.resource.data.get('last_msg_at', null) == null
+            && request.resource.data.get('last_msg_id', null) == null
+            && request.resource.data.get('last_read', {}).size() == 0;
+
+          // 메시지를 보낼 때 미리보기 갱신, 읽음 처리: 참여자가 내 읽음 위치만
+          allow update: if isSignedIn()
+            && request.auth.uid in resource.data.participants
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['last_msg', 'last_msg_at', 'last_msg_id', 'last_read'])
+            && request.resource.data.get('last_read', {})
+              .diff(resource.data.get('last_read', {}))
+              .affectedKeys().hasOnly([request.auth.uid])
+            && (
+              !request.resource.data.diff(resource.data).affectedKeys()
+                .hasAny(['last_msg', 'last_msg_at', 'last_msg_id'])
+              || (
+                request.resource.data.last_msg_at == request.time
+                // 이번 요청에서 새로 만든 메시지여야 함 (예전 메시지를 다시 가리키기 불가)
+                && !exists(messagePath(roomId, request.resource.data.last_msg_id))
+                && existsAfter(messagePath(roomId, request.resource.data.last_msg_id))
+                && getAfter(messagePath(roomId, request.resource.data.last_msg_id))
+                  .data.sender_id == request.auth.uid
+                // 미리보기 = 새 메시지 내용 (50자 넘으면 앞 50자 + …)
+                && request.resource.data.last_msg == previewOf(
+                  getAfter(messagePath(roomId, request.resource.data.last_msg_id))
+                    .data.content
+                )
+              )
+            );
+
+          allow delete: if false;
+
+          // 채팅 메시지
+          match /messages/{msgId} {
+
+            allow read: if isSignedIn()
+              && request.auth.uid in get(chatRoomPath(roomId)).data.participants;
+
+            // 보낸 사람 = 나, 방 미리보기도 같이 갱신해야 함
+            allow create: if isSignedIn()
+              && request.auth.uid in get(chatRoomPath(roomId)).data.participants
+              && request.resource.data.keys().hasOnly([
+                'msg_id', 'sender_id', 'msg_type', 'content', 'created_at'
+              ])
+              && request.resource.data.sender_id == request.auth.uid
+              && request.resource.data.msg_type in ['TEXT', 'IMAGE', 'SYSTEM']
+              && request.resource.data.content is string
+              && request.resource.data.content.size() > 0
+              && request.resource.data.created_at == request.time
+              && getAfter(chatRoomPath(roomId)).data.last_msg_id == msgId;
+
+            allow update, delete: if false;
+          }
+        }
+
+        // 알림 보내기: 안 읽음 상태로만, 알림 종류에 맞는 실제 채팅·하원 이벤트가 있을 때
+        // 그 일을 한 사람이 정해진 상대에게만 (가입 요청 JOIN_REQUEST 는 서버 전용)
+        // 같은 기관 확인: 채팅은 users 로, 하원은 하원 관계자 확인으로 보장
+        // (읽음 처리는 위 users 블록의 notifications 규칙)
+        match /users/{uid}/notifications/{notiId} {
+          allow create: if isSignedIn()
+            && request.resource.data.keys().hasOnly([
+              'noti_id', 'noti_type', 'title', 'body',
+              'ref_type', 'ref_id', 'is_read', 'created_at'
+            ])
+            && validNotiRef(uid)
+            && request.resource.data.title is string
+            && request.resource.data.title.size() > 0
+            && request.resource.data.title.size() <= 128
+            && request.resource.data.is_read == false
+            && request.resource.data.created_at == request.time;
+        }
+
+        // 명예의 전당 공개 여부 (본인만)
+        match /users/{uid} {
+          allow update: if isOwner(uid)
+            && request.resource.data.diff(resource.data)
+              .affectedKeys().hasOnly(['hof_public'])
+            && request.resource.data.hof_public is bool;
+        }
+
+        // 명예의 전당 기록 검사: 이번 달 내 문서에,
+        // 내가 이번 달에 데려다준(귀가 완료) 대리 하원 한 건만큼만 (+1회, +1점)
+        // 기존 기록은 그대로 두고, 같은 하원 건이 두 번 들어갈 수 없음
+        function validHelpRecord(kgId) {
+          let d = request.resource.data;
+          let oldCount = resource == null ? 0 : resource.data.get('help_count', 0);
+          let oldScore = resource == null ? 0 : resource.data.get('score', 0);
+          let oldIds = resource == null ? [] : resource.data.get('pickup_ids', []);
+          let added = d.pickup_ids.removeAll(oldIds);
+
+          return d.keys().hasOnly([
+              'user_id', 'year_month', 'help_count', 'score', 'pickup_ids'
+            ])
+            && d.user_id == request.auth.uid
+            && d.year_month == kstYearMonth()
+            && d.pickup_ids.hasAll(oldIds)
+            && d.pickup_ids.toSet().size() == d.pickup_ids.size()
+            && d.pickup_ids.size() == oldIds.size() + 1
+            && added.size() == 1
+            && d.help_count == oldCount + 1
+            && d.score == oldScore + 1
+            && get(pickupPath(added[0])).data.kg_id == kgId
+            && get(pickupPath(added[0])).data.guardian_id == request.auth.uid
+            && get(pickupPath(added[0])).data.get('request_status', null) == 20
+            && get(pickupPath(added[0])).data.status == 40
+            && compactMonthOf(get(pickupPath(added[0])).data.arrived_home_at)
+              == kstCompactMonth();
+        }
+
+        // 명예의 전당 통계: 같은 기관만 보기, 기록은 위 검사를 통과할 때만
+        match /kindergartens/{kgId}/helper_stats/{statId} {
+          allow read: if isMember(kgId);
+
+          allow create, update: if isMember(kgId)
+            && statId == kstCompactMonth() + '_' + request.auth.uid
+            && validHelpRecord(kgId);
+
+          allow delete: if false;
+        }
+
+    // 위치를 데려가는 중인 하원인지: uid 가 맡은 대리 하원이고 이동 중(20)·인계 완료(30)
+    function isMovingProxyOf(data, uid) {
+      return isActiveProxyOf(data, uid)
+        && data.get('status', 0) in [20, 30];
     }
 
     // 실시간 위치
+    // 문서 ID = 데려가는 사람 UID, pickup_id = 지금 데려가는 대리 하원 (도우미는 한 번에 한 곳만)
+    // 볼 수 있는 사람 = 본인 + 그 하원 아이의 보호자 + 그 반 담당 교사
+    // (viewer_ids 는 화면 표시용으로만 남겨 두고, 권한은 하원 문서로 직접 확인)
+    // 아직 출발 전이라 문서가 없으면 "없음"만 알려 줌
     match /live_locations/{uid} {
-      allow read: if isOwner(uid);
-      allow write: if false;
+
+      allow read: if isOwner(uid)
+        || (isSignedIn() && resource == null)
+        || (
+          isSignedIn()
+          && resource.data.get('pickup_id', null) is string
+          && isMovingProxyOf(get(pickupPath(resource.data.pickup_id)).data, uid)
+          && (
+            request.auth.uid in get(childPath(
+              get(pickupPath(resource.data.pickup_id)).data.child_id
+            )).data.get('guardian_ids', [])
+            || isClassTeacher(
+              get(pickupPath(resource.data.pickup_id)).data.kg_id,
+              get(pickupPath(resource.data.pickup_id)).data.class_id
+            )
+          )
+        );
+
+      // 쓰기: 본인만, 지금 데려가는 중인 내 대리 하원을 가리켜야 함
+      allow create, update: if isOwner(uid)
+        && request.resource.data.keys().hasOnly([
+          'geo', 'travel_mode', 'updated_at', 'eta_min',
+          'remaining_m', 'departed_at', 'viewer_ids', 'pickup_id'
+        ])
+        && request.resource.data.geo is latlng
+        && request.resource.data.viewer_ids is list
+        && request.resource.data.travel_mode in ['WALK', 'CAR']
+        && request.resource.data.get('pickup_id', null) is string
+        && isMovingProxyOf(
+          getAfter(pickupPath(request.resource.data.pickup_id)).data,
+          uid
+        );
+
+      // 귀가 완료 시 본인만
+      allow delete: if isOwner(uid);
     }
 
     // 정의되지 않은 모든 접근 차단

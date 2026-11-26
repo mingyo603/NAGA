@@ -25,9 +25,16 @@ public class ChildPhotoRepository {
     private final ChildRepository childRepository;
 
     public ChildPhotoRepository() {
-        firebaseAuth = FirebaseAuth.getInstance();
-        db = FirebaseFirestore.getInstance();
-        childRepository = new ChildRepository();
+        this(FirebaseAuth.getInstance(), FirebaseFirestore.getInstance(),
+                new ChildRepository());
+    }
+
+    // 별도 FirebaseApp에 연결한 테스트 인스턴스를 주입할 수 있다.
+    public ChildPhotoRepository(FirebaseAuth firebaseAuth, FirebaseFirestore db,
+                                ChildRepository childRepository) {
+        this.firebaseAuth = firebaseAuth;
+        this.db = db;
+        this.childRepository = childRepository;
     }
 
     private DocumentReference childRef(String childId) {
