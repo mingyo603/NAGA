@@ -187,6 +187,11 @@ public class EditProfileTActivity extends AppCompatActivity {
                 findViewById(R.id.tv_password_confirm_error);
         tvTimer = findViewById(R.id.tv_timer);
 
+        // 이름 최대 5글자 제한
+        etName.setFilters(new InputFilter[]{
+                new InputFilter.LengthFilter(5)
+        });
+
         etPhone.setFilters(new InputFilter[]{
                 new InputFilter.LengthFilter(11)
         });
@@ -1159,6 +1164,7 @@ public class EditProfileTActivity extends AppCompatActivity {
 
         boolean canSave =
                 !name.isEmpty()
+                        && name.length() <= 5
                         && isValidPhone(phone)
                         && isPhoneReady()
                         && isValidEmail(email)
@@ -1192,6 +1198,19 @@ public class EditProfileTActivity extends AppCompatActivity {
             showMessage(
                     tvNameError,
                     "이름을 입력해주세요.",
+                    RED
+            );
+
+            etName.requestFocus();
+            return;
+        }
+
+        // 이름 최대 5글자 검사
+        if (name.length() > 5) {
+
+            showMessage(
+                    tvNameError,
+                    "이름은 최대 5글자까지 입력할 수 있습니다.",
                     RED
             );
 
