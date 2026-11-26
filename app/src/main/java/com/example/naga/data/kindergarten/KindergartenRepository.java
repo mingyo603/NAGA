@@ -185,8 +185,8 @@ public class KindergartenRepository {
 
         String code = inviteCode.trim();
 
-        if (!code.matches("[0-9]{6}")) {
-            return error("초대코드는 6자리 숫자여야 합니다.");
+        if (!code.matches("[A-Z0-9]{6}")) {
+            return error("초대코드는 영문 대문자와 숫자로 구성된 6자리여야 합니다.");
         }
 
         return functions

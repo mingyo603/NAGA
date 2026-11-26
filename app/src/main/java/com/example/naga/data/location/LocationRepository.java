@@ -139,6 +139,7 @@ public class LocationRepository {
                     loc.put("geo", start);
                     loc.put("travel_mode", mode.name());
                     loc.put("updated_at", FieldValue.serverTimestamp());
+                    loc.put("pickup_id", toMove.get(0).getId());   // 보안 규칙이 이 하원으로 위치 볼 수 있는 사람을 확인
                     if (alreadyMoving) {
                         // 처음 출발 시각·ETA는 유지, 볼 수 있는 사람만 추가
                         loc.put("viewer_ids", FieldValue.arrayUnion(viewers.toArray()));
@@ -330,7 +331,9 @@ public class LocationRepository {
                     if (!keepLocation) {
                         tx.delete(locRef);
                     } else if (hasLocation) {
-                        tx.update(locRef, "viewer_ids", new ArrayList<>(viewers));
+                        tx.update(locRef,
+                                "viewer_ids", new ArrayList<>(viewers),
+                                "pickup_id", others.get(0).pickup_id);   // 남은 대리 하원으로 바꿈
                     }
                     return p;
                 }))

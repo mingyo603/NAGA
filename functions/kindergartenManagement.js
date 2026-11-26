@@ -8,6 +8,18 @@ const {
 
 const { randomInt } = require("node:crypto");
 
+// 신규 초대코드는 영문 대문자와 숫자를 모두 포함한 6자리로 생성한다.
+function generateMixedInviteCode() {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  let code;
+  do {
+    code = Array.from({ length: 6 }, () =>
+      alphabet[randomInt(alphabet.length)]).join("");
+  } while (!/[A-Z]/.test(code) || !/[0-9]/.test(code));
+  return code;
+}
+
+
 const INVITE_VALIDITY_MS =
   7 * 24 * 60 * 60 * 1000;
 
@@ -43,7 +55,7 @@ function requireTeacher(user) {
 }
 
 function generateCode() {
-  return String(randomInt(100000, 1000000));
+  return generateMixedInviteCode();
 }
 
 function expirationTime() {
@@ -233,7 +245,7 @@ exports.regenerateKindergartenInviteCode = onCall(
         let oldCodeSnapshot = null;
 
         if (typeof kg.invite_code === "string" &&
-            /^[0-9]{6}$/.test(kg.invite_code)) {
+            /^[A-Z0-9]{6}$/.test(kg.invite_code)) {
 
           oldCodeRef = db.doc(
             `invite_codes/${kg.invite_code}`

@@ -173,11 +173,11 @@ function validateGuardian(data, uid) {
 // 초대코드 검증
 function verifyInviteCode(kindergarten, code) {
   if (typeof code !== "string" ||
-      !/^[0-9]{6}$/.test(code)) {
+      !/^[A-Z0-9]{6}$/.test(code)) {
 
     throw new HttpsError(
       "invalid-argument",
-      "6자리 초대코드가 필요합니다."
+      "영문 대문자와 숫자로 구성된 6자리 초대코드가 필요합니다."
     );
   }
 
@@ -297,11 +297,11 @@ exports.requestChildEnrollment = onCall(
 
     if (needsInvite &&
         (typeof data.invite_code !== "string" ||
-         !/^[0-9]{6}$/.test(data.invite_code))) {
+         !/^[A-Z0-9]{6}$/.test(data.invite_code))) {
 
       throw new HttpsError(
         "invalid-argument",
-        "6자리 초대코드가 필요합니다."
+        "영문 대문자와 숫자로 구성된 6자리 초대코드가 필요합니다."
       );
     }
 
@@ -511,11 +511,11 @@ exports.requestEnrollment = onCall(
 
     if (needsInvite &&
         (typeof data.invite_code !== "string" ||
-         !/^[0-9]{6}$/.test(data.invite_code))) {
+         !/^[A-Z0-9]{6}$/.test(data.invite_code))) {
 
       throw new HttpsError(
         "invalid-argument",
-        "6자리 초대코드가 필요합니다."
+        "영문 대문자와 숫자로 구성된 6자리 초대코드가 필요합니다."
       );
     }
 

@@ -255,7 +255,9 @@ test("116. Valid teacher kindergarten creation allowed", async () => {
   originalCode = result.body.result.invite_code;
 
   assert.ok(createdKgId);
-  assert.match(originalCode, /^[0-9]{6}$/);
+  assert.match(originalCode, /^[A-Z0-9]{6}$/);
+  assert.match(originalCode, /[A-Z]/);
+  assert.match(originalCode, /[0-9]/);
   assert.notEqual(originalCode, "123456");
 });
 
@@ -371,7 +373,9 @@ test("124. Valid teacher invite regeneration allowed", async () => {
 
   regeneratedCode = result.body.result.invite_code;
 
-  assert.match(regeneratedCode, /^[0-9]{6}$/);
+  assert.match(regeneratedCode, /^[A-Z0-9]{6}$/);
+  assert.match(regeneratedCode, /[A-Z]/);
+  assert.match(regeneratedCode, /[0-9]/);
   assert.notEqual(regeneratedCode, originalCode);
 });
 
@@ -430,7 +434,9 @@ test("128. Legacy kindergarten regeneration supported", async () => {
 
   const code = result.body.result.invite_code;
 
-  assert.match(code, /^[0-9]{6}$/);
+  assert.match(code, /^[A-Z0-9]{6}$/);
+  assert.match(code, /[A-Z]/);
+  assert.match(code, /[0-9]/);
   assert.notEqual(code, "123456");
 
   const reservation = await readDocument(

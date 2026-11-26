@@ -32,11 +32,18 @@ public class ChildRepository {
     private final FirebaseFunctions functions;
 
     public ChildRepository() {
-        firebaseAuth = FirebaseAuth.getInstance();
-        db = FirebaseFirestore.getInstance();
-        functions = FirebaseFunctions.getInstance(
-                "asia-northeast3"
-        );
+        this(FirebaseAuth.getInstance(),
+                FirebaseFirestore.getInstance(),
+                FirebaseFunctions.getInstance("asia-northeast3"));
+    }
+
+    // 테스트에서는 별도 FirebaseApp에 연결된 에뮬레이터 인스턴스를 주입한다.
+    public ChildRepository(FirebaseAuth firebaseAuth,
+                           FirebaseFirestore db,
+                           FirebaseFunctions functions) {
+        this.firebaseAuth = firebaseAuth;
+        this.db = db;
+        this.functions = functions;
     }
 
     // Firestore 아이 컬렉션
@@ -138,8 +145,8 @@ public class ChildRepository {
         }
 
         if (!isBlank(inviteCode)
-                && !inviteCode.trim().matches("[0-9]{6}")) {
-            return error("초대코드는 6자리 숫자여야 합니다.");
+                && !inviteCode.trim().matches("[A-Z0-9]{6}")) {
+            return error("초대코드는 영문 대문자와 숫자로 구성된 6자리여야 합니다.");
         }
 
         Map<String, Object> data = new HashMap<>();
@@ -215,9 +222,9 @@ public class ChildRepository {
         }
 
         if (!isBlank(inviteCode)
-                && !inviteCode.trim().matches("[0-9]{6}")) {
+                && !inviteCode.trim().matches("[A-Z0-9]{6}")) {
 
-            return error("초대코드는 6자리 숫자여야 합니다.");
+            return error("초대코드는 영문 대문자와 숫자로 구성된 6자리여야 합니다.");
         }
 
         Map<String, Object> guardianData = new HashMap<>();

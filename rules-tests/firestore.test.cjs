@@ -1,4 +1,4 @@
-﻿const { readFileSync } = require("node:fs");
+const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { test, before, after } = require("node:test");
 
@@ -1044,4 +1044,34 @@ test("166. Invalid child gender denied", async () => {
 });
 test("167. Overseas verified phone registration allowed", async () => {
   await assertSucceeds(registrationBatch("overseas_user", { ...verifiedClaims, phone_number: "+16505553434" }, {}, { phone: "16505553434" }));
+});
+
+// Role-specific registration address requirements.
+test("Teacher registration without address allowed", async () => {
+  await assertSucceeds(registrationBatch("teacher_no_address", verifiedClaims,
+    { role: "TEACHER", home_geo: null }, { addresses: null }));
+});
+test("Teacher registration with empty address map allowed", async () => {
+  await assertSucceeds(registrationBatch("teacher_empty_address", verifiedClaims,
+    { role: "TEACHER", home_geo: null }, { addresses: {} }));
+});
+test("Parent registration without coordinates denied", async () => {
+  await assertFails(registrationBatch("parent_no_geo", verifiedClaims,
+    { home_geo: null }, {}));
+});
+test("Teacher registration with invalid address type denied", async () => {
+  await assertFails(registrationBatch("teacher_bad_address", verifiedClaims,
+    { role: "TEACHER", home_geo: null }, { addresses: "invalid" }));
+});
+test("Teacher without address cannot supply an unrelated coordinate", async () => {
+  await assertFails(registrationBatch("teacher_unrelated_geo", verifiedClaims,
+    { role: "TEACHER" }, { addresses: {} }));
+});
+test("Teacher without address still requires verified phone", async () => {
+  await assertFails(registrationBatch("teacher_no_phone", { email: "new@example.com" },
+    { role: "TEACHER", home_geo: null }, { addresses: {} }));
+});
+test("Teacher without address still requires mandatory consents", async () => {
+  await assertFails(registrationBatch("teacher_no_consent", verifiedClaims,
+    { role: "TEACHER", home_geo: null }, { addresses: {}, consents: {} }));
 });
