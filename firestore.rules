@@ -901,9 +901,15 @@ service cloud.firestore {
           return string(t.year()) + string(t.month() + 100)[1:3];
         }
 
-        // 채팅 목록 미리보기 (ChatRepository.preview 와 같게: 50자 넘으면 앞 50자 + …)
+        // 채팅 목록 미리보기 (ChatRepository.preview 와 같게: 50칸 넘으면 앞 50칸 + …)
         function previewOf(text) {
           return text.size() > 50 ? text[0:50] + '…' : text;
+        }
+
+        // 50번째 칸이 이모지 중간이면 앱은 그 이모지를 빼고 49칸으로 자른다
+        function validPreview(preview, text) {
+          return preview == previewOf(text)
+            || (text.size() > 50 && preview == text[0:49] + '…');
         }
 
         // 하원 관계자: 데려갈 사람·원래 담당자·요청한 보호자·요청 대상자·아이 보호자·담당 교사
@@ -1053,8 +1059,9 @@ service cloud.firestore {
                 && existsAfter(messagePath(roomId, request.resource.data.last_msg_id))
                 && getAfter(messagePath(roomId, request.resource.data.last_msg_id))
                   .data.sender_id == request.auth.uid
-                // 미리보기 = 새 메시지 내용 (50자 넘으면 앞 50자 + …)
-                && request.resource.data.last_msg == previewOf(
+                // 미리보기 = 새 메시지 내용 (50칸 넘으면 앞 50칸 + …, 이모지 중간이면 49칸 + …)
+                && validPreview(
+                  request.resource.data.last_msg,
                   getAfter(messagePath(roomId, request.resource.data.last_msg_id))
                     .data.content
                 )
