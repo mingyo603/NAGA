@@ -33,9 +33,23 @@ public class UserAddressInstrumentedTest {
 
     private static final String PASSWORD = "Test123456!";
 
-    private final FirebaseAuth auth = FirebaseAuth.getInstance();
-    private final FirebaseFirestore db = FirebaseFirestore.getInstance();
-    private final UserRepository repository = new UserRepository();
+    private final KindergartenTestEmulator emulator = new KindergartenTestEmulator();
+    private FirebaseAuth auth;
+    private FirebaseFirestore db;
+    private UserRepository repository;
+
+    @org.junit.Before
+    public void setUp() {
+        emulator.open();
+        auth = emulator.auth;
+        db = emulator.db;
+        repository = new UserRepository(auth, db);
+    }
+
+    @org.junit.After
+    public void tearDown() throws Exception {
+        emulator.close();
+    }
 
     private <T> T await(Task<T> task) throws Exception {
         return Tasks.await(task, 30, TimeUnit.SECONDS);
@@ -66,13 +80,14 @@ public class UserAddressInstrumentedTest {
             userData.put("name", "주소테스트보호자");
             userData.put("role", UserRole.PARENT.name());
             userData.put("accepts_requests", false);
-            await(userRef.set(userData));
+            KindergartenTestEmulator.seed(userRef.getPath(), userData);
 
             Map<String, Object> privateData = new HashMap<>();
             privateData.put("email", email);
             privateData.put("phone", "");
             privateData.put("addresses", new HashMap<String, Object>());
-            await(privateRef.set(privateData));
+            // Legacy empty-address fixture: verifies first-address initialization, not signup.
+            KindergartenTestEmulator.seed(privateRef.getPath(), privateData);
 
             GeoPoint firstGeo = new GeoPoint(37.5665, 126.9780);
             String firstId = await(repository.addAddress(
@@ -151,7 +166,7 @@ public class UserAddressInstrumentedTest {
 
     private void safeDelete(DocumentReference ref, List<String> errors) {
         try {
-            await(ref.delete());
+            KindergartenTestEmulator.delete(ref.getPath());
         } catch (Exception e) {
             errors.add(ref.getPath() + ": " + e.getMessage());
         }
