@@ -2,6 +2,9 @@ package com.example.naga;
 
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.widget.EditText;
+import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.activity.EdgeToEdge;
 import androidx.appcompat.app.AlertDialog;
@@ -40,9 +43,84 @@ public class MyPageActivity extends AppCompatActivity {
         // 설정 스위치 연결
         setupSwitches();
 
+        // 프로필 이름 편집 기능
+        setupProfileEdit();
+
         // 개인정보 처리방침 및 이용약관
         setupPolicyDialogs();
     }
+
+
+    // 로컬 테스트용 프로필 이름 편집
+    private void setupProfileEdit() {
+
+        TextView nameView = findViewById(R.id.my_profile_name);
+        TextView avatarView = findViewById(R.id.my_profile_avatar);
+
+        // 기존 화면의 이름을 기본값으로 사용
+        String defaultName = nameView.getText().toString();
+
+        String savedName = preferences.getString(
+                "demo_profile_name",
+                defaultName
+        );
+
+        if (savedName == null || savedName.trim().isEmpty()) {
+            savedName = defaultName;
+        }
+
+        nameView.setText(savedName);
+        avatarView.setText(savedName.substring(0, 1));
+
+        // 기존 프로필 편집 버튼 연결
+        findViewById(R.id.btn_my_profile_edit)
+                .setOnClickListener(v -> {
+
+                    EditText input = new EditText(this);
+                    input.setSingleLine(true);
+                    input.setText(nameView.getText());
+                    input.setSelection(input.getText().length());
+
+                    AlertDialog dialog = new AlertDialog.Builder(this)
+                            .setTitle("프로필 이름 수정")
+                            .setView(input)
+                            .setNegativeButton("취소", null)
+                            .setPositiveButton("저장", null)
+                            .create();
+
+                    dialog.setOnShowListener(ignored -> {
+
+                        dialog.getButton(
+                                AlertDialog.BUTTON_POSITIVE
+                        ).setOnClickListener(button -> {
+
+                            String newName =
+                                    input.getText().toString().trim();
+
+                            if (newName.isEmpty()) {
+                                input.setError("이름을 입력해 주세요.");
+                                return;
+                            }
+
+                            // 로컬 테스트 데이터 저장
+                            preferences.edit()
+                                    .putString("demo_profile_name", newName)
+                                    .apply();
+
+                            // 화면에 즉시 반영
+                            nameView.setText(newName);
+                            avatarView.setText(
+                                    newName.substring(0, 1)
+                            );
+
+                            dialog.dismiss();
+                        });
+                    });
+
+                    dialog.show();
+                });
+    }
+
 
     // 설정 스위치 5개 연결
     private void setupSwitches() {
