@@ -82,6 +82,10 @@ public class AuthFcmTokenInstrumentedTest {
 
             auth.signOut();
 
+            // 테스트 번호 인증 시 Play Integrity 및 reCAPTCHA 앱 검증 비활성화
+            auth.getFirebaseAuthSettings()
+                    .setAppVerificationDisabledForTesting(true);
+
             auth.getFirebaseAuthSettings()
                     .setAutoRetrievedSmsCodeForPhoneNumber(
                             TEST_PHONE,
@@ -284,6 +288,9 @@ public class AuthFcmTokenInstrumentedTest {
                 }
             }
 
+            // 테스트 종료 후 앱 검증 설정 복원
+            auth.getFirebaseAuthSettings()
+                    .setAppVerificationDisabledForTesting(false);
             auth.signOut();
         }
     }
