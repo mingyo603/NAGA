@@ -155,9 +155,14 @@ public class ChatRepository {
         return batch.commit();
     }
 
-    private static String preview(String text) {
+    // 미리보기: 앞 PREVIEW_MAX칸(UTF-16) + …  (Firestore 규칙 validPreview와 같은 기준)
+    // 마지막 칸이 이모지의 앞 절반이면 그 이모지는 빼고 자른다 (깨진 글자 방지)
+    static String preview(String text) {
         if (text == null) return "";
-        return text.length() > PREVIEW_MAX ? text.substring(0, PREVIEW_MAX) + "…" : text;
+        if (text.length() <= PREVIEW_MAX) return text;
+        int end = PREVIEW_MAX;
+        if (Character.isHighSurrogate(text.charAt(end - 1))) end--;
+        return text.substring(0, end) + "…";
     }
 
     private static List<ChatMessage> toMessages(QuerySnapshot snap) {
