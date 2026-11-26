@@ -38,7 +38,9 @@ import com.google.firebase.firestore.SetOptions;
 import com.google.android.material.button.MaterialButton;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 public class EditProfileTActivity extends AppCompatActivity {
@@ -200,6 +202,7 @@ public class EditProfileTActivity extends AppCompatActivity {
         firebaseUser = firebaseAuth.getCurrentUser();
 
         if (firebaseUser == null) {
+
             Toast.makeText(
                     this,
                     "로그인 정보를 확인할 수 없습니다.",
@@ -258,6 +261,7 @@ public class EditProfileTActivity extends AppCompatActivity {
                                                 : firebaseUser.getPhoneNumber();
 
                                 originalPhone = authPhone != null
+                                        && !authPhone.trim().isEmpty()
                                         ? normalizePhone(authPhone)
                                         : normalizePhone(savedPhone);
 
@@ -531,7 +535,7 @@ public class EditProfileTActivity extends AppCompatActivity {
 
             showMessage(
                     tvPhoneError,
-                    "기존에 인증된 전화번호입니다.",
+                    "기존에 등록된 전화번호입니다.",
                     GREEN
             );
 
@@ -820,8 +824,7 @@ public class EditProfileTActivity extends AppCompatActivity {
                 etPhone.getText().toString().trim()
         );
 
-        // 여기서는 인증 완료가 아니라 Credential 준비 상태
-        // 실제 전화번호 변경 성공 여부는 updatePhoneNumber에서 확인
+        // Credential 준비 완료. 실제 변경은 updatePhoneNumber 성공 시 확정
         isVerified = true;
         isCodeSent = false;
 
@@ -1301,7 +1304,7 @@ public class EditProfileTActivity extends AppCompatActivity {
             isSaving = true;
             setButtonEnabled(btnSave, false);
 
-            saveNameAndPhone(name, phone);
+            saveNameAndPhone(name, phone, false);
         }
     }
 
@@ -1481,11 +1484,9 @@ public class EditProfileTActivity extends AppCompatActivity {
         firebaseUser.updatePhoneNumber(phoneCredential)
                 .addOnSuccessListener(unused -> {
 
-                    // Firebase 전화번호 변경 성공
                     phoneCredential = null;
                     isVerified = false;
 
-                    // 재시도 시 이미 변경된 번호를 기존 번호로 인식
                     originalPhone = normalizePhone(phone);
 
                     verifiedPhone = "";
@@ -1542,7 +1543,7 @@ public class EditProfileTActivity extends AppCompatActivity {
             String pendingEmail =
                     preferences.getString(PREF_PENDING_EMAIL, "");
 
-            // 같은 이메일로 이미 인증 링크를 보낸 상태라면 재전송하지 않음
+            // 같은 이메일로 이미 인증 링크를 보낸 상태
             if (email.equalsIgnoreCase(pendingEmail)) {
 
                 updatePasswordAndSave(
@@ -1560,7 +1561,6 @@ public class EditProfileTActivity extends AppCompatActivity {
             firebaseUser.verifyBeforeUpdateEmail(email)
                     .addOnSuccessListener(unused -> {
 
-                        // 인증 완료 전까지 대기 이메일만 로컬에 보관
                         preferences.edit()
                                 .putString(PREF_PENDING_EMAIL, email)
                                 .apply();
@@ -1568,7 +1568,7 @@ public class EditProfileTActivity extends AppCompatActivity {
                         Toast.makeText(
                                 this,
                                 "새 이메일로 인증 링크를 보냈습니다. "
-                                        + "메일의 링크를 눌러 변경을 완료해주세요.",
+                                        + "인증 후 이 화면으로 돌아와주세요.",
                                 Toast.LENGTH_LONG
                         ).show();
 
@@ -1630,7 +1630,11 @@ public class EditProfileTActivity extends AppCompatActivity {
             firebaseUser.updatePassword(newPassword)
                     .addOnSuccessListener(unused -> {
 
-                        saveNameAndPhone(name, phone);
+                        saveNameAndPhone(
+                                name,
+                                phone,
+                                emailChangeRequested
+                        );
                     })
                     .addOnFailureListener(e -> {
 
@@ -1646,12 +1650,19 @@ public class EditProfileTActivity extends AppCompatActivity {
 
         } else {
 
-            saveNameAndPhone(name, phone);
+            saveNameAndPhone(
+                    name,
+                    phone,
+                    emailChangeRequested
+            );
         }
     }
 
-    // UserRepository를 통한 회원정보 저장
-    void saveNameAndPhone(String name, String phone) {
+    // 회원정보 저장
+    void saveNameAndPhone(
+            String name,
+            String phone,
+            boolean emailChangeRequested) {
 
         firebaseUser = firebaseAuth.getCurrentUser();
 
@@ -1669,12 +1680,10 @@ public class EditProfileTActivity extends AppCompatActivity {
             return;
         }
 
-        // 프로필 이미지가 없더라도 null을 전달하지 않음
         String profileImage = originalProfileImage == null
                 ? ""
                 : originalProfileImage;
 
-        // Authentication의 최신 전화번호를 다시 불러온 뒤 저장
         firebaseUser.reload()
                 .addOnSuccessListener(unused -> {
 
@@ -1689,29 +1698,63 @@ public class EditProfileTActivity extends AppCompatActivity {
 
                     String authPhone = firebaseUser.getPhoneNumber();
 
-                    if (authPhone == null
-                            || !normalizePhone(authPhone).equals(
-                            normalizePhone(phone))) {
+                    String normalizedInputPhone = normalizePhone(phone);
 
-                        isSaving = false;
-                        updateSaveButton();
+                    Task<Void> saveTask;
 
-                        Toast.makeText(
-                                this,
-                                "인증된 전화번호와 입력한 전화번호가 일치하지 않습니다.",
-                                Toast.LENGTH_LONG
-                        ).show();
+                    // Firebase Auth에 전화번호가 없는 기존 계정
+                    if (authPhone == null || authPhone.trim().isEmpty()) {
 
-                        return;
+                        // 기존 Firestore 전화번호가 그대로일 때만 기본 정보 수정
+                        if (!normalizedInputPhone.equals(originalPhone)) {
+
+                            isSaving = false;
+                            updateSaveButton();
+
+                            Toast.makeText(
+                                    this,
+                                    "전화번호 인증을 다시 진행해주세요.",
+                                    Toast.LENGTH_LONG
+                            ).show();
+
+                            return;
+                        }
+
+                        Map<String, Object> fields = new HashMap<>();
+
+                        fields.put("name", name);
+                        fields.put("profile_img", profileImage);
+
+                        saveTask = userRepository.updateUserFields(
+                                firebaseUser.getUid(),
+                                fields
+                        );
+
+                    } else {
+
+                        // Firebase Auth 전화번호와 입력 번호 비교
+                        if (!normalizePhone(authPhone).equals(
+                                normalizedInputPhone)) {
+
+                            isSaving = false;
+                            updateSaveButton();
+
+                            Toast.makeText(
+                                    this,
+                                    "인증된 전화번호와 입력한 전화번호가 일치하지 않습니다.",
+                                    Toast.LENGTH_LONG
+                            ).show();
+
+                            return;
+                        }
+
+                        // 인증된 전화번호를 UserRepository에서 일괄 저장
+                        saveTask = userRepository.updateMyInfo(
+                                name,
+                                profileImage,
+                                phone
+                        );
                     }
-
-                    // 기존 UserRepository 메서드 사용
-                    Task<Void> saveTask =
-                            userRepository.updateMyInfo(
-                                    name,
-                                    profileImage,
-                                    phone
-                            );
 
                     saveTask
                             .addOnSuccessListener(unused2 -> {
@@ -1719,31 +1762,46 @@ public class EditProfileTActivity extends AppCompatActivity {
                                 isSaving = false;
 
                                 originalName = name;
-                                originalPhone = normalizePhone(phone);
+                                originalPhone = normalizedInputPhone;
 
                                 preferences.edit()
                                         .putString("name", name)
                                         .putString(
                                                 "phone",
-                                                normalizePhone(phone)
+                                                normalizedInputPhone
                                         )
                                         .apply();
 
-                                Toast.makeText(
-                                        this,
-                                        "회원정보가 저장되었습니다.",
-                                        Toast.LENGTH_SHORT
-                                ).show();
+                                if (emailChangeRequested) {
 
-                                setResult(RESULT_OK);
-                                finish();
+                                    // 이메일 인증이 아직 끝나지 않았으므로 화면 유지
+                                    updateSaveButton();
+
+                                    Toast.makeText(
+                                            this,
+                                            "회원정보가 저장되었습니다. "
+                                                    + "이메일 인증을 완료한 후 이 화면으로 돌아와주세요.",
+                                            Toast.LENGTH_LONG
+                                    ).show();
+
+                                } else {
+
+                                    Toast.makeText(
+                                            this,
+                                            "회원정보가 저장되었습니다.",
+                                            Toast.LENGTH_SHORT
+                                    ).show();
+
+                                    setResult(RESULT_OK);
+                                    finish();
+                                }
                             })
                             .addOnFailureListener(e -> {
 
                                 isSaving = false;
 
-                                // 전화번호는 이미 Authentication에서 변경됐을 수 있음
-                                // 현재 인증 전화번호를 기준으로 재시도 가능하게 갱신
+                                // Firebase 전화번호 변경이 먼저 성공했을 수 있으므로
+                                // 현재 Auth 전화번호를 기준으로 재시도할 수 있게 처리
                                 FirebaseUser current =
                                         firebaseAuth.getCurrentUser();
 
@@ -1786,6 +1844,7 @@ public class EditProfileTActivity extends AppCompatActivity {
         syncVerifiedEmail();
     }
 
+    // Firebase Auth 이메일이 변경된 경우 Firestore에 동기화
     void syncVerifiedEmail() {
 
         if (isSyncingEmail) {
@@ -1826,7 +1885,7 @@ public class EditProfileTActivity extends AppCompatActivity {
                         return;
                     }
 
-                    // Firebase Auth 이메일이 실제 변경된 경우에만 Firestore 동기화
+                    // 이메일 인증 완료 후 private/info에 저장
                     firestore.collection("users")
                             .document(firebaseUser.getUid())
                             .collection("private")
@@ -1850,22 +1909,25 @@ public class EditProfileTActivity extends AppCompatActivity {
                                     etEmail.setText(currentEmail);
                                 }
 
+                                isSyncingEmail = false;
+
                                 Toast.makeText(
                                         this,
-                                        "이메일 변경이 완료되었습니다.",
-                                        Toast.LENGTH_SHORT
+                                        "이메일 변경 및 회원정보 동기화가 완료되었습니다.",
+                                        Toast.LENGTH_LONG
                                 ).show();
 
-                                isSyncingEmail = false;
+                                setResult(RESULT_OK);
                             })
                             .addOnFailureListener(e -> {
 
                                 isSyncingEmail = false;
 
+                                // pendingEmail을 삭제하지 않아 다음에 재시도 가능
                                 Toast.makeText(
                                         this,
                                         "이메일 변경은 완료됐지만 회원정보 동기화에 실패했습니다. "
-                                                + "앱을 다시 열어 동기화를 시도해주세요.",
+                                                + "앱에 다시 접속하면 재시도합니다.",
                                         Toast.LENGTH_LONG
                                 ).show();
                             });
