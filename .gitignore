@@ -28,3 +28,5 @@ firebase-debug.log
 firebase-debug.*.log
 firestore-debug.log
 ui-debug.log
+*-debug.log
+*-debug.*.log
