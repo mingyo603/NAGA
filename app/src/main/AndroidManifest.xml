@@ -2,17 +2,24 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- 카메라 기능 -->
     <uses-feature
         android:name="android.hardware.camera"
         android:required="false" />
 
+    <!-- 공통 권한 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.CAMERA" />
 
+    <!-- 대리 하원 실시간 위치 추적 서비스 권한 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+
     <application
+        android:name=".NagaApp"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -42,58 +49,163 @@
             </intent-filter>
         </service>
 
+        <!-- 대리 하원 실시간 위치 추적 서비스 -->
+        <service
+            android:name=".data.location.LocationTrackingService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
         <!-- 회원가입 및 인증 -->
-        <activity android:name="com.example.naga.ui.auth.SignupActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name="com.example.naga.ui.auth.SignupInputActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name="com.example.naga.ui.auth.AddressSearchActivity" android:exported="false" />
-        <activity android:name="com.example.naga.ui.auth.SignupInputTActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name="com.example.naga.ui.auth.SignupTermsActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name="com.example.naga.ui.auth.SignupTermsTActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name="com.example.naga.ui.auth.SignupCompleteActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name="com.example.naga.ui.auth.FindIdActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name="com.example.naga.ui.auth.FindPWDActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name="com.example.naga.ui.auth.SignupActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.example.naga.ui.auth.SignupInputActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.example.naga.ui.auth.AddressSearchActivity"
+            android:exported="false" />
+
+        <activity
+            android:name="com.example.naga.ui.auth.SignupInputTActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.example.naga.ui.auth.SignupTermsActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.example.naga.ui.auth.SignupTermsTActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.example.naga.ui.auth.SignupCompleteActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.example.naga.ui.auth.FindIdActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.example.naga.ui.auth.FindPWDActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- 아이 등록 -->
-        <activity android:name="com.example.naga.ui.child.ChildRegisterActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name="com.example.naga.ui.child.ChildRegisterActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- 원 관련 화면 -->
-        <activity android:name="com.example.naga.ui.center.JoinCenterActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name="com.example.naga.ui.center.JoinCenterWaitingActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name="com.example.naga.ui.center.CreateCenterActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name="com.example.naga.ui.center.CreateCompleteActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name="com.example.naga.ui.center.SearchCenterActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name="com.example.naga.ui.center.SelectClassActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name="com.example.naga.ui.center.JoinCenterWaitingTActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name="com.example.naga.ui.center.JoinCenterActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.example.naga.ui.center.JoinCenterWaitingActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.example.naga.ui.center.CreateCenterActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.example.naga.ui.center.CreateCompleteActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.example.naga.ui.center.SearchCenterActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.example.naga.ui.center.SelectClassActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.example.naga.ui.center.JoinCenterWaitingTActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- 교사 화면 -->
-        <activity android:name="com.example.naga.ui.teacher.SelectRoleActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name="com.example.naga.ui.teacher.MainTeacherActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name="com.example.naga.ui.teacher.JoinRequestActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name="com.example.naga.ui.teacher.TeacherMypageActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name="com.example.naga.ui.teacher.EditProfileTActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name="com.example.naga.ui.teacher.SelectRoleActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.example.naga.ui.teacher.MainTeacherActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.example.naga.ui.teacher.JoinRequestActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.example.naga.ui.teacher.TeacherMypageActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.example.naga.ui.teacher.EditProfileTActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- 하원 및 보호자 기능 -->
-        <activity android:name=".PickupActivity" android:exported="false" />
-        <activity android:name=".PickupEditActivity" android:exported="false" />
+        <activity
+            android:name=".PickupActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".PickupEditActivity"
+            android:exported="false" />
 
         <!-- 위치 확인 -->
-        <activity android:name=".LocationActivity" android:exported="false" />
+        <activity
+            android:name=".LocationActivity"
+            android:exported="false" />
 
         <!-- 채팅 -->
-        <activity android:name=".ChatListActivity" android:exported="false" />
+        <activity
+            android:name=".ChatListActivity"
+            android:exported="false" />
+
         <activity
             android:name=".ChatRoomActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
         <!-- 마이페이지 -->
-        <activity android:name=".MyPageActivity" android:exported="false" />
+        <activity
+            android:name=".MyPageActivity"
+            android:exported="false" />
 
         <!-- 명예의 전당 -->
-        <activity android:name=".HallOfFameActivity" android:exported="false" />
+        <activity
+            android:name=".HallOfFameActivity"
+            android:exported="false" />
 
         <!-- 알림 -->
-        <activity android:name=".NotificationActivity" android:exported="false" />
+        <activity
+            android:name=".NotificationActivity"
+            android:exported="false" />
 
     </application>
 

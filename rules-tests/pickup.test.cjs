@@ -549,6 +549,17 @@ test("B 대상자가 하원 수락 없이 혼자 자기 응답만 '수락(1)'으
     { response: 1, responded_at: serverTimestamp() }));
 });
 
+test("B 대상자 마감(3)은 실제 수락·취소가 일어날 때 그 도우미만 할 수 있다", async () => {
+  // 이미 수락된 상태에서 상태 변화 없이 다른 대상자를 마감 처리 불가
+  await seedAccepted();
+  await assertFails(updateDoc(doc(dbOf("helper"), `daily_pickups/${PICKUP_ID}/targets/dad2`),
+    { response: 3, responded_at: serverTimestamp() }));
+  // 요청 중에 대상자가 혼자 다른 대상자를 마감 처리 불가
+  await seedPending();
+  await assertFails(updateDoc(doc(dbOf("helper"), `daily_pickups/${PICKUP_ID}/targets/dad2`),
+    { response: 3, responded_at: serverTimestamp() }));
+});
+
 test("B 진행 중인 요청에서 거절한 대상자를 보호자가 다시 대기로 덮어쓸 수 없다", async () => {
   await seedPending();
   await testEnv.withSecurityRulesDisabled(async (c) =>
@@ -612,63 +623,82 @@ test("B 받은 요청 목록은 내 것만 조회할 수 있다", async () => {
     where("user_id", "==", "helper"))));
 });
 
-// ───────── 취소 ─────────
+// ───────── 취소 (수락한 도우미만, 하원 전날까지) ─────────
 
-test("B 보호자는 요청 중인 요청을 취소할 수 있다", async () => {
-  await seedPending();
-  const db = dbOf("dad");
-  const batch = writeBatch(db);
-  batch.update(doc(db, "daily_pickups", PICKUP_ID), { request_status: 80 });
-  batch.update(doc(db, `daily_pickups/${PICKUP_ID}/targets/helper`),
-    { response: 3, responded_at: serverTimestamp() });
-  batch.update(doc(db, `daily_pickups/${PICKUP_ID}/targets/dad2`),
-    { response: 3, responded_at: serverTimestamp() });
-  await assertSucceeds(batch.commit());
-});
+// 내일 하원에 helper 가 수락한 대리 하원 (취소 가능한 경우)
+const TOMORROW = new Date(Date.now() + 9 * 3600000 + 86400000).toISOString().slice(0, 10);
+const TOMORROW_ID = `child_a_${TOMORROW.replace(/-/g, "")}`;
 
-test("B 수락한 도우미는 취소할 수 있고 데려갈 사람은 보호자로 돌아간다", async () => {
-  await seedAccepted();
+async function seedAcceptedTomorrow() {
+  await testEnv.withSecurityRulesDisabled(async (c) => {
+    const db = c.firestore();
+    await setDoc(doc(db, "daily_pickups", TOMORROW_ID), basePickup({
+      pickup_date: TOMORROW,
+      guardian_id: "helper",
+      original_guardian_id: "mom",
+      request_status: 20,
+      requested_by: "mom",
+      requested_at: Timestamp.now()
+    }));
+    await setDoc(doc(db, `daily_pickups/${TOMORROW_ID}/targets/helper`),
+      targetData("helper", { pickup_date: TOMORROW, response: 1, responded_at: Timestamp.now() }));
+    await setDoc(doc(db, `daily_pickups/${TOMORROW_ID}/targets/dad2`),
+      targetData("dad2", { pickup_date: TOMORROW }));
+  });
+}
+
+test("B 수락한 도우미는 하원 전날까지 취소할 수 있고 데려갈 사람은 원래 담당자로 돌아간다", async () => {
+  await seedAcceptedTomorrow();
   const db = dbOf("helper");
   const batch = writeBatch(db);
-  batch.update(doc(db, "daily_pickups", PICKUP_ID), {
+  batch.update(doc(db, "daily_pickups", TOMORROW_ID), {
     request_status: 80,
     guardian_id: "mom"
   });
-  batch.update(doc(db, `daily_pickups/${PICKUP_ID}/targets/dad2`),
+  batch.update(doc(db, `daily_pickups/${TOMORROW_ID}/targets/dad2`),
     { response: 3, responded_at: serverTimestamp() });
   await assertSucceeds(batch.commit());
 });
 
-test("B 취소: 관계없는 사람은 불가, 도우미가 남에게 넘기는 것도 불가", async () => {
-  await seedAccepted();
-  await assertFails(updateDoc(doc(dbOf("dad2"), "daily_pickups", PICKUP_ID),
-    { request_status: 80 }));
+test("B 하원 당일에는 도우미도 취소할 수 없다", async () => {
+  await seedAccepted();   // 오늘 하원
   await assertFails(updateDoc(doc(dbOf("helper"), "daily_pickups", PICKUP_ID),
-    { request_status: 80, guardian_id: "dad2" }));
+    { request_status: 80, guardian_id: "mom" }));
 });
 
-test("B 수락 후 취소는 반드시 원래 담당자(original_guardian_id)로 되돌려야 한다", async () => {
-  await seedAccepted();
-  // 도우미가 담당자로 남은 채 취소 불가
-  await assertFails(updateDoc(doc(dbOf("helper"), "daily_pickups", PICKUP_ID),
+test("B 요청한 보호자는 취소할 수 없다 (요청 중·수락 모두)", async () => {
+  await seedPending();
+  await assertFails(updateDoc(doc(dbOf("mom"), "daily_pickups", PICKUP_ID),
     { request_status: 80 }));
-  // 보호자라도 원래 담당자(mom)가 아닌 다른 보호자(dad)로 바꾸며 취소 불가
   await assertFails(updateDoc(doc(dbOf("dad"), "daily_pickups", PICKUP_ID),
-    { request_status: 80, guardian_id: "dad" }));
-  await assertSucceeds(updateDoc(doc(dbOf("dad"), "daily_pickups", PICKUP_ID),
+    { request_status: 80 }));
+  // 요청 중 대상자를 마음대로 마감(3) 처리하는 것도 불가
+  await assertFails(updateDoc(doc(dbOf("mom"), `daily_pickups/${PICKUP_ID}/targets/helper`),
+    { response: 3, responded_at: serverTimestamp() }));
+
+  await seedAcceptedTomorrow();
+  await assertFails(updateDoc(doc(dbOf("mom"), "daily_pickups", TOMORROW_ID),
     { request_status: 80, guardian_id: "mom" }));
+});
+
+test("B 취소: 관계없는 사람은 불가, 도우미가 남에게 넘기거나 담당자로 남은 채 취소 불가", async () => {
+  await seedAcceptedTomorrow();
+  await assertFails(updateDoc(doc(dbOf("dad2"), "daily_pickups", TOMORROW_ID),
+    { request_status: 80 }));
+  await assertFails(updateDoc(doc(dbOf("helper"), "daily_pickups", TOMORROW_ID),
+    { request_status: 80, guardian_id: "dad2" }));
+  await assertFails(updateDoc(doc(dbOf("helper"), "daily_pickups", TOMORROW_ID),
+    { request_status: 80 }));
+  await assertFails(updateDoc(doc(dbOf("helper"), "daily_pickups", TOMORROW_ID),
+    { request_status: 80, guardian_id: "dad" }));
 });
 
 // ───────── 출발·귀가 ─────────
 
-test("B 출발은 대리 하원을 맡은 도우미만 (자기 아이 하원은 불가)", async () => {
-  await testEnv.withSecurityRulesDisabled(async (c) =>
-    setDoc(doc(c.firestore(), "daily_pickups", PICKUP_ID), basePickup()));
-  await assertFails(updateDoc(doc(dbOf("mom"), "daily_pickups", PICKUP_ID), { status: 20 }));
-
+test("B 출발은 하원 상태를 바꾸지 않는다 (이동 중 20 으로 바꾸기는 누구도 불가)", async () => {
   await seedAccepted();
   await assertFails(updateDoc(doc(dbOf("mom"), "daily_pickups", PICKUP_ID), { status: 20 }));
-  await assertSucceeds(updateDoc(doc(dbOf("helper"), "daily_pickups", PICKUP_ID), { status: 20 }));
+  await assertFails(updateDoc(doc(dbOf("helper"), "daily_pickups", PICKUP_ID), { status: 20 }));
 });
 
 test("B 귀가 완료는 데려간 사람만, 인계 완료(30)에서만", async () => {
@@ -715,7 +745,7 @@ function locationData(viewers, pickupId = PICKUP_ID) {
 }
 
 test("B 위치 문서는 본인만 만들고·바꾸고·지울 수 있다", async () => {
-  await seedAccepted(20);   // helper 가 child_a 를 데려가는 중
+  await seedAccepted(30);   // 인계 완료: helper 가 child_a 를 데리고 목적지로 가는 중
   await assertFails(setDoc(doc(dbOf("mom"), "live_locations/helper"),
     locationData(["mom"])));
   await assertSucceeds(setDoc(doc(dbOf("helper"), "live_locations/helper"),
@@ -732,11 +762,13 @@ test("B 위치 문서는 본인만 만들고·바꾸고·지울 수 있다", asy
 });
 
 test("B 위치 문서는 지금 데려가는 중인 내 대리 하원을 가리켜야 한다", async () => {
-  // 출발 전(10): 위치 공유 시작 불가
+  // 인계 전(10·20): 유치원으로 가는 동안은 위치 공유 시작 불가
   await seedAccepted(10);
   await assertFails(setDoc(doc(dbOf("helper"), "live_locations/helper"), locationData(["mom"])));
-  // 하원 ID 없이 / 남이 맡은 하원을 가리키며 시작 불가
   await seedAccepted(20);
+  await assertFails(setDoc(doc(dbOf("helper"), "live_locations/helper"), locationData(["mom"])));
+  // 하원 ID 없이 / 남이 맡은 하원을 가리키며 시작 불가
+  await seedAccepted(30);
   const noPickup = locationData(["mom"]);
   delete noPickup.pickup_id;
   await assertFails(setDoc(doc(dbOf("helper"), "live_locations/helper"), noPickup));
@@ -744,7 +776,7 @@ test("B 위치 문서는 지금 데려가는 중인 내 대리 하원을 가리�
 });
 
 test("B 위치는 그 하원 아이의 보호자와 담당 교사만 볼 수 있다", async () => {
-  await seedAccepted(20);
+  await seedAccepted(30);
   await testEnv.withSecurityRulesDisabled(async (c) =>
     setDoc(doc(c.firestore(), "live_locations/helper"), locationData(["mom", "teacher"])));
 
@@ -757,14 +789,40 @@ test("B 위치는 그 하원 아이의 보호자와 담당 교사만 볼 수 있
 });
 
 test("B viewer_ids 에 관계없는 사람을 넣어도 위치를 볼 수 없다", async () => {
-  await seedAccepted(20);
+  await seedAccepted(30);
   await assertSucceeds(setDoc(doc(dbOf("helper"), "live_locations/helper"),
     locationData(["mom", "dad2", "outsider"])));
   await assertFails(getDoc(doc(dbOf("dad2"), "live_locations/helper")));
   await assertFails(getDoc(doc(dbOf("outsider"), "live_locations/helper")));
 });
 
-test("B 귀가 완료(40) 뒤에는 남은 위치 문서도 볼 수 없다", async () => {
+test("B 오늘 하원이 아니면(지난·미래 날짜) 위치 공유를 시작하거나 볼 수 없다", async () => {
+  for (const days of [-1, 1]) {
+    const date = new Date(Date.now() + 9 * 3600000 + days * 86400000).toISOString().slice(0, 10);
+    const pid = `child_a_${date.replace(/-/g, "")}`;
+    await testEnv.withSecurityRulesDisabled(async (c) => {
+      const db = c.firestore();
+      await deleteDoc(doc(db, "live_locations/helper"));
+      await setDoc(doc(db, "daily_pickups", pid), basePickup({
+        pickup_date: date, status: 30, guardian_id: "helper",
+        original_guardian_id: "mom", request_status: 20, requested_by: "mom"
+      }));
+    });
+    await assertFails(setDoc(doc(dbOf("helper"), "live_locations/helper"),
+      locationData(["mom"], pid)));
+
+    await testEnv.withSecurityRulesDisabled(async (c) =>
+      setDoc(doc(c.firestore(), "live_locations/helper"), locationData(["mom"], pid)));
+    await assertFails(getDoc(doc(dbOf("mom"), "live_locations/helper")));
+  }
+});
+
+test("B 인계 전(이동 중 20)이나 귀가 완료(40) 뒤에는 남은 위치 문서도 볼 수 없다", async () => {
+  await seedAccepted(20);
+  await testEnv.withSecurityRulesDisabled(async (c) =>
+    setDoc(doc(c.firestore(), "live_locations/helper"), locationData(["mom"])));
+  await assertFails(getDoc(doc(dbOf("mom"), "live_locations/helper")));
+
   await seedAccepted(40);
   await testEnv.withSecurityRulesDisabled(async (c) =>
     setDoc(doc(c.firestore(), "live_locations/helper"), locationData(["mom"])));

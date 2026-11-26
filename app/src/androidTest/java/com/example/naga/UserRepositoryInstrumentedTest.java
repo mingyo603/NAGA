@@ -20,7 +20,6 @@ import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.GeoPoint;
 import com.google.firebase.firestore.Source;
-import com.google.firebase.firestore.WriteBatch;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -38,13 +37,23 @@ public class UserRepositoryInstrumentedTest {
 
     private static final String PASSWORD = "Test123456!";
 
-    private final FirebaseAuth auth = FirebaseAuth.getInstance();
+    private final KindergartenTestEmulator emulator = new KindergartenTestEmulator();
+    private FirebaseAuth auth;
+    private FirebaseFirestore db;
+    private UserRepository repository;
 
-    private final FirebaseFirestore db =
-            FirebaseFirestore.getInstance();
+    @org.junit.Before
+    public void setUp() {
+        emulator.open();
+        auth = emulator.auth;
+        db = emulator.db;
+        repository = new UserRepository(auth, db);
+    }
 
-    private final UserRepository repository =
-            new UserRepository();
+    @org.junit.After
+    public void tearDown() throws Exception {
+        emulator.close();
+    }
 
     private <T> T await(Task<T> task) throws Exception {
         return Tasks.await(task, 30, TimeUnit.SECONDS);
@@ -95,44 +104,30 @@ public class UserRepositoryInstrumentedTest {
             DocumentReference privateRef =
                     FirestorePaths.privateInfo(db, testUid);
 
-            // 2. 회원 기본정보 및 개인정보 저장
-            User user = new User();
-
-            user.name = "테스트보호자";
-            user.role = UserRole.PARENT.name();
-            user.accepts_requests = false;
-
-            UserPrivate userPrivate = new UserPrivate();
-
-            userPrivate.email = testEmail;
-            userPrivate.phone = "";
-
-            userPrivate.notification_settings =
-                    new HashMap<>();
-
-            // 새 주소 모델: 주소 ID를 키로 사용하는 Map
+            // Seed an existing member locally; registration itself is tested separately.
             String addressId = UUID.randomUUID().toString();
             GeoPoint initialGeo = new GeoPoint(0.0, 0.0);
-
-            UserPrivate.Address address = new UserPrivate.Address();
-            address.nickname = "집";
-            address.road_address = "테스트 주소";
-            address.detail = "101호";
-            address.geo = initialGeo;
-            address.is_primary = true;
-
-            userPrivate.addresses = new HashMap<>();
-            userPrivate.addresses.put(addressId, address);
-            user.home_geo = initialGeo;
-
-            userPrivate.consents = new HashMap<>();
-
-            WriteBatch batch = db.batch();
-
-            batch.set(userRef, user);
-            batch.set(privateRef, userPrivate);
-
-            await(batch.commit());
+            Map<String, Object> userData = new HashMap<>();
+            userData.put("name", "테스트보호자");
+            userData.put("role", UserRole.PARENT.name());
+            userData.put("accepts_requests", false);
+            userData.put("home_geo", initialGeo);
+            Map<String, Object> address = new HashMap<>();
+            address.put("nickname", "집");
+            address.put("road_address", "테스트 주소");
+            address.put("detail", "101호");
+            address.put("geo", initialGeo);
+            address.put("is_primary", true);
+            Map<String, Object> addresses = new HashMap<>();
+            addresses.put(addressId, address);
+            Map<String, Object> privateData = new HashMap<>();
+            privateData.put("email", testEmail);
+            privateData.put("phone", "");
+            privateData.put("addresses", addresses);
+            privateData.put("notification_settings", new HashMap<String, Object>());
+            privateData.put("consents", new HashMap<String, Object>());
+            KindergartenTestEmulator.seed(userRef.getPath(), userData);
+            KindergartenTestEmulator.seed(privateRef.getPath(), privateData);
 
             // 3. 현재 로그인한 사용자 UID 조회
             assertEquals(
@@ -499,7 +494,7 @@ public class UserRepositoryInstrumentedTest {
 
         try {
 
-            await(reference.delete());
+            KindergartenTestEmulator.delete(reference.getPath());
 
         } catch (Exception e) {
 
