@@ -29,11 +29,9 @@ import com.google.firebase.Timestamp;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.auth.PhoneAuthCredential;
-import com.google.firebase.firestore.GeoPoint;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.UUID;
 
 public class SignupTermsTActivity extends AppCompatActivity {
 
@@ -140,8 +138,6 @@ public class SignupTermsTActivity extends AppCompatActivity {
 
                         } else {
 
-                            // 앱에서 이미 허용된 시스템 알림 권한을
-                            // 직접 해제할 수 없으므로 실제 권한 상태로 복구
                             updatePermissionSwitches();
                         }
 
@@ -419,25 +415,12 @@ public class SignupTermsTActivity extends AppCompatActivity {
         String email = previousIntent.getStringExtra("email");
         String password = previousIntent.getStringExtra("password");
 
-        String address = previousIntent.getStringExtra("address");
-        String addressDetail =
-                previousIntent.getStringExtra("addressDetail");
-
-        double latitude = previousIntent.getDoubleExtra(
-                "latitude",
-                Double.NaN
-        );
-
-        double longitude = previousIntent.getDoubleExtra(
-                "longitude",
-                Double.NaN
-        );
-
+        // 교사는 주소 없이 가입하므로 이름, 전화번호,
+        // 이메일, 비밀번호만 검사한다.
         if (isBlank(name)
                 || isBlank(phone)
                 || isBlank(email)
-                || isBlank(password)
-                || isBlank(address)) {
+                || isBlank(password)) {
 
             Toast.makeText(
                     this,
@@ -448,33 +431,11 @@ public class SignupTermsTActivity extends AppCompatActivity {
             return;
         }
 
-        boolean validGeo =
-                Double.isFinite(latitude)
-                        && Double.isFinite(longitude)
-                        && latitude >= -90
-                        && latitude <= 90
-                        && longitude >= -180
-                        && longitude <= 180;
-
-        if (!validGeo) {
-
-            Toast.makeText(
-                    this,
-                    "주소 좌표가 올바르지 않습니다. 주소를 다시 검색해주세요.",
-                    Toast.LENGTH_LONG
-            ).show();
-
-            return;
-        }
-
+        // 주소와 좌표 없이 교사 회원정보 생성
         createPendingUser(
                 name,
                 phone,
-                email,
-                address,
-                addressDetail,
-                latitude,
-                longitude
+                email
         );
 
         registerUser(email, password);
@@ -483,11 +444,7 @@ public class SignupTermsTActivity extends AppCompatActivity {
     void createPendingUser(
             String name,
             String phone,
-            String email,
-            String address,
-            String addressDetail,
-            double latitude,
-            double longitude
+            String email
     ) {
 
         User user = new User();
@@ -501,28 +458,8 @@ public class SignupTermsTActivity extends AppCompatActivity {
         userPrivate.phone = phone.trim();
         userPrivate.email = email.trim();
 
-        UserPrivate.Address homeAddress =
-                new UserPrivate.Address();
-
-        homeAddress.nickname = "집";
-        homeAddress.road_address = address.trim();
-
-        homeAddress.detail = addressDetail == null
-                ? ""
-                : addressDetail.trim();
-
-        homeAddress.geo = new GeoPoint(latitude, longitude);
-        homeAddress.is_primary = true;
-
-        Map<String, UserPrivate.Address> addresses =
-                new HashMap<>();
-
-        addresses.put(
-                UUID.randomUUID().toString(),
-                homeAddress
-        );
-
-        userPrivate.addresses = addresses;
+        // 교사는 주소 없이 가입하므로 빈 Map 저장
+        userPrivate.addresses = new HashMap<>();
 
         Map<String, UserPrivate.Consent> consents =
                 new HashMap<>();
