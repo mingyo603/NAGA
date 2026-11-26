@@ -46,6 +46,9 @@ public class MyPageActivity extends AppCompatActivity {
         // 프로필 이름 편집 기능
         setupProfileEdit();
 
+        // 집 주소 수정 기능
+        setupHomeAddressEdit();
+
         // 개인정보 처리방침 및 이용약관
         setupPolicyDialogs();
     }
@@ -112,6 +115,90 @@ public class MyPageActivity extends AppCompatActivity {
                             avatarView.setText(
                                     newName.substring(0, 1)
                             );
+
+                            dialog.dismiss();
+                        });
+                    });
+
+                    dialog.show();
+                });
+    }
+
+
+    // 로컬 테스트용 집 주소 수정
+    private void setupHomeAddressEdit() {
+
+        TextView addressView =
+                findViewById(R.id.text_my_home_address);
+
+        // XML에 적힌 기존 주소를 기본값으로 사용
+        String defaultAddress =
+                addressView.getText().toString();
+
+        String savedAddress = preferences.getString(
+                "demo_home_address",
+                defaultAddress
+        );
+
+        if (savedAddress == null
+                || savedAddress.trim().isEmpty()) {
+            savedAddress = defaultAddress;
+        }
+
+        addressView.setText(savedAddress);
+
+        // 집 주소 항목 클릭 시 수정 팝업 표시
+        findViewById(R.id.row_my_home_address)
+                .setOnClickListener(v -> {
+
+                    EditText input = new EditText(this);
+
+                    input.setSingleLine(true);
+                    input.setHint("집 주소를 입력해 주세요");
+                    input.setText(addressView.getText());
+                    input.setSelection(input.length());
+
+                    AlertDialog dialog =
+                            new AlertDialog.Builder(this)
+                                    .setTitle("집 주소 수정")
+                                    .setMessage(
+                                            "현재는 화면 테스트용 주소입니다. "
+                                                    + "실제 위치 등록은 백엔드 연동 후 적용됩니다."
+                                    )
+                                    .setView(input)
+                                    .setNegativeButton("취소", null)
+                                    .setPositiveButton("저장", null)
+                                    .create();
+
+                    dialog.setOnShowListener(ignored -> {
+
+                        dialog.getButton(
+                                AlertDialog.BUTTON_POSITIVE
+                        ).setOnClickListener(button -> {
+
+                            String newAddress =
+                                    input.getText()
+                                            .toString()
+                                            .trim();
+
+                            // 빈 주소 저장 방지
+                            if (newAddress.isEmpty()) {
+                                input.setError(
+                                        "집 주소를 입력해 주세요."
+                                );
+                                return;
+                            }
+
+                            // 테스트용 주소 저장
+                            preferences.edit()
+                                    .putString(
+                                            "demo_home_address",
+                                            newAddress
+                                    )
+                                    .apply();
+
+                            // 마이페이지에 즉시 반영
+                            addressView.setText(newAddress);
 
                             dialog.dismiss();
                         });
