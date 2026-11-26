@@ -12,6 +12,8 @@ public class PickupTarget {
     public int response;                // PickupStatus 참고
     public Timestamp responded_at;
 
+    public String helper_pickup_id;     // 대상자가 그날 직접 데려가는 하원 ID (보안 규칙이 같은 반·같은 날짜 담당자인지 확인)
+
     public PickupTarget() {
     }
 }
