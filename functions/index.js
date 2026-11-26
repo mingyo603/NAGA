@@ -16,6 +16,18 @@ const { initializeApp } = require("firebase-admin/app");
 const { getFirestore, FieldValue, Timestamp } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
 const { randomInt } = require("node:crypto");
+
+// 신규 초대코드는 영문 대문자와 숫자를 모두 포함한 6자리로 생성한다.
+function generateMixedInviteCode() {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  let code;
+  do {
+    code = Array.from({ length: 6 }, () =>
+      alphabet[randomInt(alphabet.length)]).join("");
+  } while (!/[A-Z]/.test(code) || !/[0-9]/.test(code));
+  return code;
+}
+
 const {
   createNotificationInTx,
   teacherJoinRequestNotification,
@@ -276,10 +288,10 @@ function validateInviteCode(value) {
 
   const code = value.trim();
 
-  if (!/^[0-9]{6}$/.test(code)) {
+  if (!/^[A-Z0-9]{6}$/.test(code)) {
     throw new HttpsError(
       "invalid-argument",
-      "초대코드는 6자리 숫자여야 합니다."
+      "초대코드는 영문 대문자와 숫자로 구성된 6자리여야 합니다."
     );
   }
 
@@ -539,7 +551,7 @@ exports.generateKindergartenInviteCode = onCall(
     }
 
     for (let i = 0; i < MAX_CODE_ATTEMPTS; i++) {
-      const code = String(randomInt(100000, 1000000));
+      const code = generateMixedInviteCode();
 
       const existing = await db.collection("kindergartens")
         .where("invite_code", "==", code)
