@@ -39,6 +39,7 @@ final class KindergartenTestEmulator {
         FirebaseOptions options = new FirebaseOptions.Builder()
                 .setProjectId(PROJECT)
                 .setApplicationId("1:1234567890:android:1234567890abcdef")
+                // Unique fake key isolates Auth emulator state across test FirebaseApp lifecycles.
                 .setApiKey("AIza" + id + "000").build();
         app = FirebaseApp.initializeApp(ApplicationProvider.getApplicationContext(), options, "kg-test-" + id);
         auth = FirebaseAuth.getInstance(app);
@@ -62,20 +63,49 @@ final class KindergartenTestEmulator {
     static void seed(String path, Map<String, Object> data) throws Exception {
         JSONObject fields = new JSONObject();
         for (Map.Entry<String, Object> e : data.entrySet()) {
-            Object v = e.getValue();
-            JSONObject value = new JSONObject();
-            if (v == null) value.put("nullValue", JSONObject.NULL);
-            else if (v instanceof Boolean) value.put("booleanValue", v);
-            else if (v instanceof Timestamp) {
-                SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-                format.setTimeZone(TimeZone.getTimeZone("UTC"));
-                value.put("timestampValue", format.format(((Timestamp) v).toDate()));
-            } else if (v instanceof String) value.put("stringValue", v);
-            else throw new IllegalArgumentException("Unsupported fixture field " + e.getKey());
+            JSONObject value = encodeValue(e.getValue());
             fields.put(e.getKey(), value);
         }
         JSONObject doc = new JSONObject().put("name", "projects/" + PROJECT + "/databases/(default)/documents/" + path).put("fields", fields);
         request("POST", DOCS + ":commit", new JSONObject().put("writes", new JSONArray().put(new JSONObject().put("update", doc))));
+    }
+
+    static String randomInviteCode() {
+        java.security.SecureRandom random = new java.security.SecureRandom();
+        String letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        String digits = "0123456789";
+        String all = letters + digits;
+        java.util.List<Character> chars = new java.util.ArrayList<>();
+        chars.add(letters.charAt(random.nextInt(letters.length())));
+        chars.add(digits.charAt(random.nextInt(digits.length())));
+        while (chars.size() < 6) chars.add(all.charAt(random.nextInt(all.length())));
+        java.util.Collections.shuffle(chars, random);
+        StringBuilder code = new StringBuilder();
+        for (char c : chars) code.append(c);
+        return code.toString();
+    }
+
+    private static JSONObject encodeValue(Object v) throws Exception {
+        JSONObject value = new JSONObject();
+        if (v == null) value.put("nullValue", JSONObject.NULL);
+        else if (v instanceof Boolean) value.put("booleanValue", v);
+        else if (v instanceof String) value.put("stringValue", v);
+        else if (v instanceof com.google.firebase.firestore.GeoPoint) {
+            com.google.firebase.firestore.GeoPoint geo = (com.google.firebase.firestore.GeoPoint) v;
+            value.put("geoPointValue", new JSONObject().put("latitude", geo.getLatitude()).put("longitude", geo.getLongitude()));
+        } else if (v instanceof Map) {
+            JSONObject fields = new JSONObject();
+            for (Map.Entry<?, ?> entry : ((Map<?, ?>) v).entrySet()) {
+                if (!(entry.getKey() instanceof String)) throw new IllegalArgumentException("Fixture map key must be a string");
+                fields.put((String) entry.getKey(), encodeValue(entry.getValue()));
+            }
+            value.put("mapValue", new JSONObject().put("fields", fields));
+        } else if (v instanceof Timestamp) {
+            SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+            format.setTimeZone(TimeZone.getTimeZone("UTC"));
+            value.put("timestampValue", format.format(((Timestamp) v).toDate()));
+        } else throw new IllegalArgumentException("Unsupported fixture value " + v.getClass());
+        return value;
     }
 
     static void delete(String path) throws Exception {

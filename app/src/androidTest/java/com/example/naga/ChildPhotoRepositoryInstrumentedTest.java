@@ -67,6 +67,7 @@ public class ChildPhotoRepositoryInstrumentedTest {
         FirebaseOptions options = new FirebaseOptions.Builder()
                 .setProjectId(PROJECT)
                 .setApplicationId("1:1234567890:android:1234567890abcdef")
+                // Unique fake key isolates Auth emulator state from deleted FirebaseApp instances.
                 .setApiKey("AIza" + testId + "000")
                 .build();
         app = FirebaseApp.initializeApp(ApplicationProvider.getApplicationContext(),
