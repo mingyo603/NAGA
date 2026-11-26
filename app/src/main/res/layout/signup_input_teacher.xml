@@ -92,6 +92,7 @@
                 android:textSize="14sp"
                 android:textColor="#212121"
                 android:singleLine="true"
+                android:maxLength="5"
                 app:layout_constraintTop_toBottomOf="@id/tv_name_label"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintEnd_toEndOf="parent" />
