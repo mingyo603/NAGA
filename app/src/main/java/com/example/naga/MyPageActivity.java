@@ -10,6 +10,7 @@ import android.widget.Toast;
 import android.widget.LinearLayout;
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.HashMap;
 import android.view.View;
 
 import androidx.activity.EdgeToEdge;
@@ -23,6 +24,7 @@ import com.google.firebase.firestore.GeoPoint;
 import com.example.naga.data.user.UserRepository;
 import com.example.naga.data.common.model.UserPrivate;
 import com.google.android.gms.tasks.Task;
+import com.example.naga.data.common.model.NotiType;
 
 public class MyPageActivity extends AppCompatActivity {
 
@@ -907,77 +909,242 @@ public class MyPageActivity extends AppCompatActivity {
 
 
 
-    // 설정 스위치 5개 연결
+
+    // 알림 설정 스위치 ID
+    private final int[] notificationSwitchIds = {
+            R.id.switch_my_request_alert,
+            R.id.switch_my_handover_alert,
+            R.id.switch_my_chat_alert
+    };
+
+    // Firestore 알림 설정 키
+    private final String[] notificationKeys = {
+            NotiType.PICKUP_REQUEST.name(),
+            NotiType.HANDOVER.name(),
+            NotiType.CHAT.name()
+    };
+
+    // 설정 스위치 연결
     private void setupSwitches() {
 
-        // 하원 요청 알림 - 기본 ON
-        bindSwitch(
-                R.id.switch_my_request_alert,
-                "request_alert",
-                true
-        );
+        setupNotificationSwitches();
+        setupAcceptRequestsSwitch();
 
-        // 인계 진행 알림 - 기본 ON
-        bindSwitch(
-                R.id.switch_my_handover_alert,
-                "handover_alert",
-                true
-        );
+        // 실시간 위치 공유 설정은 백엔드 협의 후 연동
+        SwitchCompat locationSwitch =
+                findViewById(R.id.switch_my_live_location);
 
-        // 채팅 알림 - 기본 ON
-        bindSwitch(
-                R.id.switch_my_chat_alert,
-                "chat_alert",
-                true
-        );
-
-        // 하원 부탁 받기 - 기본 OFF
-        bindSwitch(
-                R.id.switch_my_accept_requests,
-                "accept_requests",
-                false
-        );
-
-        // 실시간 위치 공유 - 기본 ON
-        bindSwitch(
-                R.id.switch_my_live_location,
-                "live_location",
-                true
-        );
+        locationSwitch.setEnabled(false);
+        locationSwitch.setText("연동 예정");
     }
 
-    // 스위치 상태 저장 및 복원
-    private void bindSwitch(
-            int switchId,
-            String preferenceKey,
-            boolean defaultValue
+
+    // 알림 설정 불러오기
+    private void setupNotificationSwitches() {
+
+        setNotificationSwitchesEnabled(false);
+
+        userRepository.getCurrentUserPrivate()
+                .addOnSuccessListener(userPrivate -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    Map<String, Boolean> settings =
+                            new HashMap<>();
+
+                    if (userPrivate.notification_settings != null) {
+                        settings.putAll(
+                                userPrivate.notification_settings
+                        );
+                    }
+
+                    bindNotificationSwitches(settings);
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    Toast.makeText(
+                            this,
+                            "알림 설정을 불러오지 못했습니다.",
+                            Toast.LENGTH_SHORT
+                    ).show();
+                });
+    }
+
+
+    // 알림 스위치 활성화 및 비활성화
+    private void setNotificationSwitchesEnabled(boolean enabled) {
+
+        for (int id : notificationSwitchIds) {
+
+            SwitchCompat settingSwitch = findViewById(id);
+            settingSwitch.setEnabled(enabled);
+        }
+    }
+
+
+    // 불러온 알림 설정을 화면에 반영
+    private void bindNotificationSwitches(
+            Map<String, Boolean> settings
     ) {
 
+        for (int i = 0; i < notificationSwitchIds.length; i++) {
+
+            SwitchCompat settingSwitch =
+                    findViewById(notificationSwitchIds[i]);
+
+            String key = notificationKeys[i];
+
+            Boolean enabled = settings.get(key);
+
+            // 설정값을 불러올 때 저장 이벤트가 실행되지 않도록 처리
+            settingSwitch.setOnCheckedChangeListener(null);
+            settingSwitch.setChecked(enabled == null || enabled);
+
+            settingSwitch.setOnCheckedChangeListener(
+                    (buttonView, isChecked) ->
+                            saveNotificationSetting(
+                                    settings,
+                                    key,
+                                    isChecked
+                            )
+            );
+        }
+
+        setNotificationSwitchesEnabled(true);
+    }
+
+
+    // 변경된 알림 설정 저장
+    private void saveNotificationSetting(
+            Map<String, Boolean> previousSettings,
+            String key,
+            boolean enabled
+    ) {
+
+        Map<String, Boolean> updatedSettings =
+                new HashMap<>(previousSettings);
+
+        updatedSettings.put(key, enabled);
+
+        // 여러 알림 설정이 동시에 저장되는 것을 방지
+        setNotificationSwitchesEnabled(false);
+
+        userRepository.updateNotificationSettings(
+                        userRepository.getCurrentUserId(),
+                        updatedSettings
+                )
+                .addOnSuccessListener(unused -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    bindNotificationSwitches(updatedSettings);
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    // 저장 실패 시 기존 설정 복구
+                    bindNotificationSwitches(previousSettings);
+
+                    Toast.makeText(
+                            this,
+                            "알림 설정 저장에 실패했습니다.",
+                            Toast.LENGTH_SHORT
+                    ).show();
+                });
+    }
+
+
+    // 하원 부탁 받기 설정 조회
+    private void setupAcceptRequestsSwitch() {
+
         SwitchCompat settingSwitch =
-                findViewById(switchId);
+                findViewById(R.id.switch_my_accept_requests);
 
-        // 이전에 저장한 값 불러오기
-        boolean savedValue = preferences.getBoolean(
-                preferenceKey,
-                defaultValue
-        );
+        settingSwitch.setEnabled(false);
+        settingSwitch.setOnCheckedChangeListener(null);
 
-        // 저장된 상태로 스위치 표시
-        settingSwitch.setChecked(savedValue);
+        userRepository.getCurrentUserInfo()
+                .addOnSuccessListener(user -> {
 
-        // 사용자가 스위치를 변경하면 저장
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    bindAcceptRequestsSwitch(
+                            user.accepts_requests
+                    );
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    Toast.makeText(
+                            this,
+                            "하원 부탁 받기 설정을 불러오지 못했습니다.",
+                            Toast.LENGTH_SHORT
+                    ).show();
+                });
+    }
+
+
+    // 하원 부탁 받기 설정 변경 및 저장
+    private void bindAcceptRequestsSwitch(boolean enabled) {
+
+        SwitchCompat settingSwitch =
+                findViewById(R.id.switch_my_accept_requests);
+
+        settingSwitch.setOnCheckedChangeListener(null);
+        settingSwitch.setChecked(enabled);
+        settingSwitch.setEnabled(true);
+
         settingSwitch.setOnCheckedChangeListener(
                 (buttonView, isChecked) -> {
 
-                    preferences.edit()
-                            .putBoolean(
-                                    preferenceKey,
+                    settingSwitch.setEnabled(false);
+
+                    userRepository.updateAcceptsRequests(
+                                    userRepository.getCurrentUserId(),
                                     isChecked
                             )
-                            .apply();
+                            .addOnSuccessListener(unused -> {
+
+                                if (isFinishing() || isDestroyed()) {
+                                    return;
+                                }
+
+                                bindAcceptRequestsSwitch(isChecked);
+                            })
+                            .addOnFailureListener(e -> {
+
+                                if (isFinishing() || isDestroyed()) {
+                                    return;
+                                }
+
+                                bindAcceptRequestsSwitch(enabled);
+
+                                Toast.makeText(
+                                        this,
+                                        "설정 저장에 실패했습니다.",
+                                        Toast.LENGTH_SHORT
+                                ).show();
+                            });
                 }
         );
     }
+
 
     // 개인정보 처리방침 및 이용약관
     private void setupPolicyDialogs() {
