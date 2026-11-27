@@ -208,6 +208,7 @@ public class ChildRepositoryInstrumentedTest {
                 .get(Source.SERVER)).size());
 
         // 7. 승인 후 보호자의 소속 원 연결 및 추가 아이 등록
+        // 테스트
         signIn(parent);
         assertEquals(kgId, readOwnMembership(parent));
         String secondRequestId = ChildRepository.newRequestId();
