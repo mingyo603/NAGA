@@ -1,8 +1,15 @@
 package com.example.naga;
+
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.StyleSpan;
+import android.util.Log;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -11,140 +18,129 @@ import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
-
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
+import com.example.naga.data.chat.ChatRepository;
+import com.example.naga.data.common.model.DailyPickup;
+import com.example.naga.data.common.model.PickupStatus;
+import com.example.naga.data.noti.FirestoreNotificationSender;
+import com.example.naga.data.pickup.PickupRepository;
+import com.example.naga.data.pickup.PickupRequestRepository;
+import com.example.naga.data.user.UserRepository;
 
-import android.text.SpannableString;
-import android.text.Spanned;
-import android.text.style.StyleSpan;
+import com.google.android.gms.tasks.Task;
+import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.ListenerRegistration;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TimeZone;
 
 public class PickupActivity extends AppCompatActivity {
 
-    // 홈의 새 요청 카드에서 받은 요청 탭으로 이동할 때 사용
+    private static final String TAG = "ParentPickup";
+
+    private static final TimeZone KST =
+            TimeZone.getTimeZone("Asia/Seoul");
+
     public static final String EXTRA_OPEN_RECEIVED =
             "extra_open_received";
 
-    // 상단 전환 버튼
     private View tabRequest;
     private View tabReceived;
 
     private TextView textRequest;
     private TextView textReceived;
 
-    // 화면 내용이 들어가는 영역
     private LinearLayout pickupScrollContent;
     private ScrollView scrollPickup;
 
-    // 받은 요청 목록
-    private final List<ReceivedRequest> requestList = new ArrayList<>();
+    private final List<ReceivedRequest> requestList =
+            new ArrayList<>();
 
     private ReceivedRequestAdapter receivedAdapter;
+
     private boolean receivedTabSelected = false;
 
-    // 하원 정보 수정 화면 실행용
     private ActivityResultLauncher<Intent> editInfoLauncher;
 
-    // 수정한 정보를 탭 전환 후에도 유지
-    private String savedDateText = null;
-    private String savedPlaceText = null;
-    private String savedMessageText = null;
 
-    // 실제 날짜·시간 데이터 (밀리초)
-    private long savedDateTimeMillis = -1L;
+    // Firebase Repository
+    private UserRepository userRepository;
+    private PickupRequestRepository requestRepository;
+
+    private ListenerRegistration receivedRegistration;
+
+    private String myUid;
+
+    private boolean started;
+    private boolean responding;
+    private boolean receivedLoading;
+    private boolean receivedFailed;
+
+    private int generation;
+
+    // Firebase에서 조회한 실제 받은 요청
+    private final List<PickupRequestRepository.ReceivedRequest>
+            receivedData = new ArrayList<>();
+
+    // 요청자 이름 캐시
+    private final Map<String, String> requesterNames =
+            new HashMap<>();
+
+    private final Set<String> requestedNames =
+            new HashSet<>();
+
+    private final Handler handler =
+            new Handler(Looper.getMainLooper());
+
+    // 요청 만료 확인
+    private final Runnable expiryChecker = new Runnable() {
+
+        @Override
+        public void run() {
+
+            if (!started) return;
+
+            renderReceivedRequests();
+
+            if (pickupSendController != null) {
+                pickupSendController.refreshExpiry();
+            }
+
+            handler.postDelayed(this, 15000);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+
         super.onCreate(savedInstanceState);
 
-        // 기존에 만든 XML 화면 연결
         setContentView(R.layout.activity_pickup);
 
-// 하원 정보 수정 화면에서 돌아온 결과 받기
-        editInfoLauncher = registerForActivityResult(
-                new ActivityResultContracts.StartActivityForResult(),
-                result -> {
+        initializeRepositories();
 
-                    if (result.getResultCode() != RESULT_OK
-                            || result.getData() == null) {
-                        return;
-                    }
+        setupEditLauncher();
 
-                    Intent data = result.getData();
-
-                    // 날짜 및 시간 변경
-                    if (data.getBooleanExtra(
-                            PickupEditActivity.EXTRA_DATE_TIME_CHANGED,
-                            false
-                    )) {
-
-                        long dateTime = data.getLongExtra(
-                                PickupEditActivity.EXTRA_DATE_TIME,
-                                -1L
-                        );
-
-                        if (dateTime != -1L) {
-
-                            // 선택한 실제 날짜·시간 저장
-                            savedDateTimeMillis = dateTime;
-
-                            SimpleDateFormat formatter =
-                                    new SimpleDateFormat(
-                                            "M월 d일 (E)\na h:mm",
-                                            Locale.KOREAN
-                                    );
-
-                            savedDateText =
-                                    "하원 시간\n"
-                                            + formatter.format(new Date(dateTime));
-                        }
-                    }
-
-                    // 장소 변경
-                    if (data.getBooleanExtra(
-                            PickupEditActivity.EXTRA_ADDRESS_CHANGED,
-                            false
-                    )) {
-
-                        String address = data.getStringExtra(
-                                PickupEditActivity.EXTRA_ADDRESS
-                        );
-
-                        if (address != null) {
-                            savedPlaceText = "하원 장소\n" + address;
-                        }
-                    }
-
-                    // 요청 메시지 변경
-                    if (data.getBooleanExtra(
-                            PickupEditActivity.EXTRA_MESSAGE_CHANGED,
-                            false
-                    )) {
-
-                        String message = data.getStringExtra(
-                                PickupEditActivity.EXTRA_MESSAGE
-                        );
-
-                        if (message != null) {
-                            savedMessageText =
-                                    "요청 메세지 (선택)\n" + message;
-                        }
-                    }
-
-                    // 수정된 정보를 요청하기 카드에 다시 표시
-                    showRequestScreen();
-                }
+        pickupSendController = new PickupSendController(
+                this,
+                userRepository,
+                requestRepository,
+                editInfoLauncher
         );
 
-
-        // 화면 요소 연결
         tabRequest = findViewById(R.id.tab_pickup_request);
         tabReceived = findViewById(R.id.tab_pickup_received);
 
@@ -156,102 +152,34 @@ public class PickupActivity extends AppCompatActivity {
 
         scrollPickup = findViewById(R.id.scroll_pickup);
 
-        // 테스트 데이터 준비
-        prepareTestData();
-
-        // 받은 요청 카드 Adapter 생성
-
+        // 실제 수락·거절 처리 연결
         receivedAdapter = new ReceivedRequestAdapter(
                 requestList,
-                request -> {
-
-                    boolean accepted =
-                            ReceivedRequestStore.acceptRequest(
-                                    request.id
-                            );
-
-
-                    if (accepted) {
-
-                        // 수락 후 받은 요청 목록 갱신
-                        prepareTestData();
-
-                        receivedAdapter.notifyDataSetChanged();
-
-                        // 받은 요청이 없는 경우 안내 문구 갱신
-                        updateReceivedEmptyState();
-
-                        // 새 요청 표시 점도 갱신
-                        updateTabDesign(true);
-
-
-                        Toast.makeText(
-                                this,
-                                "테스트: 하원 요청을 수락했습니다.",
-                                Toast.LENGTH_SHORT
-                        ).show();
-
-                        // 이미 생성된 채팅방의 ID 사용
-                        String roomId = request.chatRoomId;
-
-                        // 채팅방이 정상적으로 생성되었다면 바로 이동
-                        if (roomId != null) {
-
-                            Intent chatIntent = new Intent(
-                                    PickupActivity.this,
-                                    ChatRoomActivity.class
-                            );
-
-                            chatIntent.putExtra(
-                                    ChatRoomActivity.EXTRA_ROOM_ID,
-                                    roomId
-                            );
-
-                            startActivity(chatIntent);
-
-                        } else {
-
-                            Toast.makeText(
-                                    this,
-                                    "채팅방을 열지 못했습니다.",
-                                    Toast.LENGTH_SHORT
-                            ).show();
-                        }
-
-                    } else {
-
-
-                        // 이미 다른 요청을 수락했거나 수락할 수 없는 경우
-                        Toast.makeText(
-                                this,
-                                "테스트: 이미 같은 날 다른 대리 하원을 맡았거나 수락할 수 없는 요청입니다.",
-                                Toast.LENGTH_SHORT
-                        ).show();
-                    }
-
-                }
+                request -> showResponseDialog(request, true),
+                request -> showResponseDialog(request, false)
         );
 
+        tabRequest.setOnClickListener(
+                v -> showRequestScreen()
+        );
 
-        // 요청하기 버튼 클릭
-        tabRequest.setOnClickListener(v -> showRequestScreen());
+        tabReceived.setOnClickListener(
+                v -> showReceivedScreen()
+        );
 
-        // 받은 요청 버튼 클릭
-        tabReceived.setOnClickListener(v -> showReceivedScreen());
-
-        // 가운데 하단 + 버튼 클릭
         findViewById(R.id.btn_tab_plus)
-                .setOnClickListener(v -> showRequestScreen());
+                .setOnClickListener(
+                        v -> showRequestScreen()
+                );
 
-        // 하단 하원 요청 탭 클릭
         findViewById(R.id.tab_request)
-                .setOnClickListener(v -> showRequestScreen());
+                .setOnClickListener(
+                        v -> showRequestScreen()
+                );
 
-        // 뒤로가기 버튼
         findViewById(R.id.btn_pickup_back)
                 .setOnClickListener(v -> finish());
 
-        // 하단 TabBar의 하원 요청 글자 선택 색상
         TextView bottomRequestText =
                 findViewById(R.id.text_tab_request);
 
@@ -259,19 +187,21 @@ public class PickupActivity extends AppCompatActivity {
                 Color.parseColor("#FFAD00")
         );
 
-        // 홈의 새 요청 카드에서 들어왔다면 받은 요청 탭 표시
-        boolean openReceived = getIntent().getBooleanExtra(
-                EXTRA_OPEN_RECEIVED,
-                false
-        );
+        boolean openReceived =
+                getIntent().getBooleanExtra(
+                        EXTRA_OPEN_RECEIVED,
+                        false
+                );
 
         if (openReceived) {
+
             showReceivedScreen();
+
         } else {
+
             showRequestScreen();
         }
 
-        // 공통 TabBar 연결
         BottomTabNavigator.setup(
                 this,
                 BottomTabNavigator.PICKUP,
@@ -279,208 +209,958 @@ public class PickupActivity extends AppCompatActivity {
         );
     }
 
+    private void initializeRepositories() {
 
-    // 1. 요청하기 화면 표시
+        FirebaseFirestore db =
+                FirebaseFirestore.getInstance();
+
+        FirestoreNotificationSender notificationSender =
+                new FirestoreNotificationSender(db);
+
+        ChatRepository chatRepository =
+                new ChatRepository(
+                        db,
+                        notificationSender
+                );
+
+        userRepository = new UserRepository();
+
+        requestRepository =
+                new PickupRequestRepository(
+                        db,
+                        notificationSender,
+                        chatRepository,
+                        null
+                );
+    }
+
+    // ─────────────────────────────────
+    // 화면 생명주기
+    // ─────────────────────────────────
+
+    @Override
+    protected void onStart() {
+
+        super.onStart();
+
+        started = true;
+
+        if (pickupSendController != null) {
+
+            pickupSendController.start();
+        }
+
+        startReceivedListener();
+
+        handler.removeCallbacks(expiryChecker);
+
+        handler.postDelayed(
+                expiryChecker,
+                15000
+        );
+    }
+
+    @Override
+    protected void onStop() {
+
+        started = false;
+
+        generation++;
+
+        if (pickupSendController != null) {
+
+            pickupSendController.stop();
+        }
+
+        stopReceivedListener();
+
+        handler.removeCallbacks(expiryChecker);
+
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+
+        stopReceivedListener();
+
+        handler.removeCallbacksAndMessages(null);
+
+        super.onDestroy();
+    }
+
+    private boolean isActive(int token) {
+
+        return started
+                && token == generation
+                && myUid != null
+                && myUid.equals(
+                userRepository.getCurrentUserId()
+        )
+                && !isFinishing()
+                && !isDestroyed();
+    }
+
+    // ─────────────────────────────────
+    // 받은 하원 요청 실시간 조회
+    // ─────────────────────────────────
+
+    private void startReceivedListener() {
+
+        stopReceivedListener();
+
+        final int token = ++generation;
+
+        myUid = userRepository.getCurrentUserId();
+
+        receivedData.clear();
+
+        requesterNames.clear();
+        requestedNames.clear();
+
+        receivedLoading = myUid != null;
+        receivedFailed = false;
+
+        renderReceivedRequests();
+
+        if (myUid == null) {
+
+            return;
+        }
+
+        receivedRegistration =
+                requestRepository.listenReceivedRequests(
+                        myUid,
+                        new PickupRepository.Listener<
+                                List<PickupRequestRepository.ReceivedRequest>>() {
+
+                            @Override
+                            public void onChanged(
+                                    List<PickupRequestRepository.ReceivedRequest>
+                                            requests
+                            ) {
+
+                                if (!isActive(token)) return;
+
+                                receivedLoading = false;
+                                receivedFailed = false;
+
+                                receivedData.clear();
+
+                                if (requests != null) {
+
+                                    receivedData.addAll(requests);
+                                }
+
+                                loadRequesterNames(token);
+
+                                renderReceivedRequests();
+                            }
+
+                            @Override
+                            public void onError(Exception e) {
+
+                                if (!isActive(token)) return;
+
+                                receivedLoading = false;
+                                receivedFailed = true;
+
+                                receivedData.clear();
+
+                                Log.e(
+                                        TAG,
+                                        "받은 하원 요청 조회 실패",
+                                        e
+                                );
+
+                                renderReceivedRequests();
+                            }
+                        }
+                );
+    }
+
+    private void stopReceivedListener() {
+
+        if (receivedRegistration != null) {
+
+            receivedRegistration.remove();
+
+            receivedRegistration = null;
+        }
+    }
+
+    // 수락하거나 거절할 수 있는 유효한 요청인지 확인
+    private boolean isPending(
+            PickupRequestRepository.ReceivedRequest request
+    ) {
+
+        if (request == null
+                || request.pickup == null
+                || request.target == null
+                || myUid == null) {
+
+            return false;
+        }
+
+        DailyPickup pickup = request.pickup;
+
+        return pickup.pickup_id != null
+
+                && myUid.equals(
+                request.target.user_id
+        )
+
+                && pickup.status ==
+                PickupStatus.WAITING
+
+                && pickup.request_status != null
+
+                && pickup.request_status ==
+                PickupStatus.REQUEST_PENDING
+
+                && request.target.response ==
+                PickupStatus.RESPONSE_WAITING
+
+                && pickup.pickup_date != null
+
+                && pickup.pickup_date.compareTo(
+                PickupRepository.today()
+        ) >= 0
+
+                && pickup.pickup_date.compareTo(
+                PickupRequestRepository.lastRequestableDate()
+        ) <= 0
+
+                && pickup.requested_at != null
+
+                && !PickupRequestRepository
+                .isRequestTimedOut(pickup);
+    }
+
+    // 요청자 UID
+    private String getRequesterUid(DailyPickup pickup) {
+
+        if (pickup.requested_by != null
+                && !pickup.requested_by.isEmpty()) {
+
+            return pickup.requested_by;
+        }
+
+        return pickup.guardian_id;
+    }
+
+    // 요청자 실제 이름 조회
+    private void loadRequesterNames(int token) {
+
+        for (PickupRequestRepository.ReceivedRequest request
+                : receivedData) {
+
+            if (!isPending(request)) continue;
+
+            String uid =
+                    getRequesterUid(request.pickup);
+
+            if (uid == null
+                    || uid.isEmpty()
+                    || !requestedNames.add(uid)) {
+
+                continue;
+            }
+
+            userRepository.getUser(uid)
+                    .addOnSuccessListener(user -> {
+
+                        if (!isActive(token)) return;
+
+                        if (user != null
+                                && user.name != null
+                                && !user.name.trim().isEmpty()) {
+
+                            requesterNames.put(
+                                    uid,
+                                    user.name
+                            );
+                        }
+
+                        renderReceivedRequests();
+                    })
+                    .addOnFailureListener(e -> {
+
+                        if (!isActive(token)) return;
+
+                        Log.w(
+                                TAG,
+                                "요청자 이름 조회 실패",
+                                e
+                        );
+                    });
+        }
+    }
+
+    private String getRequesterName(DailyPickup pickup) {
+
+        String uid = getRequesterUid(pickup);
+
+        String name = requesterNames.get(uid);
+
+        return name == null
+                ? "보호자"
+                : name;
+    }
+
+    // ─────────────────────────────────
+    // 실제 요청 데이터 화면 표시
+    // ─────────────────────────────────
+
+    private void renderReceivedRequests() {
+
+        if (receivedAdapter == null) return;
+
+        requestList.clear();
+
+        for (PickupRequestRepository.ReceivedRequest request
+                : receivedData) {
+
+            if (!isPending(request)) continue;
+
+            requestList.add(
+                    convertReceivedRequest(request)
+            );
+        }
+
+        requestList.sort((a, b) -> {
+
+            int dateCompare =
+                    a.pickupDateKey.compareTo(
+                            b.pickupDateKey
+                    );
+
+            if (dateCompare != 0) {
+
+                return dateCompare;
+            }
+
+            return Long.compare(
+                    a.pickupTimeMillis,
+                    b.pickupTimeMillis
+            );
+        });
+
+        receivedAdapter.setResponding(responding);
+
+        receivedAdapter.notifyDataSetChanged();
+
+        updateReceivedEmptyState();
+
+        updateTabDesign(receivedTabSelected);
+    }
+
+    // Firebase 모델을 기존 화면용 모델로 변환
+    private ReceivedRequest convertReceivedRequest(
+            PickupRequestRepository.ReceivedRequest source
+    ) {
+
+        DailyPickup pickup = source.pickup;
+
+        String guardianName =
+                getRequesterName(pickup);
+
+        String guardianInitial =
+                guardianName.substring(0, 1);
+
+        // 다른 아이 이름은 현재 보안 규칙상 조회 불가
+        String childName = "하원 대상 아동";
+
+        String dateTime;
+
+        if (pickup.scheduled_time != null) {
+
+            dateTime = formatDate(
+                    "M월 d일 (E) a h:mm",
+                    pickup.scheduled_time.toDate()
+            );
+
+        } else {
+
+            dateTime =
+                    pickup.pickup_date + " 시간 미정";
+        }
+
+        String location =
+                pickup.dest_label == null
+                        || pickup.dest_label.trim().isEmpty()
+
+                        ? "요청 보호자 집"
+                        : pickup.dest_label;
+
+        String message =
+                pickup.request_message == null
+                        || pickup.request_message.trim().isEmpty()
+
+                        ? "별도의 요청 메시지가 없습니다."
+                        : pickup.request_message;
+
+        String distance = source.target.distance_m >= 0
+
+                ? "직선거리 약 "
+                  + source.target.distance_m
+                  + "m"
+
+                : "거리 정보 없음";
+
+        String expiry = getExpiryText(pickup);
+
+        ReceivedRequest result = new ReceivedRequest(
+
+                pickup.pickup_id,
+
+                guardianName,
+                guardianInitial,
+
+                childName,
+                "아",
+
+                dateTime,
+                location,
+                message,
+
+                distance,
+                expiry,
+
+                true
+        );
+
+        result.requesterUid =
+                getRequesterUid(pickup);
+
+        result.childId = pickup.child_id;
+
+        result.targetUid =
+                source.target.user_id;
+
+        result.guardianUid =
+                pickup.guardian_id;
+
+        result.originalGuardianUid =
+                pickup.original_guardian_id;
+
+        result.pickupDateKey =
+                pickup.pickup_date;
+
+        result.pickupTimeMillis =
+                pickup.scheduled_time == null
+
+                        ? Long.MAX_VALUE
+
+                        : pickup.scheduled_time
+                        .toDate().getTime();
+
+        result.pickupStatus = pickup.status;
+
+        result.requestStatus =
+                pickup.request_status;
+
+        result.targetResponse =
+                source.target.response;
+
+        return result;
+    }
+
+    private String getExpiryText(DailyPickup pickup) {
+
+        if (pickup.requested_at == null) {
+
+            return "만료 시간 미정";
+        }
+
+        long expiryMillis =
+                pickup.requested_at.toDate().getTime()
+
+                        + PickupRequestRepository
+                        .REQUEST_EXPIRE_MINUTES
+                        * 60L * 1000L;
+
+        return formatDate(
+                "M/d a h:mm",
+                new Date(expiryMillis)
+        ) + " 만료";
+    }
+
+    private String formatDate(
+            String pattern,
+            Date date
+    ) {
+
+        SimpleDateFormat formatter =
+                new SimpleDateFormat(
+                        pattern,
+                        Locale.KOREAN
+                );
+
+        formatter.setTimeZone(KST);
+
+        return formatter.format(date);
+    }
+
+    // ─────────────────────────────────
+    // 하원 요청 수락 및 거절
+    // ─────────────────────────────────
+
+    private PickupRequestRepository.ReceivedRequest
+    findPendingRequest(String pickupId) {
+
+        for (PickupRequestRepository.ReceivedRequest request
+                : receivedData) {
+
+            if (isPending(request)
+
+                    && pickupId.equals(
+                    request.pickup.pickup_id
+            )) {
+
+                return request;
+            }
+        }
+
+        return null;
+    }
+
+    private void showResponseDialog(
+            ReceivedRequest request,
+            boolean accept
+    ) {
+
+        if (!started || responding) return;
+
+        PickupRequestRepository.ReceivedRequest source =
+                findPendingRequest(request.id);
+
+        if (source == null) {
+
+            toast("이미 마감되거나 만료된 요청입니다.");
+
+            renderReceivedRequests();
+
+            return;
+        }
+
+        final String dialogUid = myUid;
+
+        new AlertDialog.Builder(this)
+
+                .setTitle(
+                        accept
+                                ? "하원 요청 수락"
+                                : "하원 요청 거절"
+                )
+
+                .setMessage(
+                        request.guardianName
+                                + "님의 하원 요청을 "
+
+                                + (accept
+                                ? "수락하시겠습니까?"
+                                : "거절하시겠습니까?")
+
+                                + "\n\n하원 예정: "
+                                + request.pickupDateTime
+                )
+
+                .setNegativeButton("닫기", null)
+
+                .setPositiveButton(
+                        accept ? "수락" : "거절",
+
+                        (dialog, which) -> {
+
+                            if (!Objects.equals(
+                                    dialogUid,
+                                    myUid
+                            )) {
+
+                                return;
+                            }
+
+                            respondToRequest(
+                                    source,
+                                    accept
+                            );
+                        }
+                )
+
+                .show();
+    }
+
+    private void respondToRequest(
+            PickupRequestRepository.ReceivedRequest original,
+            boolean accept
+    ) {
+
+        if (!started
+                || responding
+                || myUid == null
+                || !myUid.equals(
+                userRepository.getCurrentUserId()
+        )) {
+
+            return;
+        }
+
+        String pickupId =
+                original.pickup.pickup_id;
+
+        PickupRequestRepository.ReceivedRequest latest =
+                findPendingRequest(pickupId);
+
+        // 다이얼로그를 띄운 동안 요청 상태가
+        // 바뀌었는지 다시 확인
+        if (latest == null
+                || !Objects.equals(
+                original.pickup.requested_at,
+                latest.pickup.requested_at
+        )) {
+
+            toast("요청이 변경되거나 마감되었습니다.");
+
+            renderReceivedRequests();
+
+            return;
+        }
+
+        final String responseUid = myUid;
+
+        responding = true;
+
+        renderReceivedRequests();
+
+        Task<Void> task = accept
+
+                ? requestRepository.acceptRequest(
+                pickupId,
+                responseUid
+        )
+
+                : requestRepository.rejectRequest(
+                pickupId,
+                responseUid
+        );
+
+        task.addOnSuccessListener(unused -> {
+
+            responding = false;
+
+            if (!started
+                    || isFinishing()
+                    || isDestroyed()
+                    || !responseUid.equals(
+                    userRepository.getCurrentUserId()
+            )) {
+
+                return;
+            }
+
+            toast(
+                    accept
+
+                            ? "하원 요청을 수락했습니다."
+
+                            : "하원 요청을 거절했습니다."
+            );
+
+            // 실제 Firestore 상태 다시 조회
+            startReceivedListener();
+
+            // 수락 시 백엔드에서 채팅방 생성
+            // 채팅 화면 연동 이후 자동 이동 기능 연결
+
+        }).addOnFailureListener(e -> {
+
+            responding = false;
+
+            if (!started
+                    || isFinishing()
+                    || isDestroyed()
+                    || !responseUid.equals(
+                    userRepository.getCurrentUserId()
+            )) {
+
+                return;
+            }
+
+            Log.e(
+                    TAG,
+                    "하원 요청 응답 실패",
+                    e
+            );
+
+            toast(
+                    "요청 처리 실패: "
+                            + e.getMessage()
+            );
+
+            startReceivedListener();
+        });
+    }
+
+    private void toast(String message) {
+
+        if (!isFinishing() && !isDestroyed()) {
+
+            Toast.makeText(
+                    this,
+                    message,
+                    Toast.LENGTH_LONG
+            ).show();
+        }
+    }
+
+    // ─────────────────────────────────
+    // 기존 하원 정보 수정 기능
+    // ─────────────────────────────────
+
+    private void setupEditLauncher() {
+
+        editInfoLauncher = registerForActivityResult(
+
+                new ActivityResultContracts
+                        .StartActivityForResult(),
+
+                result -> {
+
+                    if (result.getResultCode() != RESULT_OK
+                            || result.getData() == null) {
+
+                        return;
+                    }
+
+                    if (pickupSendController != null) {
+
+                        pickupSendController.applyEdit(
+                                result.getData()
+                        );
+                    }
+                }
+        );
+    }
+
+    // ─────────────────────────────────
+    // 요청하기 화면
+    // 다음 단계에서 백엔드 연동 예정
+    // ─────────────────────────────────
+
     private void showRequestScreen() {
+
+        if (pickupSendController != null) {
+
+            pickupSendController.detach();
+        }
 
         pickupScrollContent.removeAllViews();
 
         getLayoutInflater().inflate(
+
                 R.layout.activity_pickup_request,
+
+                pickupScrollContent,
+
+                true
+        );
+
+        if (pickupSendController != null) {
+
+            pickupSendController.attach(
+                    pickupScrollContent
+            );
+        }
+
+        updateTabDesign(false);
+
+        resetScrollPosition();
+    }
+
+    // ─────────────────────────────────
+    // 받은 요청 화면 표시
+    // ─────────────────────────────────
+
+    private void showReceivedScreen() {
+
+        if (pickupSendController != null) {
+
+            pickupSendController.detach();
+        }
+
+        pickupScrollContent.removeAllViews();
+
+        getLayoutInflater().inflate(
+                R.layout.activity_pickup_received,
                 pickupScrollContent,
                 true
         );
 
-        // 요청할 하원 정보 카드의 기존 TextView 연결
-        TextView dateView = findViewById(R.id.tvPickupDate);
-        TextView placeView = findViewById(R.id.tvPickupPlace);
-        TextView messageView = findViewById(R.id.tvRequestMessage);
+        RecyclerView recyclerView =
+                findViewById(
+                        R.id.recycler_received_requests
+                );
 
-        // 이전에 수정한 정보가 있다면 다시 표시
-        if (savedDateText != null) {
-            dateView.setText(savedDateText);
-        }
+        recyclerView.setLayoutManager(
+                new LinearLayoutManager(this)
+        );
 
-        if (savedPlaceText != null) {
-            placeView.setText(savedPlaceText);
-        }
+        recyclerView.setNestedScrollingEnabled(false);
 
-        if (savedMessageText != null) {
-            messageView.setText(savedMessageText);
-        }
+        recyclerView.setAdapter(receivedAdapter);
 
-        // 제목(첫 번째 줄)에만 볼드체 적용
-        makeFirstLineBold(dateView);
-        makeFirstLineBold(placeView);
-        makeFirstLineBold(messageView);
+        updateReceivedEmptyState();
 
-        // 수정 버튼 클릭
-        findViewById(R.id.btn_edit_pickup_info)
-                .setOnClickListener(v -> {
+        updateTabDesign(true);
 
-                    Intent intent = new Intent(
-                            this,
-                            PickupEditActivity.class
-                    );
-
-                    // 현재 카드에 표시된 장소 정보
-                    String placeText =
-                            placeView.getText().toString();
-
-                    int placeLineBreak = placeText.indexOf('\n');
-
-                    String currentAddress =
-                            placeLineBreak >= 0
-                                    ? placeText.substring(placeLineBreak + 1)
-                                    : placeText;
-
-                    // 현재 카드에 표시된 메시지
-                    String messageText =
-                            messageView.getText().toString();
-
-                    int messageLineBreak =
-                            messageText.indexOf('\n');
-
-                    String currentMessage =
-                            messageLineBreak >= 0
-                                    ? messageText.substring(messageLineBreak + 1)
-                                    : "";
-
-                    // 현재 XML에 표시된 주소를 임시 테스트 항목으로 전달
-                    // 실제 DB 연결 후 저장된 주소 목록으로 교체 예정
-                    ArrayList<String> testAddresses = new ArrayList<>();
-
-                    if (!currentAddress.isEmpty()) {
-                        testAddresses.add(currentAddress);
-                    }
-
-                    intent.putStringArrayListExtra(
-                            PickupEditActivity.EXTRA_SAVED_ADDRESSES,
-                            testAddresses
-                    );
-
-                    intent.putExtra(
-                            PickupEditActivity.EXTRA_CURRENT_ADDRESS,
-                            currentAddress
-                    );
-
-                    intent.putExtra(
-                            PickupEditActivity.EXTRA_REQUEST_MESSAGE,
-                            currentMessage
-                    );
-
-                    // 이전에 선택한 날짜·시간을 수정 화면으로 전달
-                    if (savedDateTimeMillis != -1L) {
-                        intent.putExtra(
-                                PickupEditActivity.EXTRA_CURRENT_DATE_TIME,
-                                savedDateTimeMillis
-                        );
-                    }
-
-                    // 수정 화면 실행
-                    editInfoLauncher.launch(intent);
-                });
-
-        // 근처 가능한 보호자 카드 표시
-        showNearbyGuardianCards();
-        updateTabDesign(false);
         resetScrollPosition();
     }
 
+    private void updateReceivedEmptyState() {
 
-    // 근처 가능한 보호자 카드 표시 (임시 테스트 데이터)
-    private void showNearbyGuardianCards() {
+        TextView emptyView =
+                findViewById(R.id.text_received_empty);
 
-        LinearLayout container =
-                findViewById(R.id.container_nearby_guardians);
+        if (emptyView == null) return;
 
-        container.removeAllViews();
+        if (!requestList.isEmpty()) {
 
-        // 백엔드 연결 전 사용할 임시 데이터
-        String[] guardianNames = {"이지은", "박소연"};
-        int[] guardianDistances = {350, 520};
+            emptyView.setVisibility(View.GONE);
 
-        // 가능한 보호자가 없는 경우
-        if (guardianNames.length == 0) {
-
-            TextView emptyText = new TextView(this);
-            emptyText.setText("현재 요청 가능한 보호자가 없습니다.");
-            emptyText.setTextSize(13);
-            emptyText.setTextColor(Color.parseColor("#888888"));
-            emptyText.setPadding(12, 20, 12, 20);
-
-            container.addView(emptyText);
             return;
         }
 
-        // 보호자 수만큼 카드 생성
-        for (int i = 0; i < guardianNames.length; i++) {
+        emptyView.setVisibility(View.VISIBLE);
 
-            String guardianName = guardianNames[i];
-            int distance = guardianDistances[i];
+        if (userRepository.getCurrentUserId() == null) {
 
-            // item_guardian.xml을 카드 한 개로 생성
-            View guardianCard = getLayoutInflater().inflate(
-                    R.layout.item_guardian,
-                    container,
-                    false
+            emptyView.setText(
+                    "로그인 정보를 확인해주세요."
             );
 
-            TextView initialView =
-                    guardianCard.findViewById(
-                            R.id.text_guardian_initial
-                    );
+        } else if (receivedLoading) {
 
-            TextView nameView =
-                    guardianCard.findViewById(
-                            R.id.text_guardian_name
-                    );
-
-            TextView distanceView =
-                    guardianCard.findViewById(
-                            R.id.text_guardian_distance
-                    );
-
-            // 보호자 정보 입력
-            initialView.setText(
-                    guardianName.substring(0, 1)
+            emptyView.setText(
+                    "받은 하원 요청을 불러오는 중입니다."
             );
 
-            nameView.setText(guardianName);
+        } else if (receivedFailed) {
 
-            distanceView.setText(
-                    "직선거리 약 " + distance + "m"
+            emptyView.setText(
+                    "하원 요청 조회에 실패했습니다."
             );
 
-            // 요청 보내기 버튼
-            guardianCard.findViewById(
-                    R.id.btnGuardianRequest
-            ).setOnClickListener(v -> {
+        } else {
 
-                Toast.makeText(
-                        this,
-                        "테스트용 카드입니다. 실제 요청은 전송되지 않습니다.",
-                        Toast.LENGTH_SHORT
-                ).show();
-            });
-
-            // 생성한 카드를 목록에 추가
-            container.addView(guardianCard);
+            emptyView.setText(
+                    "현재 받은 하원 요청이 없습니다."
+            );
         }
     }
 
-    // TextView의 첫 번째 줄만 볼드체 적용
-    private void makeFirstLineBold(TextView textView) {
+    // ─────────────────────────────────
+    // 탭 및 공통 UI
+    // ─────────────────────────────────
 
-        String text = textView.getText().toString();
+    private void updateTabDesign(
+            boolean receivedSelected
+    ) {
 
-        int lineEnd = text.indexOf('\n');
+        receivedTabSelected =
+                receivedSelected;
+
+        if (receivedSelected) {
+
+            tabReceived.setBackgroundResource(
+                    R.drawable.bg_pickup_tab_selected
+            );
+
+            tabRequest.setBackground(null);
+
+            textReceived.setTextColor(
+                    Color.parseColor("#252525")
+            );
+
+            textReceived.setTypeface(
+                    null,
+                    Typeface.BOLD
+            );
+
+            textRequest.setTextColor(
+                    Color.parseColor("#858585")
+            );
+
+            textRequest.setTypeface(
+                    null,
+                    Typeface.NORMAL
+            );
+
+        } else {
+
+            tabRequest.setBackgroundResource(
+                    R.drawable.bg_pickup_tab_selected
+            );
+
+            tabReceived.setBackground(null);
+
+            textRequest.setTextColor(
+                    Color.parseColor("#252525")
+            );
+
+            textRequest.setTypeface(
+                    null,
+                    Typeface.BOLD
+            );
+
+            textReceived.setTextColor(
+                    Color.parseColor("#858585")
+            );
+
+            textReceived.setTypeface(
+                    null,
+                    Typeface.NORMAL
+            );
+        }
+
+        View notificationDot =
+                findViewById(
+                        R.id.dot_pickup_received
+                );
+
+        notificationDot.setVisibility(
+                requestList.isEmpty()
+
+                        ? View.GONE
+
+                        : View.VISIBLE
+        );
+    }
+
+    private void resetScrollPosition() {
+
+        scrollPickup.post(
+                () -> scrollPickup.scrollTo(0, 0)
+        );
+    }
+
+    private void makeFirstLineBold(
+            TextView textView
+    ) {
+
+        String text =
+                textView.getText().toString();
+
+        int lineEnd =
+                text.indexOf('\n');
 
         if (lineEnd == -1) {
+
             lineEnd = text.length();
         }
 
-        SpannableString spannable = new SpannableString(text);
+        SpannableString spannable =
+                new SpannableString(text);
 
         spannable.setSpan(
                 new StyleSpan(Typeface.BOLD),
@@ -492,138 +1172,5 @@ public class PickupActivity extends AppCompatActivity {
         textView.setText(spannable);
     }
 
-    // 받은 요청이 없을 때 안내 문구 표시
-    private void updateReceivedEmptyState() {
-
-        View emptyView = findViewById(R.id.text_received_empty);
-
-        if (emptyView == null) {
-            return;
-        }
-
-        if (requestList.isEmpty()) {
-            emptyView.setVisibility(View.VISIBLE);
-        } else {
-            emptyView.setVisibility(View.GONE);
-        }
-    }
-
-    // 2. 받은 요청 화면 표시
-    private void showReceivedScreen() {
-
-        pickupScrollContent.removeAllViews();
-
-        getLayoutInflater().inflate(
-                R.layout.activity_pickup_received,
-                pickupScrollContent,
-                true
-        );
-
-        // 받은 요청 RecyclerView 연결
-        RecyclerView recyclerView =
-                findViewById(R.id.recycler_received_requests);
-
-        recyclerView.setLayoutManager(
-                new LinearLayoutManager(this)
-        );
-
-        recyclerView.setNestedScrollingEnabled(false);
-        recyclerView.setAdapter(receivedAdapter);
-
-        // 받은 요청이 없는지 확인
-        updateReceivedEmptyState();
-
-        updateTabDesign(true);
-        resetScrollPosition();
-    }
-
-    // 3. 선택한 탭의 색상 변경
-    private void updateTabDesign(boolean receivedSelected) {
-        receivedTabSelected = receivedSelected;
-
-        if (receivedSelected) {
-
-            // 받은 요청 선택
-            tabReceived.setBackgroundResource(
-                    R.drawable.bg_pickup_tab_selected
-            );
-
-            tabRequest.setBackground(null);
-
-            textReceived.setTextColor(Color.parseColor("#252525"));
-            textReceived.setTypeface(null, Typeface.BOLD);
-
-            textRequest.setTextColor(Color.parseColor("#858585"));
-            textRequest.setTypeface(null, Typeface.NORMAL);
-
-        } else {
-
-            // 요청하기 선택
-            tabRequest.setBackgroundResource(
-                    R.drawable.bg_pickup_tab_selected
-            );
-
-            tabReceived.setBackground(null);
-
-            textRequest.setTextColor(Color.parseColor("#252525"));
-            textRequest.setTypeface(null, Typeface.BOLD);
-
-            textReceived.setTextColor(Color.parseColor("#858585"));
-            textReceived.setTypeface(null, Typeface.NORMAL);
-        }
-
-        // 받은 새 요청이 있으면 빨간 점 표시
-        boolean hasNewRequest = false;
-
-        for (ReceivedRequest request : requestList) {
-            if (request.isNew) {
-                hasNewRequest = true;
-                break;
-            }
-        }
-
-        View notificationDot =
-                findViewById(R.id.dot_pickup_received);
-
-        notificationDot.setVisibility(
-                hasNewRequest ? View.VISIBLE : View.GONE
-        );
-    }
-
-    // 4. 탭을 전환하면 스크롤 맨 위로 이동
-    private void resetScrollPosition() {
-        scrollPickup.post(() -> scrollPickup.scrollTo(0, 0));
-    }
-
-
-    // 다른 화면에서 돌아왔을 때 받은 요청 목록 갱신
-    @Override
-    protected void onResume() {
-        super.onResume();
-
-        if (receivedAdapter == null) {
-            return;
-        }
-
-        // 최신 로컬 요청 상태 반영
-        prepareTestData();
-        receivedAdapter.notifyDataSetChanged();
-
-        // 빈 목록 안내 및 새 요청 표시 점 갱신
-        updateReceivedEmptyState();
-        updateTabDesign(receivedTabSelected);
-    }
-
-
-    // 5. 공통 임시 요청 목록 가져오기
-    private void prepareTestData() {
-
-        requestList.clear();
-
-        requestList.addAll(
-                ReceivedRequestStore.getPendingRequests()
-        );
-    }
-
+    private PickupSendController pickupSendController;
 }
-
