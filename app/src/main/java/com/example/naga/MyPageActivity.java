@@ -1,17 +1,28 @@
 package com.example.naga;
 
 import android.content.SharedPreferences;
+import android.content.Intent;
 import android.os.Bundle;
 import android.text.InputFilter;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.widget.LinearLayout;
+import java.util.ArrayList;
+import java.util.Map;
+import android.view.View;
 
 import androidx.activity.EdgeToEdge;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.SwitchCompat;
+import com.example.naga.ui.auth.AddressSearchActivity;
+import com.google.firebase.firestore.GeoPoint;
 import com.example.naga.data.user.UserRepository;
+import com.example.naga.data.common.model.UserPrivate;
+import com.google.android.gms.tasks.Task;
 
 public class MyPageActivity extends AppCompatActivity {
 
@@ -19,9 +30,151 @@ public class MyPageActivity extends AppCompatActivity {
     private SharedPreferences preferences;
     private UserRepository userRepository;
 
+    // 현재 수정 중인 주소 ID
+    private String editingAddressId;
+
+    // 주소 수정용 검색 결과 처리
+    private final ActivityResultLauncher<Intent> editAddressLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.StartActivityForResult(),
+                    result -> {
+
+                        String addressId = editingAddressId;
+                        editingAddressId = null;
+
+                        if (result.getResultCode() != RESULT_OK
+                                || result.getData() == null
+                                || addressId == null) {
+                            return;
+                        }
+
+                        Intent data = result.getData();
+
+                        String roadAddress =
+                                data.getStringExtra("address");
+
+                        double latitude =
+                                data.getDoubleExtra("latitude", Double.NaN);
+
+                        double longitude =
+                                data.getDoubleExtra("longitude", Double.NaN);
+
+                        if (roadAddress == null
+                                || roadAddress.trim().isEmpty()
+                                || !Double.isFinite(latitude)
+                                || !Double.isFinite(longitude)
+                                || latitude < -90 || latitude > 90
+                                || longitude < -180 || longitude > 180) {
+
+                            Toast.makeText(
+                                    this,
+                                    "주소 정보를 가져오지 못했습니다.",
+                                    Toast.LENGTH_SHORT
+                            ).show();
+
+                            return;
+                        }
+
+                        GeoPoint geo =
+                                new GeoPoint(latitude, longitude);
+
+                        userRepository.getCurrentUserPrivate()
+                                .addOnSuccessListener(userPrivate -> {
+
+                                    if (isFinishing() || isDestroyed()) {
+                                        return;
+                                    }
+
+                                    UserPrivate.Address address =
+                                            userPrivate.addresses == null
+                                                    ? null
+                                                    : userPrivate.addresses.get(addressId);
+
+                                    if (address == null) {
+
+                                        Toast.makeText(
+                                                this,
+                                                "수정할 주소가 없습니다.",
+                                                Toast.LENGTH_SHORT
+                                        ).show();
+
+                                        setupHomeAddressEdit();
+                                        return;
+                                    }
+
+                                    showEditAddressDialog(
+                                            addressId,
+                                            address,
+                                            roadAddress,
+                                            geo
+                                    );
+                                })
+                                .addOnFailureListener(e -> {
+
+                                    if (isFinishing() || isDestroyed()) {
+                                        return;
+                                    }
+
+                                    Toast.makeText(
+                                            this,
+                                            "주소 조회에 실패했습니다.",
+                                            Toast.LENGTH_SHORT
+                                    ).show();
+                                });
+                    }
+            );
+
+    private final ActivityResultLauncher<Intent> addAddressLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.StartActivityForResult(),
+                    result -> {
+
+                        if (result.getResultCode() != RESULT_OK
+                                || result.getData() == null) {
+                            return;
+                        }
+
+                        Intent data = result.getData();
+
+                        String roadAddress =
+                                data.getStringExtra("address");
+
+                        double latitude =
+                                data.getDoubleExtra("latitude", Double.NaN);
+
+                        double longitude =
+                                data.getDoubleExtra("longitude", Double.NaN);
+
+                        if (roadAddress == null
+                                || roadAddress.trim().isEmpty()
+                                || !Double.isFinite(latitude)
+                                || !Double.isFinite(longitude)
+                                || latitude < -90 || latitude > 90
+                                || longitude < -180 || longitude > 180) {
+
+                            Toast.makeText(
+                                    this,
+                                    "주소 정보를 가져오지 못했습니다.",
+                                    Toast.LENGTH_SHORT
+                            ).show();
+
+                            return;
+                        }
+
+                        showAddAddressDialog(
+                                roadAddress,
+                                new GeoPoint(latitude, longitude)
+                        );
+                    }
+            );
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) {
+            editingAddressId =
+                    savedInstanceState.getString("editing_address_id");
+        }
 
         EdgeToEdge.enable(this);
         setContentView(R.layout.activity_my_page);
@@ -183,88 +336,575 @@ public class MyPageActivity extends AppCompatActivity {
 
 
 
-    // 로컬 테스트용 집 주소 수정
+
+    // 실제 사용자 주소 조회
+
+    // 실제 사용자 주소 조회 및 주소 관리
     private void setupHomeAddressEdit() {
 
         TextView addressView =
                 findViewById(R.id.text_my_home_address);
 
-        // XML에 적힌 기존 주소를 기본값으로 사용
-        String defaultAddress =
-                addressView.getText().toString();
+        View addressRow =
+                findViewById(R.id.row_my_home_address);
 
-        String savedAddress = preferences.getString(
-                "demo_home_address",
-                defaultAddress
-        );
+        addressView.setText("불러오는 중...");
+        addressRow.setEnabled(false);
 
-        if (savedAddress == null
-                || savedAddress.trim().isEmpty()) {
-            savedAddress = defaultAddress;
-        }
+        userRepository.getCurrentUserPrivate()
+                .addOnSuccessListener(userPrivate -> {
 
-        addressView.setText(savedAddress);
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
 
-        // 집 주소 항목 클릭 시 수정 팝업 표시
-        findViewById(R.id.row_my_home_address)
-                .setOnClickListener(v -> {
+                    addressView.setText("등록된 주소 없음");
 
-                    EditText input = new EditText(this);
+                    Map<String, UserPrivate.Address> addresses =
+                            userPrivate.addresses;
 
-                    input.setSingleLine(true);
-                    input.setHint("집 주소를 입력해 주세요");
-                    input.setText(addressView.getText());
-                    input.setSelection(input.length());
+                    ArrayList<String> addressIds = new ArrayList<>();
+                    ArrayList<String> addressLabels = new ArrayList<>();
 
-                    AlertDialog dialog =
-                            new AlertDialog.Builder(this)
-                                    .setTitle("집 주소 수정")
-                                    .setMessage(
-                                            "현재는 화면 테스트용 주소입니다. "
-                                                    + "실제 위치 등록은 백엔드 연동 후 적용됩니다."
-                                    )
-                                    .setView(input)
-                                    .setNegativeButton("취소", null)
-                                    .setPositiveButton("저장", null)
-                                    .create();
+                    if (addresses != null) {
 
-                    dialog.setOnShowListener(ignored -> {
+                        for (Map.Entry<String, UserPrivate.Address> entry
+                                : addresses.entrySet()) {
 
-                        dialog.getButton(
-                                AlertDialog.BUTTON_POSITIVE
-                        ).setOnClickListener(button -> {
+                            UserPrivate.Address address = entry.getValue();
 
-                            String newAddress =
-                                    input.getText()
-                                            .toString()
-                                            .trim();
+                            String fullAddress =
+                                    getFullAddress(address);
 
-                            // 빈 주소 저장 방지
-                            if (newAddress.isEmpty()) {
-                                input.setError(
-                                        "집 주소를 입력해 주세요."
-                                );
-                                return;
+                            if (address.is_primary) {
+                                addressView.setText(fullAddress);
                             }
 
-                            // 테스트용 주소 저장
-                            preferences.edit()
-                                    .putString(
-                                            "demo_home_address",
-                                            newAddress
-                                    )
-                                    .apply();
+                            String label =
+                                    (address.is_primary ? "[대표 주소] " : "")
+                                            + address.nickname
+                                            + "\n"
+                                            + fullAddress;
 
-                            // 마이페이지에 즉시 반영
-                            addressView.setText(newAddress);
+                            addressIds.add(entry.getKey());
+                            addressLabels.add(label);
+                        }
+                    }
 
-                            dialog.dismiss();
-                        });
+                    addressRow.setEnabled(true);
+
+                    addressRow.setOnClickListener(v -> {
+
+                        AlertDialog.Builder builder =
+                                new AlertDialog.Builder(this)
+                                        .setTitle("주소 관리")
+                                        .setNeutralButton("주소 추가",
+                                                (dialog, which) -> {
+
+                                                    Intent intent = new Intent(
+                                                            this,
+                                                            AddressSearchActivity.class
+                                                    );
+
+                                                    addAddressLauncher.launch(intent);
+                                                })
+                                        .setPositiveButton("닫기", null);
+
+                        if (addressLabels.isEmpty()) {
+
+                            builder.setMessage(
+                                    "등록된 주소가 없습니다."
+                            );
+
+                        } else {
+
+                            builder.setItems(
+                                    addressLabels.toArray(new String[0]),
+                                    (dialog, which) -> {
+
+                                        String addressId =
+                                                addressIds.get(which);
+
+                                        showAddressOptions(
+                                                addressId,
+                                                addresses.get(addressId),
+                                                addresses.size()
+                                        );
+                                    }
+                            );
+                        }
+
+                        builder.show();
                     });
+                })
+                .addOnFailureListener(e -> {
 
-                    dialog.show();
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    addressView.setText("주소 불러오기 실패");
+
+                    addressRow.setEnabled(true);
+                    addressRow.setOnClickListener(
+                            v -> setupHomeAddressEdit()
+                    );
+
+                    Toast.makeText(
+                            this,
+                            "주소 정보를 불러오지 못했습니다.",
+                            Toast.LENGTH_SHORT
+                    ).show();
                 });
     }
+
+
+
+
+    // 검색한 주소의 별칭 및 상세 주소 입력
+    private void showAddAddressDialog(
+            String roadAddress,
+            GeoPoint geo
+    ) {
+
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+
+        int padding = (int) (
+                20 * getResources().getDisplayMetrics().density
+        );
+
+        layout.setPadding(padding, padding, padding, padding);
+
+        TextView roadView = new TextView(this);
+        roadView.setText(roadAddress);
+
+        EditText nicknameInput = new EditText(this);
+        nicknameInput.setHint("주소 별칭 (집, 회사 등)");
+        nicknameInput.setSingleLine(true);
+        nicknameInput.setFilters(new InputFilter[]{
+                new InputFilter.LengthFilter(20)
+        });
+
+        EditText detailInput = new EditText(this);
+        detailInput.setHint("상세 주소 (선택)");
+        detailInput.setSingleLine(true);
+
+        layout.addView(roadView);
+        layout.addView(nicknameInput);
+        layout.addView(detailInput);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("주소 추가")
+                .setView(layout)
+                .setNegativeButton("취소", null)
+                .setPositiveButton("저장", null)
+                .create();
+
+        dialog.setOnShowListener(ignored -> {
+
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                    .setOnClickListener(button -> {
+
+                        String nickname =
+                                nicknameInput.getText()
+                                        .toString().trim();
+
+                        String detail =
+                                detailInput.getText()
+                                        .toString().trim();
+
+                        if (nickname.isEmpty()) {
+                            nicknameInput.setError(
+                                    "주소 별칭을 입력해 주세요."
+                            );
+                            return;
+                        }
+
+                        button.setEnabled(false);
+                        dialog.setCancelable(false);
+
+                        dialog.getButton(
+                                AlertDialog.BUTTON_NEGATIVE
+                        ).setEnabled(false);
+
+                        userRepository.addAddress(
+                                        userRepository.getCurrentUserId(),
+                                        nickname,
+                                        roadAddress,
+                                        detail,
+                                        geo
+                                )
+                                .addOnSuccessListener(addressId -> {
+
+                                    if (isFinishing() || isDestroyed()) {
+                                        return;
+                                    }
+
+                                    dialog.dismiss();
+
+                                    Toast.makeText(
+                                            this,
+                                            "주소가 추가되었습니다.",
+                                            Toast.LENGTH_SHORT
+                                    ).show();
+
+                                    // 실제 주소 목록 다시 조회
+                                    setupHomeAddressEdit();
+                                })
+                                .addOnFailureListener(e -> {
+
+                                    if (isFinishing() || isDestroyed()) {
+                                        return;
+                                    }
+
+                                    button.setEnabled(true);
+                                    dialog.setCancelable(true);
+
+                                    dialog.getButton(
+                                            AlertDialog.BUTTON_NEGATIVE
+                                    ).setEnabled(true);
+
+                                    Toast.makeText(
+                                            this,
+                                            "주소 추가 실패: " + e.getMessage(),
+                                            Toast.LENGTH_LONG
+                                    ).show();
+                                });
+                    });
+        });
+
+        dialog.show();
+    }
+
+
+    // 도로명 주소와 상세 주소 결합
+    private String getFullAddress(UserPrivate.Address address) {
+
+        String fullAddress = address.road_address;
+
+        if (address.detail != null
+                && !address.detail.trim().isEmpty()) {
+
+            fullAddress += " " + address.detail;
+        }
+
+        return fullAddress;
+    }
+
+
+    // 선택한 주소의 관리 메뉴
+    private void showAddressOptions(
+            String addressId,
+            UserPrivate.Address address,
+            int addressCount
+    ) {
+
+        ArrayList<String> options = new ArrayList<>();
+
+        options.add("별칭 및 상세 주소 수정");
+        options.add("도로명 주소 변경");
+
+        if (!address.is_primary) {
+            options.add("대표 주소로 설정");
+        }
+
+        if (!address.is_primary && addressCount > 1) {
+            options.add("주소 삭제");
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle(
+                        address.nickname
+                                + (address.is_primary ? " (대표 주소)" : "")
+                )
+                .setItems(
+                        options.toArray(new String[0]),
+                        (dialog, which) -> {
+
+                            String selected = options.get(which);
+
+                            switch (selected) {
+
+                                case "별칭 및 상세 주소 수정":
+
+                                    showEditAddressDialog(
+                                            addressId,
+                                            address,
+                                            address.road_address,
+                                            address.geo
+                                    );
+
+                                    break;
+
+                                case "도로명 주소 변경":
+
+                                    editingAddressId = addressId;
+
+                                    editAddressLauncher.launch(
+                                            new Intent(
+                                                    this,
+                                                    AddressSearchActivity.class
+                                            )
+                                    );
+
+                                    break;
+
+                                case "대표 주소로 설정":
+
+                                    confirmPrimaryAddress(
+                                            addressId,
+                                            address
+                                    );
+
+                                    break;
+
+                                case "주소 삭제":
+
+                                    confirmDeleteAddress(
+                                            addressId,
+                                            address
+                                    );
+
+                                    break;
+                            }
+                        }
+                )
+                .setNegativeButton("닫기", null)
+                .show();
+    }
+
+
+    // 주소 별칭, 도로명 주소, 상세 주소 수정
+    private void showEditAddressDialog(
+            String addressId,
+            UserPrivate.Address address,
+            String roadAddress,
+            GeoPoint geo
+    ) {
+
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+
+        int padding = (int) (
+                20 * getResources().getDisplayMetrics().density
+        );
+
+        layout.setPadding(padding, padding, padding, padding);
+
+        TextView roadView = new TextView(this);
+        roadView.setText(roadAddress);
+
+        EditText nicknameInput = new EditText(this);
+        nicknameInput.setSingleLine(true);
+        nicknameInput.setHint("주소 별칭");
+
+        nicknameInput.setFilters(new InputFilter[]{
+                new InputFilter.LengthFilter(20)
+        });
+
+        nicknameInput.setText(address.nickname);
+
+        EditText detailInput = new EditText(this);
+        detailInput.setSingleLine(true);
+        detailInput.setHint("상세 주소 (선택)");
+        detailInput.setText(address.detail);
+
+        layout.addView(roadView);
+        layout.addView(nicknameInput);
+        layout.addView(detailInput);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("주소 수정")
+                .setView(layout)
+                .setNegativeButton("취소", null)
+                .setPositiveButton("저장", null)
+                .create();
+
+        dialog.setOnShowListener(ignored -> {
+
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                    .setOnClickListener(button -> {
+
+                        String nickname =
+                                nicknameInput.getText()
+                                        .toString().trim();
+
+                        String detail =
+                                detailInput.getText()
+                                        .toString().trim();
+
+                        if (nickname.isEmpty()) {
+
+                            nicknameInput.setError(
+                                    "주소 별칭을 입력해 주세요."
+                            );
+
+                            return;
+                        }
+
+                        button.setEnabled(false);
+                        dialog.setCancelable(false);
+
+                        dialog.getButton(
+                                AlertDialog.BUTTON_NEGATIVE
+                        ).setEnabled(false);
+
+                        userRepository.updateAddress(
+                                        userRepository.getCurrentUserId(),
+                                        addressId,
+                                        nickname,
+                                        roadAddress,
+                                        detail,
+                                        geo
+                                )
+                                .addOnSuccessListener(unused -> {
+
+                                    if (isFinishing() || isDestroyed()) {
+                                        return;
+                                    }
+
+                                    dialog.dismiss();
+
+                                    Toast.makeText(
+                                            this,
+                                            "주소가 수정되었습니다.",
+                                            Toast.LENGTH_SHORT
+                                    ).show();
+
+                                    setupHomeAddressEdit();
+                                })
+                                .addOnFailureListener(e -> {
+
+                                    if (isFinishing() || isDestroyed()) {
+                                        return;
+                                    }
+
+                                    button.setEnabled(true);
+                                    dialog.setCancelable(true);
+
+                                    dialog.getButton(
+                                            AlertDialog.BUTTON_NEGATIVE
+                                    ).setEnabled(true);
+
+                                    Toast.makeText(
+                                            this,
+                                            "주소 수정 실패: " + e.getMessage(),
+                                            Toast.LENGTH_LONG
+                                    ).show();
+                                });
+                    });
+        });
+
+        dialog.show();
+    }
+
+
+    // 대표 주소 변경 확인
+    private void confirmPrimaryAddress(
+            String addressId,
+            UserPrivate.Address address
+    ) {
+
+        new AlertDialog.Builder(this)
+                .setTitle("대표 주소 설정")
+                .setMessage(
+                        address.nickname
+                                + "을(를) 대표 주소로 설정하시겠습니까?"
+                )
+                .setNegativeButton("취소", null)
+                .setPositiveButton("설정", (dialog, which) -> {
+
+                    executeAddressAction(
+                            userRepository.setPrimaryAddress(
+                                    userRepository.getCurrentUserId(),
+                                    addressId
+                            ),
+                            "대표 주소가 변경되었습니다."
+                    );
+                })
+                .show();
+    }
+
+
+    // 주소 삭제 확인
+    private void confirmDeleteAddress(
+            String addressId,
+            UserPrivate.Address address
+    ) {
+
+        if (address.is_primary) {
+
+            Toast.makeText(
+                    this,
+                    "대표 주소는 삭제할 수 없습니다.",
+                    Toast.LENGTH_SHORT
+            ).show();
+
+            return;
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("주소 삭제")
+                .setMessage(
+                        address.nickname
+                                + " 주소를 삭제하시겠습니까?"
+                )
+                .setNegativeButton("취소", null)
+                .setPositiveButton("삭제", (dialog, which) -> {
+
+                    executeAddressAction(
+                            userRepository.deleteAddress(
+                                    userRepository.getCurrentUserId(),
+                                    addressId
+                            ),
+                            "주소가 삭제되었습니다."
+                    );
+                })
+                .show();
+    }
+
+
+    // 주소 변경 결과 처리 및 목록 갱신
+    private void executeAddressAction(
+            Task<Void> task,
+            String successMessage
+    ) {
+
+        findViewById(R.id.row_my_home_address)
+                .setEnabled(false);
+
+        task.addOnSuccessListener(unused -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    Toast.makeText(
+                            this,
+                            successMessage,
+                            Toast.LENGTH_SHORT
+                    ).show();
+
+                    setupHomeAddressEdit();
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    Toast.makeText(
+                            this,
+                            "주소 처리 실패: " + e.getMessage(),
+                            Toast.LENGTH_LONG
+                    ).show();
+
+                    setupHomeAddressEdit();
+                });
+    }
+
+
 
 
     // 설정 스위치 5개 연결
@@ -376,5 +1016,15 @@ public class MyPageActivity extends AppCompatActivity {
                 .setMessage(message)
                 .setPositiveButton("닫기", null)
                 .show();
+    }
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+
+        outState.putString(
+                "editing_address_id",
+                editingAddressId
+        );
+
+        super.onSaveInstanceState(outState);
     }
 }
