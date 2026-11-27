@@ -8,10 +8,11 @@ import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.LinearLayout;
+import android.view.View;
+
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.HashMap;
-import android.view.View;
 
 import androidx.activity.EdgeToEdge;
 import androidx.activity.result.ActivityResultLauncher;
@@ -19,6 +20,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.SwitchCompat;
+
 import com.example.naga.ui.auth.AddressSearchActivity;
 import com.google.firebase.firestore.GeoPoint;
 import com.example.naga.data.user.UserRepository;
@@ -28,7 +30,6 @@ import com.example.naga.data.common.model.NotiType;
 
 public class MyPageActivity extends AppCompatActivity {
 
-    // 설정값을 기기에 저장하기 위한 저장소
     private SharedPreferences preferences;
     private UserRepository userRepository;
 
@@ -77,8 +78,7 @@ public class MyPageActivity extends AppCompatActivity {
                             return;
                         }
 
-                        GeoPoint geo =
-                                new GeoPoint(latitude, longitude);
+                        GeoPoint geo = new GeoPoint(latitude, longitude);
 
                         userRepository.getCurrentUserPrivate()
                                 .addOnSuccessListener(userPrivate -> {
@@ -110,6 +110,7 @@ public class MyPageActivity extends AppCompatActivity {
                                             roadAddress,
                                             geo
                                     );
+
                                 })
                                 .addOnFailureListener(e -> {
 
@@ -126,6 +127,7 @@ public class MyPageActivity extends AppCompatActivity {
                     }
             );
 
+    // 주소 추가용 검색 결과 처리
     private final ActivityResultLauncher<Intent> addAddressLauncher =
             registerForActivityResult(
                     new ActivityResultContracts.StartActivityForResult(),
@@ -173,13 +175,16 @@ public class MyPageActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
         if (savedInstanceState != null) {
             editingAddressId =
                     savedInstanceState.getString("editing_address_id");
         }
 
         EdgeToEdge.enable(this);
+
         setContentView(R.layout.activity_my_page);
+
         userRepository = new UserRepository();
 
         // 기존 시스템 바 여백 처리
@@ -202,33 +207,50 @@ public class MyPageActivity extends AppCompatActivity {
         // 설정 스위치 연결
         setupSwitches();
 
-        // 프로필 이름 편집 기능
-        setupProfileEdit();
-
-        // 집 주소 수정 기능
+        // 집 주소 관리 기능
         setupHomeAddressEdit();
 
         // 개인정보 처리방침 및 이용약관
         setupPolicyDialogs();
     }
 
+    // 회원정보 수정 화면에서 복귀했을 때 프로필 갱신
+    @Override
+    protected void onResume() {
 
+        super.onResume();
 
-    // 실제 사용자 프로필 이름 조회 및 수정
+        setupProfileEdit();
+    }
+
+    // 실제 사용자 이름 조회 및 회원정보 편집 화면 연결
     private void setupProfileEdit() {
 
-        TextView nameView = findViewById(R.id.my_profile_name);
-        TextView avatarView = findViewById(R.id.my_profile_avatar);
+        TextView nameView =
+                findViewById(R.id.my_profile_name);
 
-        // 사용자 정보를 불러오기 전에는 편집 버튼 비활성화
-        findViewById(R.id.btn_my_profile_edit).setEnabled(false);
+        TextView avatarView =
+                findViewById(R.id.my_profile_avatar);
+
+        View editButton =
+                findViewById(R.id.btn_my_profile_edit);
+
+        // 편집 버튼 클릭 시 학부모 회원정보 수정 화면으로 이동
+        editButton.setOnClickListener(v -> {
+
+            Intent intent = new Intent(
+                    this,
+                    EditProfileActivity.class
+            );
+
+            startActivity(intent);
+        });
+
+        editButton.setEnabled(false);
 
         nameView.setText("불러오는 중...");
         avatarView.setText("");
 
-        String uid = userRepository.getCurrentUserId();
-
-        // 실제 사용자 이름 조회
         userRepository.getCurrentUserInfo()
                 .addOnSuccessListener(user -> {
 
@@ -239,17 +261,27 @@ public class MyPageActivity extends AppCompatActivity {
                     String name = user.name;
 
                     if (name == null || name.trim().isEmpty()) {
+
                         nameView.setText("");
                         avatarView.setText("?");
+
                     } else {
+
                         nameView.setText(name);
-                        avatarView.setText(name.substring(0, 1));
+
+                        avatarView.setText(
+                                name.substring(0, 1)
+                        );
                     }
 
-                    findViewById(R.id.btn_my_profile_edit)
-                            .setEnabled(true);
+                    editButton.setEnabled(true);
+
                 })
                 .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
 
                     nameView.setText("이름 불러오기 실패");
 
@@ -259,87 +291,7 @@ public class MyPageActivity extends AppCompatActivity {
                             Toast.LENGTH_SHORT
                     ).show();
                 });
-
-        // 프로필 편집 버튼
-        findViewById(R.id.btn_my_profile_edit)
-                .setOnClickListener(v -> {
-
-                    EditText input = new EditText(this);
-                    input.setSingleLine(true);
-
-                    input.setFilters(new InputFilter[]{
-                            new InputFilter.LengthFilter(5)
-                    });
-
-                    input.setText(nameView.getText());
-                    input.setSelection(input.getText().length());
-
-                    AlertDialog dialog = new AlertDialog.Builder(this)
-                            .setTitle("프로필 이름 수정")
-                            .setView(input)
-                            .setNegativeButton("취소", null)
-                            .setPositiveButton("저장", null)
-                            .create();
-
-                    dialog.setOnShowListener(ignored -> {
-
-                        dialog.getButton(
-                                AlertDialog.BUTTON_POSITIVE
-                        ).setOnClickListener(button -> {
-
-                            String newName =
-                                    input.getText().toString().trim();
-
-                            if (newName.isEmpty()) {
-                                input.setError("이름을 입력해 주세요.");
-                                return;
-                            }
-
-                            // 중복 저장 방지
-                            button.setEnabled(false);
-
-                            // 실제 사용자 이름 저장
-                            userRepository.updateUserName(uid, newName)
-                                    .addOnSuccessListener(unused -> {
-
-                                        if (isFinishing() || isDestroyed()) {
-                                            return;
-                                        }
-
-                                        nameView.setText(newName);
-                                        avatarView.setText(
-                                                newName.substring(0, 1)
-                                        );
-
-                                        Toast.makeText(
-                                                this,
-                                                "이름이 수정되었습니다.",
-                                                Toast.LENGTH_SHORT
-                                        ).show();
-
-                                        dialog.dismiss();
-                                    })
-                                    .addOnFailureListener(e -> {
-
-                                        button.setEnabled(true);
-
-                                        Toast.makeText(
-                                                this,
-                                                "이름 수정에 실패했습니다.",
-                                                Toast.LENGTH_SHORT
-                                        ).show();
-                                    });
-                        });
-                    });
-
-                    dialog.show();
-                });
     }
-
-
-
-
-    // 실제 사용자 주소 조회
 
     // 실제 사용자 주소 조회 및 주소 관리
     private void setupHomeAddressEdit() {
@@ -375,8 +327,7 @@ public class MyPageActivity extends AppCompatActivity {
 
                             UserPrivate.Address address = entry.getValue();
 
-                            String fullAddress =
-                                    getFullAddress(address);
+                            String fullAddress = getFullAddress(address);
 
                             if (address.is_primary) {
                                 addressView.setText(fullAddress);
@@ -400,7 +351,8 @@ public class MyPageActivity extends AppCompatActivity {
                         AlertDialog.Builder builder =
                                 new AlertDialog.Builder(this)
                                         .setTitle("주소 관리")
-                                        .setNeutralButton("주소 추가",
+                                        .setNeutralButton(
+                                                "주소 추가",
                                                 (dialog, which) -> {
 
                                                     Intent intent = new Intent(
@@ -409,7 +361,8 @@ public class MyPageActivity extends AppCompatActivity {
                                                     );
 
                                                     addAddressLauncher.launch(intent);
-                                                })
+                                                }
+                                        )
                                         .setPositiveButton("닫기", null);
 
                         if (addressLabels.isEmpty()) {
@@ -438,6 +391,7 @@ public class MyPageActivity extends AppCompatActivity {
 
                         builder.show();
                     });
+
                 })
                 .addOnFailureListener(e -> {
 
@@ -448,6 +402,7 @@ public class MyPageActivity extends AppCompatActivity {
                     addressView.setText("주소 불러오기 실패");
 
                     addressRow.setEnabled(true);
+
                     addressRow.setOnClickListener(
                             v -> setupHomeAddressEdit()
                     );
@@ -459,9 +414,6 @@ public class MyPageActivity extends AppCompatActivity {
                     ).show();
                 });
     }
-
-
-
 
     // 검색한 주소의 별칭 및 상세 주소 입력
     private void showAddAddressDialog(
@@ -482,13 +434,16 @@ public class MyPageActivity extends AppCompatActivity {
         roadView.setText(roadAddress);
 
         EditText nicknameInput = new EditText(this);
+
         nicknameInput.setHint("주소 별칭 (집, 회사 등)");
         nicknameInput.setSingleLine(true);
+
         nicknameInput.setFilters(new InputFilter[]{
                 new InputFilter.LengthFilter(20)
         });
 
         EditText detailInput = new EditText(this);
+
         detailInput.setHint("상세 주소 (선택)");
         detailInput.setSingleLine(true);
 
@@ -517,9 +472,11 @@ public class MyPageActivity extends AppCompatActivity {
                                         .toString().trim();
 
                         if (nickname.isEmpty()) {
+
                             nicknameInput.setError(
                                     "주소 별칭을 입력해 주세요."
                             );
+
                             return;
                         }
 
@@ -551,8 +508,8 @@ public class MyPageActivity extends AppCompatActivity {
                                             Toast.LENGTH_SHORT
                                     ).show();
 
-                                    // 실제 주소 목록 다시 조회
                                     setupHomeAddressEdit();
+
                                 })
                                 .addOnFailureListener(e -> {
 
@@ -579,7 +536,6 @@ public class MyPageActivity extends AppCompatActivity {
         dialog.show();
     }
 
-
     // 도로명 주소와 상세 주소 결합
     private String getFullAddress(UserPrivate.Address address) {
 
@@ -593,7 +549,6 @@ public class MyPageActivity extends AppCompatActivity {
 
         return fullAddress;
     }
-
 
     // 선택한 주소의 관리 메뉴
     private void showAddressOptions(
@@ -676,7 +631,6 @@ public class MyPageActivity extends AppCompatActivity {
                 .show();
     }
 
-
     // 주소 별칭, 도로명 주소, 상세 주소 수정
     private void showEditAddressDialog(
             String addressId,
@@ -698,6 +652,7 @@ public class MyPageActivity extends AppCompatActivity {
         roadView.setText(roadAddress);
 
         EditText nicknameInput = new EditText(this);
+
         nicknameInput.setSingleLine(true);
         nicknameInput.setHint("주소 별칭");
 
@@ -708,6 +663,7 @@ public class MyPageActivity extends AppCompatActivity {
         nicknameInput.setText(address.nickname);
 
         EditText detailInput = new EditText(this);
+
         detailInput.setSingleLine(true);
         detailInput.setHint("상세 주소 (선택)");
         detailInput.setText(address.detail);
@@ -775,6 +731,7 @@ public class MyPageActivity extends AppCompatActivity {
                                     ).show();
 
                                     setupHomeAddressEdit();
+
                                 })
                                 .addOnFailureListener(e -> {
 
@@ -801,7 +758,6 @@ public class MyPageActivity extends AppCompatActivity {
         dialog.show();
     }
 
-
     // 대표 주소 변경 확인
     private void confirmPrimaryAddress(
             String addressId,
@@ -824,10 +780,10 @@ public class MyPageActivity extends AppCompatActivity {
                             ),
                             "대표 주소가 변경되었습니다."
                     );
+
                 })
                 .show();
     }
-
 
     // 주소 삭제 확인
     private void confirmDeleteAddress(
@@ -849,8 +805,7 @@ public class MyPageActivity extends AppCompatActivity {
         new AlertDialog.Builder(this)
                 .setTitle("주소 삭제")
                 .setMessage(
-                        address.nickname
-                                + " 주소를 삭제하시겠습니까?"
+                        address.nickname + " 주소를 삭제하시겠습니까?"
                 )
                 .setNegativeButton("취소", null)
                 .setPositiveButton("삭제", (dialog, which) -> {
@@ -862,10 +817,10 @@ public class MyPageActivity extends AppCompatActivity {
                             ),
                             "주소가 삭제되었습니다."
                     );
+
                 })
                 .show();
     }
-
 
     // 주소 변경 결과 처리 및 목록 갱신
     private void executeAddressAction(
@@ -889,6 +844,7 @@ public class MyPageActivity extends AppCompatActivity {
                     ).show();
 
                     setupHomeAddressEdit();
+
                 })
                 .addOnFailureListener(e -> {
 
@@ -905,10 +861,6 @@ public class MyPageActivity extends AppCompatActivity {
                     setupHomeAddressEdit();
                 });
     }
-
-
-
-
 
     // 알림 설정 스위치 ID
     private final int[] notificationSwitchIds = {
@@ -938,7 +890,6 @@ public class MyPageActivity extends AppCompatActivity {
         locationSwitch.setText("연동 예정");
     }
 
-
     // 알림 설정 불러오기
     private void setupNotificationSwitches() {
 
@@ -955,12 +906,14 @@ public class MyPageActivity extends AppCompatActivity {
                             new HashMap<>();
 
                     if (userPrivate.notification_settings != null) {
+
                         settings.putAll(
                                 userPrivate.notification_settings
                         );
                     }
 
                     bindNotificationSwitches(settings);
+
                 })
                 .addOnFailureListener(e -> {
 
@@ -976,17 +929,16 @@ public class MyPageActivity extends AppCompatActivity {
                 });
     }
 
-
     // 알림 스위치 활성화 및 비활성화
     private void setNotificationSwitchesEnabled(boolean enabled) {
 
         for (int id : notificationSwitchIds) {
 
             SwitchCompat settingSwitch = findViewById(id);
+
             settingSwitch.setEnabled(enabled);
         }
     }
-
 
     // 불러온 알림 설정을 화면에 반영
     private void bindNotificationSwitches(
@@ -1002,7 +954,6 @@ public class MyPageActivity extends AppCompatActivity {
 
             Boolean enabled = settings.get(key);
 
-            // 설정값을 불러올 때 저장 이벤트가 실행되지 않도록 처리
             settingSwitch.setOnCheckedChangeListener(null);
             settingSwitch.setChecked(enabled == null || enabled);
 
@@ -1019,7 +970,6 @@ public class MyPageActivity extends AppCompatActivity {
         setNotificationSwitchesEnabled(true);
     }
 
-
     // 변경된 알림 설정 저장
     private void saveNotificationSetting(
             Map<String, Boolean> previousSettings,
@@ -1031,6 +981,8 @@ public class MyPageActivity extends AppCompatActivity {
                 new HashMap<>(previousSettings);
 
         updatedSettings.put(key, enabled);
+
+        // 하원 요청, 수락, 취소 알림 통합
         if (NotiType.PICKUP_REQUEST.name().equals(key)) {
 
             updatedSettings.put(
@@ -1044,7 +996,7 @@ public class MyPageActivity extends AppCompatActivity {
             );
         }
 
-        // 여러 알림 설정이 동시에 저장되는 것을 방지
+        // 중복 저장 방지
         setNotificationSwitchesEnabled(false);
 
         userRepository.updateNotificationSettings(
@@ -1058,6 +1010,7 @@ public class MyPageActivity extends AppCompatActivity {
                     }
 
                     bindNotificationSwitches(updatedSettings);
+
                 })
                 .addOnFailureListener(e -> {
 
@@ -1075,7 +1028,6 @@ public class MyPageActivity extends AppCompatActivity {
                     ).show();
                 });
     }
-
 
     // 하원 부탁 받기 설정 조회
     private void setupAcceptRequestsSwitch() {
@@ -1096,6 +1048,7 @@ public class MyPageActivity extends AppCompatActivity {
                     bindAcceptRequestsSwitch(
                             user.accepts_requests
                     );
+
                 })
                 .addOnFailureListener(e -> {
 
@@ -1110,7 +1063,6 @@ public class MyPageActivity extends AppCompatActivity {
                     ).show();
                 });
     }
-
 
     // 하원 부탁 받기 설정 변경 및 저장
     private void bindAcceptRequestsSwitch(boolean enabled) {
@@ -1138,6 +1090,7 @@ public class MyPageActivity extends AppCompatActivity {
                                 }
 
                                 bindAcceptRequestsSwitch(isChecked);
+
                             })
                             .addOnFailureListener(e -> {
 
@@ -1157,11 +1110,9 @@ public class MyPageActivity extends AppCompatActivity {
         );
     }
 
-
     // 개인정보 처리방침 및 이용약관
     private void setupPolicyDialogs() {
 
-        // 개인정보 처리방침 클릭
         findViewById(R.id.btn_my_privacy_policy)
                 .setOnClickListener(v -> {
 
@@ -1172,7 +1123,6 @@ public class MyPageActivity extends AppCompatActivity {
                     );
                 });
 
-        // 이용약관 클릭
         findViewById(R.id.btn_my_terms)
                 .setOnClickListener(v -> {
 
@@ -1196,6 +1146,8 @@ public class MyPageActivity extends AppCompatActivity {
                 .setPositiveButton("닫기", null)
                 .show();
     }
+
+    // 화면 재생성 시 수정 중인 주소 ID 유지
     @Override
     protected void onSaveInstanceState(Bundle outState) {
 
