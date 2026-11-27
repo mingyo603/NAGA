@@ -25,6 +25,7 @@ import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.auth.PhoneAuthCredential;
 import com.google.firebase.auth.PhoneAuthProvider;
+import com.example.naga.ui.auth.LoginActivity;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FieldValue;
 import com.google.firebase.firestore.FirebaseFirestore;
@@ -300,9 +301,9 @@ public class AuthFcmTokenInstrumentedTest {
         CountDownLatch latch =
                 new CountDownLatch(1);
 
-        try (ActivityScenario<MainActivity> scenario =
+        try (ActivityScenario<LoginActivity> scenario =
                      ActivityScenario.launch(
-                             MainActivity.class
+                             LoginActivity.class
                      )) {
 
             scenario.onActivity(activity ->
