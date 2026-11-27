@@ -2,29 +2,49 @@ package com.example.naga;
 
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+
 import androidx.appcompat.app.AlertDialog;
+
+import com.example.naga.data.chat.ChatRepository;
+import com.example.naga.data.child.ChildRepository;
+import com.example.naga.data.common.model.Child;
+import com.example.naga.data.common.model.ChildStatus;
+import com.example.naga.data.common.model.DailyPickup;
+import com.example.naga.data.common.model.PickupStatus;
+import com.example.naga.data.noti.FirestoreNotificationSender;
+import com.example.naga.data.pickup.PickupRepository;
+import com.example.naga.data.pickup.PickupRequestRepository;
+import com.example.naga.data.user.UserRepository;
+
+import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.ListenerRegistration;
+import com.google.firebase.firestore.QueryDocumentSnapshot;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TimeZone;
 
 public class HomeCalendarController {
 
-    // 현재는 화면 테스트용 데이터 사용
-    // 실제 Firestore 연결은 나중에 진행
-    private static final boolean USE_TEST_DATA = true;
+    private static final String TAG = "HomeCalendar";
 
-    // 일정 종류
-    private static final int TYPE_DELEGATED = 0;
-    private static final int TYPE_HELPING = 1;
+    private static final TimeZone KST =
+            TimeZone.getTimeZone("Asia/Seoul");
 
     private static final int COLOR_YELLOW =
             Color.parseColor("#FFAD00");
@@ -39,38 +59,55 @@ public class HomeCalendarController {
     private final LinearLayout dailyCardsContainer;
     private final TextView emptyText;
 
+    // 백엔드 Repository
+    private final UserRepository userRepository;
+    private final ChildRepository childRepository;
+    private final PickupRepository pickupRepository;
+    private final PickupRequestRepository requestRepository;
+
     // 현재 화면에 표시 중인 월
     private final Calendar visibleMonth =
-            Calendar.getInstance();
+            Calendar.getInstance(KST);
 
-    // 현재 선택한 날짜 (날짜 미선택 시 -1)
     private int selectedDay;
 
-    // 임시 하원 일정 목록
-    private final List<ScheduleItem> testSchedules =
+    // 현재 로그인한 사용자
+    private String myUid;
+
+    // 내 아이 목록
+    private final Map<String, Child> myChildren =
+            new LinkedHashMap<>();
+
+    // 보호자 이름 캐시
+    private final Map<String, String> userNames =
+            new HashMap<>();
+
+    private final Set<String> requestedUserNames =
+            new HashSet<>();
+
+    // 조회 경로별 하원 일정
+    private final Map<String, List<DailyPickup>> pickupSources =
+            new LinkedHashMap<>();
+
+    // 실시간 구독 목록
+    private final List<ListenerRegistration> registrations =
             new ArrayList<>();
 
-    // 하원 일정 한 건
-    private static class ScheduleItem {
+    private final Set<String> pendingSources =
+            new HashSet<>();
 
-        String dateKey;
-        String timeText;
-        String description;
-        int type;
-        String requestId; // 실제 수락한 요청의 ID, 테스트 일정은 null
+    private final Set<String> failedSources =
+            new HashSet<>();
 
-        ScheduleItem(
-                String dateKey,
-                String timeText,
-                String description,
-                int type
-        ) {
-            this.dateKey = dateKey;
-            this.timeText = timeText;
-            this.description = description;
-            this.type = type;
-        }
-    }
+    // 취소 처리 중인 일정
+    private final Set<String> cancelingPickups =
+            new HashSet<>();
+
+    private boolean started;
+    private boolean loadingChildren;
+
+    // 이전 달의 늦은 응답이 현재 화면에 반영되지 않도록 관리
+    private int generation;
 
     public HomeCalendarController(MainActivity activity) {
 
@@ -92,8 +129,34 @@ public class HomeCalendarController {
                 R.id.text_home_calendar_empty
         );
 
-        // 처음 실행하면 이번 달의 오늘 날짜 선택
-        Calendar today = Calendar.getInstance();
+        // 백엔드 초기화
+        FirebaseFirestore db =
+                FirebaseFirestore.getInstance();
+
+        FirestoreNotificationSender notificationSender =
+                new FirestoreNotificationSender(db);
+
+        ChatRepository chatRepository =
+                new ChatRepository(db, notificationSender);
+
+        userRepository = new UserRepository();
+
+        childRepository = new ChildRepository();
+
+        pickupRepository = new PickupRepository(
+                db,
+                notificationSender
+        );
+
+        requestRepository = new PickupRequestRepository(
+                db,
+                notificationSender,
+                chatRepository,
+                null
+        );
+
+        // 처음에는 이번 달 오늘 날짜 선택
+        Calendar today = Calendar.getInstance(KST);
 
         selectedDay = today.get(Calendar.DAY_OF_MONTH);
 
@@ -102,10 +165,6 @@ public class HomeCalendarController {
         );
 
         visibleMonth.set(Calendar.DAY_OF_MONTH, 1);
-
-        if (USE_TEST_DATA) {
-            prepareTestSchedules(today);
-        }
 
         // 이전 달
         activity.findViewById(
@@ -117,26 +176,446 @@ public class HomeCalendarController {
                 R.id.btn_home_calendar_next
         ).setOnClickListener(v -> changeMonth(1));
 
-        // 처음 화면 표시
         renderCalendar();
     }
 
-    // 이전 달 또는 다음 달 이동
-    private void changeMonth(int offset) {
+    // ─────────────────────────────────────
+    // 화면 생명주기
+    // ─────────────────────────────────────
 
-        visibleMonth.add(Calendar.MONTH, offset);
+    // 홈 화면 진입 시 실행
+    public void start() {
 
-        // 다른 달로 이동하면 날짜 선택 해제
-        selectedDay = -1;
+        if (started) return;
 
-        renderCalendar();
+        started = true;
+
+        loadSchedules();
     }
 
-    // 해당 월의 캘린더 그리기
-    private void renderCalendar() {
+    // 홈 화면 이탈 시 실행
+    public void stop() {
+
+        started = false;
+
+        generation++;
+
+        removeListeners();
+    }
+
+    private void removeListeners() {
+
+        for (ListenerRegistration registration :
+                registrations) {
+
+            registration.remove();
+        }
+
+        registrations.clear();
+    }
+
+    private boolean isCurrent(int token) {
+
+        return started
+                && token == generation
+                && myUid != null
+                && myUid.equals(
+                userRepository.getCurrentUserId()
+        )
+                && !activity.isFinishing()
+                && !activity.isDestroyed();
+    }
+
+    // ─────────────────────────────────────
+    // Firebase 일정 조회
+    // ─────────────────────────────────────
+
+    private void loadSchedules() {
+
+        removeListeners();
+
+        final int token = ++generation;
+
+        myUid = userRepository.getCurrentUserId();
+
+        myChildren.clear();
+        pickupSources.clear();
+
+        pendingSources.clear();
+        failedSources.clear();
+
+        userNames.clear();
+        requestedUserNames.clear();
+
+        loadingChildren = true;
+
+        if (myUid == null) {
+
+            loadingChildren = false;
+
+            failedSources.add("login");
+
+            renderCalendar();
+
+            return;
+        }
+
+        renderCalendar();
+
+        // 현재 로그인한 학부모의 자녀 조회
+        childRepository.getChildrenByGuardian(myUid)
+                .addOnSuccessListener(snapshot -> {
+
+                    if (!isCurrent(token)) return;
+
+                    for (QueryDocumentSnapshot doc : snapshot) {
+
+                        Child child = doc.toObject(Child.class);
+
+                        if (child != null) {
+
+                            myChildren.put(
+                                    doc.getId(),
+                                    child
+                            );
+                        }
+                    }
+
+                    loadingChildren = false;
+
+                    subscribeMonthPickups(token);
+                })
+                .addOnFailureListener(e -> {
+
+                    if (!isCurrent(token)) return;
+
+                    loadingChildren = false;
+
+                    failedSources.add("children");
+
+                    Log.e(TAG, "자녀 목록 조회 실패", e);
+
+                    renderCalendar();
+                });
+    }
+
+    private void subscribeMonthPickups(int token) {
 
         int year = visibleMonth.get(Calendar.YEAR);
-        int month = visibleMonth.get(Calendar.MONTH) + 1;
+
+        int month =
+                visibleMonth.get(Calendar.MONTH) + 1;
+
+        // 먼저 조회할 경로를 등록
+        for (Map.Entry<String, Child> entry :
+                myChildren.entrySet()) {
+
+            if (entry.getValue().status
+                    == ChildStatus.APPROVED) {
+
+                pendingSources.add(
+                        "child:" + entry.getKey()
+                );
+            }
+        }
+
+        pendingSources.add("assigned");
+
+        // 승인된 내 아이들의 월별 하원 일정 조회
+        for (Map.Entry<String, Child> entry :
+                myChildren.entrySet()) {
+
+            String childId = entry.getKey();
+
+            Child child = entry.getValue();
+
+            if (child.status != ChildStatus.APPROVED) {
+
+                continue;
+            }
+
+            String source = "child:" + childId;
+
+            ListenerRegistration registration =
+                    pickupRepository.listenMonthPickups(
+                            childId,
+                            year,
+                            month,
+                            createListener(source, token)
+                    );
+
+            registrations.add(registration);
+        }
+
+        // 내가 담당하는 하원 일정 조회
+        ListenerRegistration assignedRegistration =
+                pickupRepository.listenMyAssignedPickups(
+                        myUid,
+                        year,
+                        month,
+                        createListener("assigned", token)
+                );
+
+        registrations.add(assignedRegistration);
+
+        renderCalendar();
+    }
+
+    private PickupRepository.Listener<List<DailyPickup>>
+    createListener(String source, int token) {
+
+        return new PickupRepository.Listener<List<DailyPickup>>() {
+
+            @Override
+            public void onChanged(List<DailyPickup> pickups) {
+
+                if (!isCurrent(token)) return;
+
+                pickupSources.put(
+                        source,
+                        pickups == null
+                                ? new ArrayList<>()
+                                : pickups
+                );
+
+                pendingSources.remove(source);
+
+                failedSources.remove(source);
+
+                loadGuardianNames(token);
+
+                renderCalendar();
+            }
+
+            @Override
+            public void onError(Exception e) {
+
+                if (!isCurrent(token)) return;
+
+                pendingSources.remove(source);
+
+                failedSources.add(source);
+
+                pickupSources.remove(source);
+
+                Log.e(
+                        TAG,
+                        "하원 일정 조회 실패: " + source,
+                        e
+                );
+
+                renderCalendar();
+            }
+        };
+    }
+
+    // 여러 조회 결과를 합치고 pickup_id 기준 중복 제거
+    private List<DailyPickup> getDisplayPickups() {
+
+        Map<String, DailyPickup> merged =
+                new LinkedHashMap<>();
+
+        for (List<DailyPickup> pickups :
+                pickupSources.values()) {
+
+            for (DailyPickup pickup : pickups) {
+
+                if (pickup == null
+                        || pickup.pickup_id == null
+                        || pickup.pickup_date == null) {
+
+                    continue;
+                }
+
+                boolean ownChild =
+                        myChildren.containsKey(
+                                pickup.child_id
+                        );
+
+                // 내 아이 또는 내가 수락한 대리 하원만 표시
+                boolean helping =
+                        !ownChild
+                                && myUid != null
+                                && myUid.equals(
+                                pickup.guardian_id
+                        )
+                                && isAccepted(pickup);
+
+                if (ownChild || helping) {
+
+                    merged.put(
+                            pickup.pickup_id,
+                            pickup
+                    );
+                }
+            }
+        }
+
+        List<DailyPickup> result =
+                new ArrayList<>(merged.values());
+
+        // 날짜 및 하원 예정 시간순 정렬
+        result.sort((a, b) -> {
+
+            int dateCompare =
+                    a.pickup_date.compareTo(
+                            b.pickup_date
+                    );
+
+            if (dateCompare != 0) {
+
+                return dateCompare;
+            }
+
+            long timeA = a.scheduled_time == null
+                    ? Long.MAX_VALUE
+                    : a.scheduled_time.toDate().getTime();
+
+            long timeB = b.scheduled_time == null
+                    ? Long.MAX_VALUE
+                    : b.scheduled_time.toDate().getTime();
+
+            return Long.compare(timeA, timeB);
+        });
+
+        return result;
+    }
+
+    private boolean isAccepted(DailyPickup pickup) {
+
+        return pickup.request_status != null
+                && pickup.request_status
+                == PickupStatus.REQUEST_ACCEPTED;
+    }
+
+    private boolean isHelping(DailyPickup pickup) {
+
+        return !myChildren.containsKey(
+                pickup.child_id
+        );
+    }
+
+    // ─────────────────────────────────────
+    // 보호자 이름 조회
+    // ─────────────────────────────────────
+
+    private void loadGuardianNames(int token) {
+
+        for (DailyPickup pickup :
+                getDisplayPickups()) {
+
+            if (isHelping(pickup)) {
+
+                requestUserName(
+                        pickup.requested_by,
+                        token
+                );
+
+            } else {
+
+                requestUserName(
+                        pickup.guardian_id,
+                        token
+                );
+            }
+        }
+    }
+
+    private void requestUserName(
+            String uid,
+            int token
+    ) {
+
+        if (uid == null
+                || uid.isEmpty()
+                || uid.equals(myUid)
+                || !requestedUserNames.add(uid)) {
+
+            return;
+        }
+
+        userRepository.getUser(uid)
+                .addOnSuccessListener(user -> {
+
+                    if (!isCurrent(token)) return;
+
+                    if (user != null
+                            && user.name != null
+                            && !user.name.trim().isEmpty()) {
+
+                        userNames.put(
+                                uid,
+                                user.name
+                        );
+
+                        renderDailySchedules();
+                    }
+                })
+                .addOnFailureListener(e -> {
+
+                    if (!isCurrent(token)) return;
+
+                    Log.w(
+                            TAG,
+                            "보호자 이름 조회 실패",
+                            e
+                    );
+                });
+    }
+
+    private String getUserName(String uid) {
+
+        if (uid == null || uid.isEmpty()) {
+
+            return "보호자";
+        }
+
+        if (uid.equals(myUid)) {
+
+            return "나";
+        }
+
+        String name = userNames.get(uid);
+
+        return name == null
+                ? "다른 보호자"
+                : name;
+    }
+
+    // ─────────────────────────────────────
+    // 월 이동
+    // ─────────────────────────────────────
+
+    private void changeMonth(int offset) {
+
+        visibleMonth.add(
+                Calendar.MONTH,
+                offset
+        );
+
+        selectedDay = -1;
+
+        if (started) {
+
+            loadSchedules();
+
+        } else {
+
+            renderCalendar();
+        }
+    }
+
+    // ─────────────────────────────────────
+    // 캘린더 UI
+    // ─────────────────────────────────────
+
+    private void renderCalendar() {
+
+        int year =
+                visibleMonth.get(Calendar.YEAR);
+
+        int month =
+                visibleMonth.get(Calendar.MONTH) + 1;
 
         monthText.setText(
                 String.format(
@@ -147,28 +626,32 @@ public class HomeCalendarController {
                 )
         );
 
-        // 이전 달의 날짜를 지우고 다시 생성
         daysContainer.removeAllViews();
 
-        // 해당 월 1일의 요일
-        // 일요일 = 0, 월요일 = 1 ... 토요일 = 6
         int firstWeekday =
-                visibleMonth.get(Calendar.DAY_OF_WEEK) - 1;
+                visibleMonth.get(
+                        Calendar.DAY_OF_WEEK
+                ) - 1;
 
-        // 해당 월의 마지막 날짜
-        int lastDay = visibleMonth.getActualMaximum(
-                Calendar.DAY_OF_MONTH
-        );
+        int lastDay =
+                visibleMonth.getActualMaximum(
+                        Calendar.DAY_OF_MONTH
+                );
 
-        // 달력에 필요한 행 개수
         int rowCount =
                 (firstWeekday + lastDay + 6) / 7;
 
+        List<DailyPickup> pickups =
+                getDisplayPickups();
+
         for (int row = 0; row < rowCount; row++) {
 
-            LinearLayout weekRow = new LinearLayout(activity);
+            LinearLayout weekRow =
+                    new LinearLayout(activity);
 
-            weekRow.setOrientation(LinearLayout.HORIZONTAL);
+            weekRow.setOrientation(
+                    LinearLayout.HORIZONTAL
+            );
 
             daysContainer.addView(
                     weekRow,
@@ -183,44 +666,52 @@ public class HomeCalendarController {
                 int day =
                         row * 7 + column - firstWeekday + 1;
 
-                createDayCell(weekRow, day, column, lastDay);
+                createDayCell(
+                        weekRow,
+                        day,
+                        column,
+                        lastDay,
+                        pickups
+                );
             }
         }
 
-        // 선택한 날짜의 하원 일정도 갱신
         renderDailySchedules();
     }
 
-    // 날짜 칸 하나 만들기
     private void createDayCell(
             LinearLayout weekRow,
             int day,
             int weekday,
-            int lastDay
+            int lastDay,
+            List<DailyPickup> pickups
     ) {
 
-        LinearLayout dayCell = new LinearLayout(activity);
+        LinearLayout dayCell =
+                new LinearLayout(activity);
 
-        dayCell.setOrientation(LinearLayout.VERTICAL);
+        dayCell.setOrientation(
+                LinearLayout.VERTICAL
+        );
 
         dayCell.setGravity(Gravity.CENTER);
 
-        LinearLayout.LayoutParams cellParams =
+        weekRow.addView(
+                dayCell,
                 new LinearLayout.LayoutParams(
                         0,
                         dp(46),
                         1f
-                );
+                )
+        );
 
-        weekRow.addView(dayCell, cellParams);
-
-        // 이번 달에 속하지 않는 빈 칸
         if (day < 1 || day > lastDay) {
+
             return;
         }
 
-        // 날짜 숫자
-        TextView dayText = new TextView(activity);
+        TextView dayText =
+                new TextView(activity);
 
         dayText.setText(String.valueOf(day));
 
@@ -230,14 +721,12 @@ public class HomeCalendarController {
 
         if (weekday == 0) {
 
-            // 일요일
             dayText.setTextColor(
                     Color.parseColor("#F05B68")
             );
 
         } else if (weekday == 6) {
 
-            // 토요일
             dayText.setTextColor(
                     Color.parseColor("#4B8EFF")
             );
@@ -249,7 +738,7 @@ public class HomeCalendarController {
             );
         }
 
-        // 선택한 날짜는 노란색 원 표시
+        // 선택한 날짜 강조
         if (day == selectedDay) {
 
             dayText.setBackground(
@@ -267,33 +756,63 @@ public class HomeCalendarController {
                 )
         );
 
-        // 해당 날짜에 일정이 있다면 작은 점 표시
-        View dot = new View(activity);
+        // 일정 종류별 색상 표시
+        LinearLayout dots =
+                new LinearLayout(activity);
 
-        LinearLayout.LayoutParams dotParams =
+        dots.setOrientation(
+                LinearLayout.HORIZONTAL
+        );
+
+        dots.setGravity(Gravity.CENTER);
+
+        LinearLayout.LayoutParams dotsParams =
                 new LinearLayout.LayoutParams(
-                        dp(4),
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
                         dp(4)
                 );
 
-        dotParams.topMargin = dp(2);
+        dotsParams.topMargin = dp(2);
 
-        int dotColor = getScheduleDotColor(day);
+        dayCell.addView(
+                dots,
+                dotsParams
+        );
 
-        if (dotColor == -1) {
+        boolean hasOwnPickup = false;
+        boolean hasHelpingPickup = false;
 
-            dot.setVisibility(View.INVISIBLE);
+        String dateKey = getDateKeyForDay(day);
 
-        } else {
+        for (DailyPickup pickup : pickups) {
 
-            dot.setBackground(
-                    createCircle(dotColor)
-            );
+            if (!dateKey.equals(
+                    pickup.pickup_date
+            )) {
+
+                continue;
+            }
+
+            if (isHelping(pickup)) {
+
+                hasHelpingPickup = true;
+
+            } else {
+
+                hasOwnPickup = true;
+            }
         }
 
-        dayCell.addView(dot, dotParams);
+        if (hasOwnPickup) {
 
-        // 날짜 클릭
+            addDot(dots, COLOR_YELLOW);
+        }
+
+        if (hasHelpingPickup) {
+
+            addDot(dots, COLOR_PURPLE);
+        }
+
         dayCell.setContentDescription(
                 day + "일 하원 일정 조회"
         );
@@ -302,46 +821,66 @@ public class HomeCalendarController {
 
             selectedDay = day;
 
-            // 날짜 강조와 일별 카드 갱신
             renderCalendar();
         });
     }
 
-    // 해당 날짜에 표시할 일정 점 색상
+    private void addDot(
+            LinearLayout container,
+            int color
+    ) {
 
-    private int getScheduleDotColor(int day) {
+        View dot = new View(activity);
 
-        String selectedKey = getDateKeyForDay(day);
+        dot.setBackground(
+                createCircle(color)
+        );
 
-        int dotColor = -1;
+        LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(
+                        dp(4),
+                        dp(4)
+                );
 
-        for (ScheduleItem item : getDisplaySchedules()) {
+        params.leftMargin = dp(1);
+        params.rightMargin = dp(1);
 
-            if (item.dateKey.equals(selectedKey)) {
-
-                // 도움 일정이 있는 날짜는 보라색 우선
-                if (item.type == TYPE_HELPING) {
-                    return COLOR_PURPLE;
-                }
-
-                dotColor = COLOR_YELLOW;
-            }
-        }
-
-        return dotColor;
+        container.addView(dot, params);
     }
 
+    // ─────────────────────────────────────
+    // 날짜별 상세 일정
+    // ─────────────────────────────────────
 
-    // 선택한 날짜의 하원 일정 표시
     private void renderDailySchedules() {
 
         dailyCardsContainer.removeAllViews();
 
-        // 다른 달로 이동한 후 아직 날짜를 선택하지 않음
+        if (loadingChildren
+                || !pendingSources.isEmpty()) {
+
+            showEmptyMessage(
+                    "하원 일정을 불러오는 중입니다."
+            );
+
+            return;
+        }
+
+        if (myUid == null) {
+
+            showEmptyMessage(
+                    "로그인 정보를 확인해주세요."
+            );
+
+            return;
+        }
+
         if (selectedDay == -1) {
 
             showEmptyMessage(
-                    "날짜를 선택하면 하원 일정이 표시됩니다."
+                    failedSources.isEmpty()
+                            ? "날짜를 선택하면 하원 일정이 표시됩니다."
+                            : "일부 하원 일정 조회에 실패했습니다."
             );
 
             return;
@@ -350,21 +889,26 @@ public class HomeCalendarController {
         String selectedKey =
                 getDateKeyForDay(selectedDay);
 
-        List<ScheduleItem> daySchedules =
+        List<DailyPickup> dayPickups =
                 new ArrayList<>();
 
-        // 선택 날짜와 일치하는 일정만 조회
-        for (ScheduleItem item : getDisplaySchedules()) {
+        for (DailyPickup pickup :
+                getDisplayPickups()) {
 
-            if (item.dateKey.equals(selectedKey)) {
-                daySchedules.add(item);
+            if (selectedKey.equals(
+                    pickup.pickup_date
+            )) {
+
+                dayPickups.add(pickup);
             }
         }
 
-        if (daySchedules.isEmpty()) {
+        if (dayPickups.isEmpty()) {
 
             showEmptyMessage(
-                    "선택한 날짜에 하원 일정이 없습니다."
+                    failedSources.isEmpty()
+                            ? "선택한 날짜에 하원 일정이 없습니다."
+                            : "하원 일정 조회에 실패했습니다. 다시 접속해주세요."
             );
 
             return;
@@ -372,7 +916,6 @@ public class HomeCalendarController {
 
         emptyText.setVisibility(View.GONE);
 
-        // 날짜 텍스트 생성
         Calendar selectedDate =
                 (Calendar) visibleMonth.clone();
 
@@ -381,296 +924,412 @@ public class HomeCalendarController {
                 selectedDay
         );
 
-        SimpleDateFormat formatter =
-                new SimpleDateFormat(
-                        "M월 d일 (E)",
-                        Locale.KOREAN
-                );
+        String dateLabel = formatDate(
+                "M월 d일 (E)",
+                selectedDate.getTime()
+        );
 
-        String dateLabel =
-                formatter.format(selectedDate.getTime());
+        for (DailyPickup pickup : dayPickups) {
 
-        // 일정이 여러 건이면 각각 카드 생성
-        for (ScheduleItem item : daySchedules) {
-
-            View card = activity.getLayoutInflater().inflate(
-                    R.layout.item_home_daily_schedule,
-                    dailyCardsContainer,
-                    false
+            createScheduleCard(
+                    pickup,
+                    dateLabel
             );
+        }
 
-            TextView dateText = card.findViewById(
-                    R.id.text_home_daily_date
+        if (!failedSources.isEmpty()) {
+
+            showEmptyMessage(
+                    "일부 하원 일정 조회에 실패했습니다."
             );
-
-            TextView timeText = card.findViewById(
-                    R.id.text_home_daily_time
-            );
-
-            TextView descriptionText = card.findViewById(
-                    R.id.text_home_daily_description
-            );
-
-            View accent = card.findViewById(
-                    R.id.home_daily_schedule_accent
-            );
-
-            dateText.setText(dateLabel);
-
-            timeText.setText(item.timeText);
-
-            descriptionText.setText(
-                    item.description
-            );
-
-            accent.setBackgroundColor(
-                    item.type == TYPE_HELPING
-                            ? COLOR_PURPLE
-                            : COLOR_YELLOW
-            );
-
-
-            // 일정 카드의 취소 버튼
-            TextView cancelButton = card.findViewById(
-                    R.id.btn_home_daily_cancel
-            );
-
-            if (item.requestId == null
-                    || !ReceivedRequestStore.canCancelAcceptedRequest(item.requestId)) {
-
-                // 고정 테스트 일정은 실제 요청이 아니므로 취소 버튼 숨김
-                cancelButton.setVisibility(View.GONE);
-
-            } else {
-
-                // 수락한 대리 하원 요청만 취소 가능
-                cancelButton.setVisibility(View.VISIBLE);
-
-                cancelButton.setOnClickListener(v ->
-                        showCancelConfirmation(item.requestId)
-                );
-            }
-
-
-            dailyCardsContainer.addView(card);
         }
     }
 
-    // 대리 하원 일정 취소 확인창
-    private void showCancelConfirmation(String requestId) {
+    private void createScheduleCard(
+            DailyPickup pickup,
+            String dateLabel
+    ) {
+
+        View card = activity
+                .getLayoutInflater()
+                .inflate(
+                        R.layout.item_home_daily_schedule,
+                        dailyCardsContainer,
+                        false
+                );
+
+        TextView dateText = card.findViewById(
+                R.id.text_home_daily_date
+        );
+
+        TextView timeText = card.findViewById(
+                R.id.text_home_daily_time
+        );
+
+        TextView descriptionText = card.findViewById(
+                R.id.text_home_daily_description
+        );
+
+        View accent = card.findViewById(
+                R.id.home_daily_schedule_accent
+        );
+
+        TextView cancelButton = card.findViewById(
+                R.id.btn_home_daily_cancel
+        );
+
+        dateText.setText(dateLabel);
+
+        String timeLabel =
+                pickup.scheduled_time == null
+                        ? "시간 미정"
+                        : formatDate(
+                        "a h:mm",
+                        pickup.scheduled_time.toDate()
+                );
+
+        timeText.setText(timeLabel);
+
+        descriptionText.setText(
+                getDescription(pickup)
+        );
+
+        accent.setBackgroundColor(
+                isHelping(pickup)
+                        ? COLOR_PURPLE
+                        : COLOR_YELLOW
+        );
+
+        // 실제 취소 가능한 일정만 취소 버튼 표시
+        if (canCancel(pickup)) {
+
+            cancelButton.setVisibility(View.VISIBLE);
+
+            boolean canceling =
+                    cancelingPickups.contains(
+                            pickup.pickup_id
+                    );
+
+            cancelButton.setEnabled(!canceling);
+
+            cancelButton.setText(
+                    canceling ? "처리 중" : "취소"
+            );
+
+            cancelButton.setOnClickListener(v ->
+                    showCancelConfirmation(pickup)
+            );
+
+        } else {
+
+            cancelButton.setVisibility(View.GONE);
+        }
+
+        dailyCardsContainer.addView(card);
+    }
+
+    private String getDescription(DailyPickup pickup) {
+
+        String description;
+
+        if (isHelping(pickup)) {
+
+            // 다른 아이 정보는 조회 권한이 제한되므로
+            // 요청한 보호자 이름으로 표시
+            description =
+                    "도움 · "
+                            + getUserName(
+                            pickup.requested_by
+                    )
+                            + " 요청";
+
+        } else {
+
+            Child child = myChildren.get(
+                    pickup.child_id
+            );
+
+            String childName =
+                    child != null && child.name != null
+                            ? child.name
+                            : "내 아이";
+
+            if (myUid.equals(
+                    pickup.guardian_id
+            )) {
+
+                description =
+                        "하원 · "
+                                + childName
+                                + " (직접 하원)";
+
+            } else if (pickup.guardian_id != null) {
+
+                description =
+                        "하원 · "
+                                + childName
+                                + " ("
+                                + getUserName(
+                                pickup.guardian_id
+                        )
+                                + " 담당)";
+
+            } else {
+
+                description =
+                        "하원 · "
+                                + childName
+                                + " (담당자 미정)";
+            }
+        }
+
+        String status = getStatusText(pickup);
+
+        if (!status.isEmpty()) {
+
+            description += "\n" + status;
+        }
+
+        return description;
+    }
+
+    private String getStatusText(
+            DailyPickup pickup
+    ) {
+
+        switch (pickup.status) {
+
+            case PickupStatus.MOVING:
+                return "이동 중";
+
+            case PickupStatus.HANDED_OVER:
+                return "인계 완료";
+
+            case PickupStatus.ARRIVED_HOME:
+                return "귀가 완료";
+
+            case PickupStatus.ABSENT:
+                return "결석";
+        }
+
+        if (pickup.request_status != null) {
+
+            switch (pickup.request_status) {
+
+                case PickupStatus.REQUEST_PENDING:
+
+                    return PickupRequestRepository
+                            .isRequestTimedOut(pickup)
+                            ? "요청 만료"
+                            : "하원 요청 중";
+
+                case PickupStatus.REQUEST_ACCEPTED:
+                    return "하원 요청 수락 완료";
+
+                case PickupStatus.REQUEST_CANCELED:
+                    return "하원 요청 취소";
+
+                case PickupStatus.REQUEST_EXPIRED:
+                    return "하원 요청 만료";
+            }
+        }
+
+        return "";
+    }
+
+    // ─────────────────────────────────────
+    // 대리 하원 취소
+    // ─────────────────────────────────────
+
+    private boolean canCancel(
+            DailyPickup pickup
+    ) {
+
+        // 백엔드의 실제 취소 조건과 동일하게 적용
+        return myUid != null
+                && isHelping(pickup)
+                && myUid.equals(pickup.guardian_id)
+                && isAccepted(pickup)
+                && pickup.status == PickupStatus.WAITING
+                && pickup.pickup_date != null
+                && pickup.pickup_date.compareTo(
+                PickupRepository.today()
+        ) > 0;
+    }
+
+    private void showCancelConfirmation(
+            DailyPickup pickup
+    ) {
+
+        if (!canCancel(pickup)
+                || cancelingPickups.contains(
+                pickup.pickup_id
+        )) {
+
+            return;
+        }
 
         new AlertDialog.Builder(activity)
                 .setTitle("대리 하원 취소")
-                .setMessage("수락한 대리 하원 일정을 취소하시겠습니까?")
-                .setNegativeButton("돌아가기", (dialog, which) -> {
-                    dialog.dismiss();
-                })
-                .setPositiveButton("취소하기", (dialog, which) -> {
-
-                    boolean canceled =
-                            ReceivedRequestStore.cancelAcceptedRequest(
-                                    requestId
-                            );
-
-                    if (canceled) {
-
-                        Toast.makeText(
-                                activity,
-                                "대리 하원 일정이 취소되었습니다. (테스트)",
-                                Toast.LENGTH_SHORT
-                        ).show();
-
-                        refreshSchedules();
-
-                    } else {
-
-                        Toast.makeText(
-                                activity,
-                                "현재 취소할 수 없는 요청입니다.",
-                                Toast.LENGTH_SHORT
-                        ).show();
-                    }
-                })
+                .setMessage(
+                        "수락한 대리 하원 일정을 취소하시겠습니까?"
+                )
+                .setNegativeButton(
+                        "돌아가기",
+                        null
+                )
+                .setPositiveButton(
+                        "취소하기",
+                        (dialog, which) ->
+                                cancelPickup(pickup)
+                )
                 .show();
     }
 
+    private void cancelPickup(
+            DailyPickup pickup
+    ) {
 
-    // 일정이 없을 때 안내 문구
-    private void showEmptyMessage(String message) {
+        if (!canCancel(pickup)
+                || !myUid.equals(
+                userRepository.getCurrentUserId()
+        )
+                || !cancelingPickups.add(
+                pickup.pickup_id
+        )) {
+
+            return;
+        }
+
+        renderDailySchedules();
+
+        // Firebase의 실제 대리 하원 취소 기능
+        requestRepository.cancelRequest(
+                        pickup.pickup_id,
+                        myUid
+                )
+                .addOnSuccessListener(unused -> {
+
+                    cancelingPickups.remove(
+                            pickup.pickup_id
+                    );
+
+                    if (!started
+                            || activity.isFinishing()
+                            || activity.isDestroyed()) {
+
+                        return;
+                    }
+
+                    Toast.makeText(
+                            activity,
+                            "대리 하원 일정이 취소되었습니다.",
+                            Toast.LENGTH_SHORT
+                    ).show();
+
+                    // Firestore 실시간 리스너가 변경 사항 반영
+                    renderCalendar();
+                })
+                .addOnFailureListener(e -> {
+
+                    cancelingPickups.remove(
+                            pickup.pickup_id
+                    );
+
+                    if (!started
+                            || activity.isFinishing()
+                            || activity.isDestroyed()) {
+
+                        return;
+                    }
+
+                    Log.e(
+                            TAG,
+                            "대리 하원 취소 실패",
+                            e
+                    );
+
+                    Toast.makeText(
+                            activity,
+                            "대리 하원 취소 실패: "
+                                    + e.getMessage(),
+                            Toast.LENGTH_LONG
+                    ).show();
+
+                    renderCalendar();
+                });
+    }
+
+    // ─────────────────────────────────────
+    // 공통 UI 및 날짜 처리
+    // ─────────────────────────────────────
+
+    private void showEmptyMessage(
+            String message
+    ) {
 
         emptyText.setText(message);
 
         emptyText.setVisibility(View.VISIBLE);
     }
 
-    // 선택 날짜를 YYYY-MM-DD 형태로 변환
     private String getDateKeyForDay(int day) {
 
-        Calendar date = (Calendar) visibleMonth.clone();
+        Calendar date =
+                (Calendar) visibleMonth.clone();
 
         date.set(Calendar.DAY_OF_MONTH, day);
 
-        return getDateKey(date);
-    }
-
-    private String getDateKey(Calendar date) {
-
-        return String.format(
-                Locale.US,
-                "%04d-%02d-%02d",
-                date.get(Calendar.YEAR),
-                date.get(Calendar.MONTH) + 1,
-                date.get(Calendar.DAY_OF_MONTH)
+        return formatDate(
+                "yyyy-MM-dd",
+                date.getTime()
         );
     }
 
-    // 노란 날짜 원, 일정 표시 점 생성
-    private GradientDrawable createCircle(int color) {
+    private String formatDate(
+            String pattern,
+            Date date
+    ) {
+
+        SimpleDateFormat formatter =
+                new SimpleDateFormat(
+                        pattern,
+                        Locale.KOREAN
+                );
+
+        formatter.setTimeZone(KST);
+
+        return formatter.format(date);
+    }
+
+    private GradientDrawable createCircle(
+            int color
+    ) {
 
         GradientDrawable drawable =
                 new GradientDrawable();
 
-        drawable.setShape(GradientDrawable.OVAL);
+        drawable.setShape(
+                GradientDrawable.OVAL
+        );
 
         drawable.setColor(color);
 
         return drawable;
     }
 
-    // dp를 실제 픽셀로 변환
     private int dp(float value) {
 
         return Math.round(
-                value * activity.getResources()
+                value
+                        * activity.getResources()
                         .getDisplayMetrics().density
         );
     }
 
-    // 테스트용 하원 일정 준비
-    private void prepareTestSchedules(Calendar today) {
-
-        // 오늘 : 다른 보호자에게 맡긴 내 아이 일정
-        addTestSchedule(
-                today,
-                "오후 4:00",
-                "하원 · 이지은님 (지우 엄마)",
-                TYPE_DELEGATED
-        );
-
-        // 이틀 뒤 : 내가 맡은 다른 아이 일정
-        Calendar helpingDate = (Calendar) today.clone();
-
-        helpingDate.add(Calendar.DAY_OF_MONTH, 2);
-
-        addTestSchedule(
-                helpingDate,
-                "오후 5:00",
-                "도움 · 김지우 (다른 아이 하원)",
-                TYPE_HELPING
-        );
-
-        // 닷새 뒤 : 다른 보호자에게 맡긴 일정
-        Calendar nextDate = (Calendar) today.clone();
-
-        nextDate.add(Calendar.DAY_OF_MONTH, 5);
-
-        addTestSchedule(
-                nextDate,
-                "오후 3:30",
-                "하원 · 박소연님 (수아 엄마)",
-                TYPE_DELEGATED
-        );
-
-        // 이전 달 조회 테스트용
-        Calendar previousMonth = (Calendar) today.clone();
-
-        previousMonth.add(Calendar.MONTH, -1);
-        previousMonth.set(Calendar.DAY_OF_MONTH, 8);
-
-        addTestSchedule(
-                previousMonth,
-                "오후 4:00",
-                "하원 · 테스트 보호자",
-                TYPE_DELEGATED
-        );
-
-        // 다음 달 조회 테스트용
-        Calendar nextMonth = (Calendar) today.clone();
-
-        nextMonth.add(Calendar.MONTH, 1);
-        nextMonth.set(Calendar.DAY_OF_MONTH, 8);
-
-        addTestSchedule(
-                nextMonth,
-                "오후 4:30",
-                "도움 · 테스트 아동",
-                TYPE_HELPING
-        );
-    }
-
-    private void addTestSchedule(
-            Calendar date,
-            String time,
-            String description,
-            int type
-    ) {
-
-        testSchedules.add(
-                new ScheduleItem(
-                        getDateKey(date),
-                        time,
-                        description,
-                        type
-                )
-        );
-    }
-
-    // 기존 테스트 일정과 수락한 하원 요청을 함께 가져오기
-    private List<ScheduleItem> getDisplaySchedules() {
-
-        // 기존 테스트 일정은 삭제하거나 변경하지 않음
-        List<ScheduleItem> schedules =
-                new ArrayList<>(testSchedules);
-
-        SimpleDateFormat timeFormat =
-                new SimpleDateFormat("a h:mm", Locale.KOREAN);
-
-        // 수락한 하원 요청을 홈 일정에 추가
-        for (ReceivedRequest request :
-                ReceivedRequestStore.getAcceptedRequests()) {
-
-            // 현재 테스트 사용자가 맡은 하원만 표시
-            if (!DemoScenarioData.CURRENT_USER_UID.equals(request.guardianUid)
-                    || request.pickupDateKey == null
-                    || request.pickupTimeMillis <= 0L) {
-                continue;
-            }
-
-
-            ScheduleItem acceptedSchedule = new ScheduleItem(
-                    request.pickupDateKey,
-                    timeFormat.format(
-                            new Date(request.pickupTimeMillis)
-                    ),
-                    "도움 · " + request.childName
-                            + " (" + request.guardianName + " 요청)",
-                    TYPE_HELPING
-            );
-
-            // 해당 일정이 어떤 수락 요청인지 구별
-            acceptedSchedule.requestId = request.id;
-
-            schedules.add(acceptedSchedule);
-
-        }
-
-        return schedules;
-    }
-
-    // 다른 화면에서 돌아오거나 요청을 수락했을 때 캘린더 갱신
+    // 기존 MainActivity와의 호환성 유지
     public void refreshSchedules() {
+
         renderCalendar();
     }
-
 }
-
