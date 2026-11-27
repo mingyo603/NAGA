@@ -5,16 +5,19 @@ import android.os.Bundle;
 import android.text.InputFilter;
 import android.widget.EditText;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.activity.EdgeToEdge;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.SwitchCompat;
+import com.example.naga.data.user.UserRepository;
 
 public class MyPageActivity extends AppCompatActivity {
 
     // 설정값을 기기에 저장하기 위한 저장소
     private SharedPreferences preferences;
+    private UserRepository userRepository;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -22,6 +25,7 @@ public class MyPageActivity extends AppCompatActivity {
 
         EdgeToEdge.enable(this);
         setContentView(R.layout.activity_my_page);
+        userRepository = new UserRepository();
 
         // 기존 시스템 바 여백 처리
         BottomTabNavigator.applySystemBars(
@@ -54,36 +58,64 @@ public class MyPageActivity extends AppCompatActivity {
     }
 
 
-    // 로컬 테스트용 프로필 이름 편집
+
+    // 실제 사용자 프로필 이름 조회 및 수정
     private void setupProfileEdit() {
 
         TextView nameView = findViewById(R.id.my_profile_name);
         TextView avatarView = findViewById(R.id.my_profile_avatar);
 
-        // 기존 화면의 이름을 기본값으로 사용
-        String defaultName = nameView.getText().toString();
+        // 사용자 정보를 불러오기 전에는 편집 버튼 비활성화
+        findViewById(R.id.btn_my_profile_edit).setEnabled(false);
 
-        String savedName = preferences.getString(
-                "demo_profile_name",
-                defaultName
-        );
+        nameView.setText("불러오는 중...");
+        avatarView.setText("");
 
-        if (savedName == null || savedName.trim().isEmpty()) {
-            savedName = defaultName;
-        }
+        String uid = userRepository.getCurrentUserId();
 
-        nameView.setText(savedName);
-        avatarView.setText(savedName.substring(0, 1));
+        // 실제 사용자 이름 조회
+        userRepository.getCurrentUserInfo()
+                .addOnSuccessListener(user -> {
 
-        // 기존 프로필 편집 버튼 연결
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    String name = user.name;
+
+                    if (name == null || name.trim().isEmpty()) {
+                        nameView.setText("");
+                        avatarView.setText("?");
+                    } else {
+                        nameView.setText(name);
+                        avatarView.setText(name.substring(0, 1));
+                    }
+
+                    findViewById(R.id.btn_my_profile_edit)
+                            .setEnabled(true);
+                })
+                .addOnFailureListener(e -> {
+
+                    nameView.setText("이름 불러오기 실패");
+
+                    Toast.makeText(
+                            this,
+                            "프로필 정보를 불러오지 못했습니다.",
+                            Toast.LENGTH_SHORT
+                    ).show();
+                });
+
+        // 프로필 편집 버튼
         findViewById(R.id.btn_my_profile_edit)
                 .setOnClickListener(v -> {
 
                     EditText input = new EditText(this);
                     input.setSingleLine(true);
+
                     input.setFilters(new InputFilter[]{
                             new InputFilter.LengthFilter(5)
                     });
+
                     input.setText(nameView.getText());
                     input.setSelection(input.getText().length());
 
@@ -108,24 +140,47 @@ public class MyPageActivity extends AppCompatActivity {
                                 return;
                             }
 
-                            // 로컬 테스트 데이터 저장
-                            preferences.edit()
-                                    .putString("demo_profile_name", newName)
-                                    .apply();
+                            // 중복 저장 방지
+                            button.setEnabled(false);
 
-                            // 화면에 즉시 반영
-                            nameView.setText(newName);
-                            avatarView.setText(
-                                    newName.substring(0, 1)
-                            );
+                            // 실제 사용자 이름 저장
+                            userRepository.updateUserName(uid, newName)
+                                    .addOnSuccessListener(unused -> {
 
-                            dialog.dismiss();
+                                        if (isFinishing() || isDestroyed()) {
+                                            return;
+                                        }
+
+                                        nameView.setText(newName);
+                                        avatarView.setText(
+                                                newName.substring(0, 1)
+                                        );
+
+                                        Toast.makeText(
+                                                this,
+                                                "이름이 수정되었습니다.",
+                                                Toast.LENGTH_SHORT
+                                        ).show();
+
+                                        dialog.dismiss();
+                                    })
+                                    .addOnFailureListener(e -> {
+
+                                        button.setEnabled(true);
+
+                                        Toast.makeText(
+                                                this,
+                                                "이름 수정에 실패했습니다.",
+                                                Toast.LENGTH_SHORT
+                                        ).show();
+                                    });
                         });
                     });
 
                     dialog.show();
                 });
     }
+
 
 
     // 로컬 테스트용 집 주소 수정
