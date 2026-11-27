@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/card_guardian"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginBottom="8dp"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:padding="8dp"
+    android:background="@drawable/bg_pickup_request_card">
+
+    <!-- 보호자 프로필 -->
+    <TextView
+        android:id="@+id/text_guardian_initial"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:gravity="center"
+        android:textSize="16sp"
+        android:textColor="#7B3D22"
+        android:background="@drawable/bg_pickup_request_avatar"
+        tools:text="이" />
+
+    <!-- 보호자 정보 -->
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:layout_marginStart="10dp"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/text_guardian_name"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:textColor="#333333"
+            tools:text="이지은" />
+
+        <TextView
+            android:id="@+id/text_guardian_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:text="• 하원 요청 가능"
+            android:textSize="11sp"
+            android:textColor="#2E6634" />
+
+        <TextView
+            android:id="@+id/text_guardian_distance"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:textSize="11sp"
+            android:textColor="#888888"
+            tools:text="거리 350m" />
+
+    </LinearLayout>
+
+    <!-- 요청 보내기 -->
+    <Button
+        android:id="@+id/btnGuardianRequest"
+        android:layout_width="wrap_content"
+        android:layout_height="48dp"
+        android:layout_marginStart="8dp"
+        android:text="요청 보내기"
+        android:textSize="12sp"
+        android:textAllCaps="false"
+        android:textColor="#222222"
+        android:backgroundTint="#FFAD17" />
+
+</LinearLayout>

@@ -4,6 +4,10 @@ import android.app.Application;
 import android.util.Log;
 
 import com.google.firebase.functions.FirebaseFunctions;
+import com.example.naga.data.noti.PushTokenRepository;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
+import com.google.firebase.firestore.FirebaseFirestore;
 
 /**
  * 앱 시작 시 한 번 실행된다.
@@ -17,6 +21,7 @@ import com.google.firebase.functions.FirebaseFunctions;
  *   firebase.json의 functions 에뮬레이터 host를 0.0.0.0으로 열어야 한다. (지금은 지원하지 않음)
  */
 public class NagaApp extends Application {
+    private static final String TAG = "NagaApp";
 
     private static final String FUNCTIONS_REGION = "asia-northeast3";
     private static final int FUNCTIONS_EMULATOR_PORT = 5001;
@@ -24,6 +29,8 @@ public class NagaApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        // 앱 시작 시 로그인된 사용자의 FCM 토큰 재등록
+        registerPushTokenIfLoggedIn();
 
         if (!BuildConfig.DEBUG) return;
 
@@ -34,5 +41,29 @@ public class NagaApp extends Application {
         FirebaseFunctions.getInstance(FUNCTIONS_REGION)
                 .useEmulator(host.trim(), FUNCTIONS_EMULATOR_PORT);
         Log.w("NagaApp", "Cloud Functions 에뮬레이터 사용: " + host + ":" + FUNCTIONS_EMULATOR_PORT);
+    }
+    // 앱 시작 시 이미 로그인한 사용자라면 FCM 토큰 등록
+    private void registerPushTokenIfLoggedIn() {
+        FirebaseUser currentUser =
+                FirebaseAuth.getInstance().getCurrentUser();
+
+        if (currentUser == null) {
+            return;
+        }
+
+        String uid = currentUser.getUid();
+
+        PushTokenRepository pushTokenRepository =
+                new PushTokenRepository(
+                        FirebaseFirestore.getInstance()
+                );
+
+        pushTokenRepository.registerCurrentToken(uid)
+                .addOnSuccessListener(unused ->
+                        Log.d(TAG, "FCM 토큰 재등록 성공")
+                )
+                .addOnFailureListener(e ->
+                        Log.w(TAG, "FCM 토큰 등록 실패", e)
+                );
     }
 }
