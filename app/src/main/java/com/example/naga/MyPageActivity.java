@@ -1031,6 +1031,18 @@ public class MyPageActivity extends AppCompatActivity {
                 new HashMap<>(previousSettings);
 
         updatedSettings.put(key, enabled);
+        if (NotiType.PICKUP_REQUEST.name().equals(key)) {
+
+            updatedSettings.put(
+                    NotiType.PICKUP_ACCEPTED.name(),
+                    enabled
+            );
+
+            updatedSettings.put(
+                    NotiType.PICKUP_CANCELED.name(),
+                    enabled
+            );
+        }
 
         // 여러 알림 설정이 동시에 저장되는 것을 방지
         setNotificationSwitchesEnabled(false);
