@@ -22,10 +22,12 @@ public class KindergartenManagementRepository {
     private final FirebaseFunctions functions;
 
     public KindergartenManagementRepository() {
-        auth = FirebaseAuth.getInstance();
-        functions = FirebaseFunctions.getInstance(
-                "asia-northeast3"
-        );
+        this(FirebaseAuth.getInstance(), FirebaseFunctions.getInstance("asia-northeast3"));
+    }
+
+    public KindergartenManagementRepository(FirebaseAuth auth, FirebaseFunctions functions) {
+        this.auth = auth;
+        this.functions = functions;
     }
 
     /**

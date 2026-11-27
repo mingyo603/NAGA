@@ -28,6 +28,8 @@ import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.GeoPoint;
 
 import org.junit.Test;
+import org.junit.Before;
+import org.junit.After;
 import org.junit.runner.RunWith;
 
 import java.util.ArrayList;
@@ -43,17 +45,23 @@ public class TeacherEnrollmentInstrumentedTest {
     private static final String TAG = "TeacherEnrollmentTest";
     private static final String PASSWORD = "Test123456!";
 
-    private final FirebaseAuth auth = FirebaseAuth.getInstance();
-    private final FirebaseFirestore db = FirebaseFirestore.getInstance();
+    private final KindergartenTestEmulator emulator = new KindergartenTestEmulator();
+    private FirebaseAuth auth;
+    private FirebaseFirestore db;
+    private KindergartenManagementRepository management;
+    private KindergartenRepository kindergartenRepository;
+    private TeacherEnrollmentRepository enrollment;
 
-    private final KindergartenManagementRepository management =
-            new KindergartenManagementRepository();
+    @Before public void setUp() {
+        emulator.open();
+        auth = emulator.auth;
+        db = emulator.db;
+        management = new KindergartenManagementRepository(auth, emulator.functions);
+        kindergartenRepository = new KindergartenRepository(auth, db, emulator.functions);
+        enrollment = new TeacherEnrollmentRepository(auth, db, emulator.functions);
+    }
 
-    private final KindergartenRepository kindergartenRepository =
-            new KindergartenRepository();
-
-    private final TeacherEnrollmentRepository enrollment =
-            new TeacherEnrollmentRepository();
+    @After public void tearDown() throws Exception { emulator.close(); }
 
     private static class TestAccount {
 
@@ -105,7 +113,7 @@ public class TeacherEnrollmentInstrumentedTest {
         userData.put("home_geo", null);
         userData.put("profile_img", null);
 
-        await(userRef(account.uid).set(userData));
+        KindergartenTestEmulator.seed(userRef(account.uid).getPath(), userData);
     }
 
     private void signIn(TestAccount account) throws Exception {
@@ -176,6 +184,8 @@ public class TeacherEnrollmentInstrumentedTest {
         List<String> cleanupErrors = new ArrayList<>();
 
         String kgId = null;
+        String firstCode = null;
+        String renewedCode = null;
         boolean testPassed = false;
 
         try {
@@ -207,12 +217,12 @@ public class TeacherEnrollmentInstrumentedTest {
             assertNotNull(kindergarten);
             assertEquals(kgId, kindergarten.kg_id);
 
-            String firstCode = kindergarten.invite_code;
+            firstCode = kindergarten.invite_code;
 
             assertNotNull("초대코드가 없습니다.", firstCode);
             assertTrue(
-                    "초대코드는 6자리 숫자여야 합니다.",
-                    firstCode.matches("\\d{6}")
+                    "초대코드는 영문 대문자와 숫자를 포함한 6자리여야 합니다.",
+                    firstCode.matches("(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]{6}")
             );
 
             assertNotNull(
@@ -221,12 +231,12 @@ public class TeacherEnrollmentInstrumentedTest {
             );
 
             // 4. 초대코드 재발급
-            String renewedCode = await(
+            renewedCode = await(
                     management.regenerateInviteCode()
             );
 
             assertNotNull(renewedCode);
-            assertTrue(renewedCode.matches("\\d{6}"));
+            assertTrue(renewedCode.matches("(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]{6}"));
 
             Kindergarten renewedKindergarten = await(
                     kindergartenRepository.getKindergarten(kgId)
@@ -403,6 +413,8 @@ public class TeacherEnrollmentInstrumentedTest {
                             );
                         }
 
+                        if (firstCode != null) safeDelete(db.document("invite_codes/" + firstCode), cleanupErrors);
+                        if (renewedCode != null) safeDelete(db.document("invite_codes/" + renewedCode), cleanupErrors);
                         safeDelete(
                                 kindergartenRef(kgId),
                                 cleanupErrors
@@ -428,6 +440,8 @@ public class TeacherEnrollmentInstrumentedTest {
                 try {
 
                     signIn(account);
+                    KindergartenTestEmulator.deleteNotifications(account.uid);
+                    safeDelete(db.document("invite_attempts/" + account.uid), cleanupErrors);
 
                     safeDelete(
                             userRef(account.uid),
@@ -477,7 +491,7 @@ public class TeacherEnrollmentInstrumentedTest {
 
         try {
 
-            await(reference.delete());
+            KindergartenTestEmulator.delete(reference.getPath());
 
         } catch (Exception e) {
 

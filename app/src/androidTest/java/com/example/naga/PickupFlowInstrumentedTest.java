@@ -177,21 +177,26 @@ public class PickupFlowInstrumentedTest {
                 .document(helper).get()).toObject(PickupTarget.class);
         assertEquals(PickupStatus.RESPONSE_ACCEPTED, target.response);
 
-        // 5. 출발: 대리 하원만 이동 중(20). 도우미 자기 아이 하원은 건드리지 않는다
-        Integer moved = await(locationRepo.depart(helper, KG_GEO, TravelMode.WALK));
-        assertEquals(Integer.valueOf(1), moved);
-        assertEquals(PickupStatus.MOVING, read(pA.pickup_id).status);
-        DocumentSnapshot loc = await(locRef().get());
-        assertTrue("출발하면 위치 문서가 생겨야 해요", loc.exists());
-        @SuppressWarnings("unchecked")
-        List<String> viewers = (List<String>) loc.get("viewer_ids");
-        assertTrue("요청한 엄마는 위치를 볼 수 있어야 해요", viewers.contains(mom));
-        assertTrue("담당 교사는 위치를 볼 수 있어야 해요", viewers.contains(teacher));
-        assertNull("인계 전에는 ETA가 없어야 해요", loc.get("eta_min"));
+        // 5. 인계 전에는 출발(위치 공유)할 수 없다 — 유치원으로 가는 동안은 위치를 공유하지 않음
+        awaitFailure(locationRepo.depart(helper, KG_GEO, TravelMode.WALK));
+        assertFalse("인계 전에는 위치 문서가 없어야 해요", await(locRef().get()).exists());
 
         // 6. 교사 확인 (인계 완료 30)
         await(pickupRepo.completeHandover(pA.pickup_id, teacher));
         assertEquals(PickupStatus.HANDED_OVER, read(pA.pickup_id).status);
+
+        // 6-2. 출발: 인계받은 대리 하원만 위치 공유 시작 (유치원 → 목적지). 하원 상태는 30 그대로
+        Integer moved = await(locationRepo.depart(helper, KG_GEO, TravelMode.WALK));
+        assertEquals(Integer.valueOf(1), moved);
+        assertEquals(PickupStatus.HANDED_OVER, read(pA.pickup_id).status);
+        DocumentSnapshot loc = await(locRef().get());
+        assertTrue("출발하면 위치 문서가 생겨야 해요", loc.exists());
+        assertEquals(pA.pickup_id, loc.getString("pickup_id"));
+        @SuppressWarnings("unchecked")
+        List<String> viewers = (List<String>) loc.get("viewer_ids");
+        assertTrue("요청한 엄마는 위치를 볼 수 있어야 해요", viewers.contains(mom));
+        assertTrue("담당 교사는 위치를 볼 수 있어야 해요", viewers.contains(teacher));
+        assertNull("첫 위치 전송 전에는 ETA가 없어야 해요", loc.get("eta_min"));
 
         // 7. 위치 전송: 인계 후라 바로 ETA 계산 (가짜 Tmap: 5분, 1200m)
         await(locationRepo.updateLocation(helper, KG_GEO));
@@ -267,11 +272,11 @@ public class PickupFlowInstrumentedTest {
         assertTrue(cand.walk_min > 0);
         assertTrue(cand.drive_min > 0);
 
-        // 요청 → 수락 → 출발 → 교사 확인
+        // 요청 → 수락 → 교사 확인 → 출발(위치 공유 시작)
         await(realRequestRepo.sendRequest(pA.pickup_id, mom, "진짜 Tmap 테스트", cand));
         await(realRequestRepo.acceptRequest(pA.pickup_id, helper));
-        await(realLocationRepo.depart(helper, KG_GEO, TravelMode.WALK));
         await(pickupRepo.completeHandover(pA.pickup_id, teacher));
+        await(realLocationRepo.depart(helper, KG_GEO, TravelMode.WALK));
 
         // 위치 전송: 진짜 Tmap으로 유치원 → 엄마 집까지 ETA·남은 거리
         await(realLocationRepo.updateLocation(helper, KG_GEO));
@@ -302,15 +307,15 @@ public class PickupFlowInstrumentedTest {
                         Tasks.forResult(new Route(300, 1200, Collections.emptyList())));
         LocationRepository loc = new LocationRepository(db, (kg, uid, pickupId) -> Tasks.forResult(null), countingRoutes);
 
-        // 대리 하원 준비: 요청 → 수락 → 출발 → 교사 확인
+        // 대리 하원 준비: 요청 → 수락 → 교사 확인 → 출발
         DailyPickup pA = await(pickupRepo.ensureTodayPickup(childA));
         await(pickupRepo.ensureTodayPickup(childB));
         PickupRequestRepository.NearbyGuardian cand =
                 find(await(req.findNearbyGuardians(pA, mom, MOM_HOME)), helper);
         await(req.sendRequest(pA.pickup_id, mom, "움직임 테스트", cand));
         await(req.acceptRequest(pA.pickup_id, helper));
-        await(loc.depart(helper, KG_GEO, TravelMode.WALK));
         await(pickupRepo.completeHandover(pA.pickup_id, teacher));
+        await(loc.depart(helper, KG_GEO, TravelMode.WALK));
 
         // 1) 인계 후 첫 위치 → Tmap 1번, ETA 10분
         GeoPoint p0 = new GeoPoint(37.56650, 126.97800);
@@ -415,7 +420,7 @@ public class PickupFlowInstrumentedTest {
         assertEquals(Long.valueOf(4), await(locRef().get()).getLong("eta_min"));
     }
 
-    /** 요청 → 수락 → 출발 → 교사 확인(30)까지 진행한 대리 하원 */
+    /** 요청 → 수락 → 교사 확인(30) → 출발(위치 공유 시작)까지 진행한 대리 하원 */
     private DailyPickup handedOverProxy(LocationRepository loc) throws Exception {
         DailyPickup pA = await(pickupRepo.ensureTodayPickup(childA));
         await(pickupRepo.ensureTodayPickup(childB));
@@ -423,8 +428,8 @@ public class PickupFlowInstrumentedTest {
                 find(await(requestRepo.findNearbyGuardians(pA, mom, MOM_HOME)), helper);
         await(requestRepo.sendRequest(pA.pickup_id, mom, "테스트 요청", cand));
         await(requestRepo.acceptRequest(pA.pickup_id, helper));
-        await(loc.depart(helper, KG_GEO, TravelMode.WALK));
         await(pickupRepo.completeHandover(pA.pickup_id, teacher));
+        await(loc.depart(helper, KG_GEO, TravelMode.WALK));
         return pA;
     }
 
