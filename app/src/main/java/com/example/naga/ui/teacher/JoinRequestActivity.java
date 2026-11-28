@@ -8,11 +8,9 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
-import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -22,9 +20,16 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.example.naga.R;
 import com.example.naga.data.child.ChildRepository;
 import com.example.naga.data.common.model.Child;
+import com.example.naga.data.common.model.Kindergarten;
+import com.example.naga.data.kindergarten.KindergartenRepository;
+import com.example.naga.data.kindergarten.KindergartenManagementRepository;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.QuerySnapshot;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Locale;
 
 public class JoinRequestActivity extends AppCompatActivity {
 
@@ -34,16 +39,30 @@ public class JoinRequestActivity extends AppCompatActivity {
     TextView tabPending;
     TextView tabCompleted;
 
+    // 초대 코드 화면
+    TextView tvCenterName;
+    TextView tvInviteCode;
+    TextView tvInviteExpiry;
+    TextView btnCopy;
+    TextView btnRegenerate;
+
     ArrayList<RequestItem> pendingRequests = new ArrayList<>();
     ArrayList<RequestItem> completedRequests = new ArrayList<>();
 
     boolean showPending = true;
     boolean isLoading = false;
 
-    String centerCode = "SKY247";
+    boolean isInviteLoading = false;
+    boolean isRegeneratingInviteCode = false;
+
+    String centerCode = "";
+    String currentKgId = "";
     String classId = "";
 
     ChildRepository childRepository;
+
+    KindergartenRepository kindergartenRepository;
+    KindergartenManagementRepository kindergartenManagementRepository;
 
     static class RequestItem {
 
@@ -56,10 +75,12 @@ public class JoinRequestActivity extends AppCompatActivity {
         boolean processing;
 
         RequestItem(String childId, String name, String detail) {
+
             this.childId = childId;
             this.name = name;
             this.detail = detail;
             this.role = "학부모";
+
             this.initial = name == null || name.isEmpty()
                     ? "?"
                     : name.substring(0, 1);
@@ -73,6 +94,11 @@ public class JoinRequestActivity extends AppCompatActivity {
 
         childRepository = new ChildRepository();
 
+        kindergartenRepository = new KindergartenRepository();
+
+        kindergartenManagementRepository =
+                new KindergartenManagementRepository();
+
         TeacherBottomNavHelper.setup(
                 this,
                 TeacherBottomNavHelper.CHILDREN
@@ -84,6 +110,13 @@ public class JoinRequestActivity extends AppCompatActivity {
         tabPending = findViewById(R.id.tab_pending);
         tabCompleted = findViewById(R.id.tab_completed);
 
+        // 초대 코드 화면 연결
+        tvCenterName = findViewById(R.id.tv_center_name);
+        tvInviteCode = findViewById(R.id.tv_invite_code);
+        tvInviteExpiry = findViewById(R.id.tv_invite_expiry);
+        btnCopy = findViewById(R.id.btn_copy);
+        btnRegenerate = findViewById(R.id.btn_regenerate);
+
         // 원 코드 카드 배경
         View codeCard = findViewById(R.id.code_card);
 
@@ -92,8 +125,7 @@ public class JoinRequestActivity extends AppCompatActivity {
         codeCard.setBackground(codeBackground);
 
         // 복사 버튼 배경
-        TextView copyButton = findViewById(R.id.btn_copy);
-        copyButton.setBackground(rounded(Color.WHITE, 50));
+        btnCopy.setBackground(rounded(Color.WHITE, 50));
 
         // 탭 전체 배경
         View tabContainer = findViewById(R.id.tab_container);
@@ -102,8 +134,22 @@ public class JoinRequestActivity extends AppCompatActivity {
         tabBackground.setStroke(dp(1), 0xFFF0E3C0);
         tabContainer.setBackground(tabBackground);
 
+        // 원 초대 코드 및 담당 반 자동 조회
+        loadInviteCode();
+
         // 원 코드 복사
-        copyButton.setOnClickListener(v -> {
+        btnCopy.setOnClickListener(v -> {
+
+            if (centerCode == null || centerCode.trim().isEmpty()) {
+
+                Toast.makeText(
+                        this,
+                        "초대 코드를 불러오는 중입니다.",
+                        Toast.LENGTH_SHORT
+                ).show();
+
+                return;
+            }
 
             ClipboardManager clipboard =
                     (ClipboardManager) getSystemService(
@@ -124,103 +170,386 @@ public class JoinRequestActivity extends AppCompatActivity {
             ).show();
         });
 
+        // 초대 코드 재발급
+        btnRegenerate.setOnClickListener(v -> {
+
+            new AlertDialog.Builder(this)
+                    .setTitle("초대 코드 재발급")
+                    .setMessage(
+                            "새로운 초대 코드를 발급하시겠어요?\n" +
+                                    "기존 초대 코드는 더 이상 사용할 수 없습니다."
+                    )
+                    .setNegativeButton("취소", null)
+                    .setPositiveButton("재발급", (dialog, which) -> {
+                        regenerateInviteCode();
+                    })
+                    .show();
+        });
+
         // 대기 중 탭
         tabPending.setOnClickListener(v -> {
+
             showPending = true;
             renderRequests();
         });
 
         // 처리 완료 탭
         tabCompleted.setOnClickListener(v -> {
+
             showPending = false;
             renderRequests();
         });
 
-        // 빈 목록 문구를 누르면 반 ID 변경
-        tvEmpty.setOnClickListener(v -> showClassIdDialog());
-
-        // 전달된 반 ID가 있으면 사용
-        String receivedClassId = getIntent().getStringExtra("classId");
-
-        if (receivedClassId != null
-                && !receivedClassId.trim().isEmpty()) {
-
-            classId = receivedClassId.trim();
-            loadRequests();
-
-        } else {
-            requestContainer.post(this::showClassIdDialog);
-        }
-
+        // 초기 화면
         renderRequests();
     }
 
-    // 반 ID 입력
-    void showClassIdDialog() {
+    // 현재 로그인한 교사의 소속 원 정보 조회
+    void loadInviteCode() {
 
-        EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setText(classId);
-        input.setHint("담당 반 ID를 입력해주세요.");
-        input.setInputType(InputType.TYPE_CLASS_TEXT);
+        if (isInviteLoading) {
+            return;
+        }
 
-        int padding = dp(14);
-        input.setPadding(padding, padding, padding, padding);
+        isInviteLoading = true;
 
-        LinearLayout layout = new LinearLayout(this);
-        layout.setPadding(dp(22), dp(8), dp(22), 0);
-        layout.addView(
-                input,
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-        );
+        tvInviteCode.setText("불러오는 중...");
 
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("반 ID 입력")
-                .setMessage("가입 요청을 조회할 담당 반 ID를 입력해주세요.")
-                .setView(layout)
-                .setCancelable(false)
-                .setNegativeButton("취소", (d, which) -> {
-                    if (classId.isEmpty()) {
-                        tvEmpty.setText("반 ID를 입력하면 가입 요청을 조회할 수 있습니다.");
-                        tvEmpty.setVisibility(View.VISIBLE);
+        if (FirebaseAuth.getInstance().getCurrentUser() == null) {
+
+            isInviteLoading = false;
+
+            tvInviteCode.setText("로그인 필요");
+            tvEmpty.setText("로그인이 필요합니다.");
+            tvEmpty.setVisibility(View.VISIBLE);
+
+            Toast.makeText(
+                    this,
+                    "로그인이 필요합니다.",
+                    Toast.LENGTH_SHORT
+            ).show();
+
+            return;
+        }
+
+        String uid = FirebaseAuth.getInstance()
+                .getCurrentUser()
+                .getUid();
+
+        FirebaseFirestore.getInstance()
+                .collection("users")
+                .document(uid)
+                .get()
+                .addOnSuccessListener(document -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
                     }
+
+                    if (!document.exists()) {
+
+                        isInviteLoading = false;
+
+                        tvInviteCode.setText("원 정보 없음");
+                        tvEmpty.setText("사용자 정보를 찾을 수 없습니다.");
+                        tvEmpty.setVisibility(View.VISIBLE);
+
+                        Toast.makeText(
+                                this,
+                                "사용자 정보를 찾을 수 없습니다.",
+                                Toast.LENGTH_SHORT
+                        ).show();
+
+                        return;
+                    }
+
+                    String kgId = document.getString("kg_id");
+
+                    if (kgId == null || kgId.trim().isEmpty()) {
+
+                        isInviteLoading = false;
+
+                        tvInviteCode.setText("소속 원 없음");
+                        tvEmpty.setText("소속된 원이 없습니다.");
+                        tvEmpty.setVisibility(View.VISIBLE);
+
+                        Toast.makeText(
+                                this,
+                                "소속된 원이 없습니다.",
+                                Toast.LENGTH_SHORT
+                        ).show();
+
+                        return;
+                    }
+
+                    currentKgId = kgId.trim();
+
+                    // 담당 반 자동 조회
+                    loadTeacherClass(uid);
+
+                    // 원 초대 코드 조회
+                    kindergartenRepository.getKindergarten(currentKgId)
+                            .addOnSuccessListener(this::displayInviteCode)
+                            .addOnFailureListener(e -> {
+
+                                isInviteLoading = false;
+
+                                showError(
+                                        "원 초대 코드를 불러오지 못했습니다.",
+                                        e
+                                );
+                            });
                 })
-                .setPositiveButton("조회", null)
-                .create();
+                .addOnFailureListener(e -> {
 
-        dialog.setOnShowListener(d -> {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                    .setOnClickListener(v -> {
+                    isInviteLoading = false;
 
-                        String enteredId =
-                                input.getText().toString().trim();
-
-                        if (enteredId.isEmpty()) {
-                            input.setError("반 ID를 입력해주세요.");
-                            return;
-                        }
-
-                        classId = enteredId;
-                        dialog.dismiss();
-
-                        pendingRequests.clear();
-                        completedRequests.clear();
-
-                        loadRequests();
-                    });
-        });
-
-        dialog.show();
+                    showError(
+                            "사용자 정보를 불러오지 못했습니다.",
+                            e
+                    );
+                });
     }
 
-    // 실제 서버에서 대기 중 및 승인 완료 원생 조회
+    // 로그인한 교사의 담당 반 자동 조회
+    void loadTeacherClass(String teacherUid) {
+
+        if (currentKgId == null || currentKgId.trim().isEmpty()) {
+            tvEmpty.setText("소속 원 정보를 확인할 수 없습니다.");
+            tvEmpty.setVisibility(View.VISIBLE);
+            return;
+        }
+
+        tvEmpty.setVisibility(View.VISIBLE);
+        tvEmpty.setText("담당 반 정보를 불러오는 중입니다.");
+
+        FirebaseFirestore.getInstance()
+                .collection(com.example.naga.data.common.FirestorePaths.KINDERGARTENS)
+                .document(currentKgId)
+                .collection(com.example.naga.data.common.FirestorePaths.CLASSES)
+                .whereEqualTo("teacher_id", teacherUid)
+                .limit(1)
+                .get()
+                .addOnSuccessListener(snapshot -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    if (snapshot.isEmpty()) {
+
+                        classId = "";
+
+                        tvEmpty.setText("담당 반 정보를 찾을 수 없습니다.");
+                        tvEmpty.setVisibility(View.VISIBLE);
+
+                        return;
+                    }
+
+                    // Firestore 반 문서 ID
+                    classId = snapshot.getDocuments()
+                            .get(0)
+                            .getId();
+
+                    // 담당 반 확인 후 가입 요청 조회
+                    loadRequests();
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    classId = "";
+
+                    tvEmpty.setText("담당 반 정보를 불러오지 못했습니다.");
+                    tvEmpty.setVisibility(View.VISIBLE);
+
+                    showError(
+                            "담당 반 정보를 불러오지 못했습니다.",
+                            e
+                    );
+                });
+    }
+
+    // 원 정보 화면 표시
+    void displayInviteCode(Kindergarten kindergarten) {
+
+        isInviteLoading = false;
+
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+
+        if (kindergarten == null) {
+
+            tvInviteCode.setText("초대 코드 없음");
+
+            return;
+        }
+
+        // 원 이름
+        if (kindergarten.name != null
+                && !kindergarten.name.trim().isEmpty()) {
+
+            tvCenterName.setText(kindergarten.name);
+
+        } else {
+
+            tvCenterName.setText("원 초대 코드");
+        }
+
+        // 초대 코드
+        centerCode = kindergarten.invite_code == null
+                ? ""
+                : kindergarten.invite_code.trim();
+
+        if (centerCode.isEmpty()) {
+
+            tvInviteCode.setText("초대 코드 없음");
+
+        } else {
+
+            tvInviteCode.setText(centerCode);
+        }
+
+        // 초대 코드 만료일
+        if (kindergarten.invite_code_expires_at != null) {
+
+            String expiry = new SimpleDateFormat(
+                    "yyyy.MM.dd HH:mm까지 유효",
+                    Locale.KOREA
+            ).format(
+                    kindergarten.invite_code_expires_at.toDate()
+            );
+
+            tvInviteExpiry.setText(expiry);
+
+        } else {
+
+            tvInviteExpiry.setText("유효기간 정보가 없습니다.");
+        }
+
+        btnRegenerate.setEnabled(true);
+        btnRegenerate.setAlpha(1f);
+        btnRegenerate.setText("초대 코드 재발급");
+    }
+
+    // 초대 코드 재발급
+    void regenerateInviteCode() {
+
+        if (isRegeneratingInviteCode) {
+            return;
+        }
+
+        if (currentKgId == null || currentKgId.trim().isEmpty()) {
+
+            Toast.makeText(
+                    this,
+                    "원 정보를 먼저 불러와 주세요.",
+                    Toast.LENGTH_SHORT
+            ).show();
+
+            return;
+        }
+
+        isRegeneratingInviteCode = true;
+
+        btnRegenerate.setEnabled(false);
+        btnRegenerate.setText("재발급 중...");
+
+        kindergartenManagementRepository.regenerateInviteCode()
+                .addOnSuccessListener(newCode -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    if (newCode == null || newCode.trim().isEmpty()) {
+
+                        isRegeneratingInviteCode = false;
+
+                        btnRegenerate.setEnabled(true);
+                        btnRegenerate.setText("초대 코드 재발급");
+
+                        Toast.makeText(
+                                this,
+                                "새 초대 코드를 확인하지 못했습니다.",
+                                Toast.LENGTH_SHORT
+                        ).show();
+
+                        return;
+                    }
+
+                    // 새 코드 우선 화면에 표시
+                    centerCode = newCode.trim();
+                    tvInviteCode.setText(centerCode);
+
+                    // 만료일과 원 이름 갱신
+                    kindergartenRepository.getKindergarten(currentKgId)
+                            .addOnSuccessListener(kindergarten -> {
+
+                                if (isFinishing() || isDestroyed()) {
+                                    return;
+                                }
+
+                                isRegeneratingInviteCode = false;
+
+                                displayInviteCode(kindergarten);
+
+                                Toast.makeText(
+                                        this,
+                                        "새 초대 코드가 발급되었습니다.",
+                                        Toast.LENGTH_SHORT
+                                ).show();
+                            })
+                            .addOnFailureListener(e -> {
+
+                                if (isFinishing() || isDestroyed()) {
+                                    return;
+                                }
+
+                                // 코드 발급 자체는 성공했으므로 유지
+                                isRegeneratingInviteCode = false;
+
+                                btnRegenerate.setEnabled(true);
+                                btnRegenerate.setAlpha(1f);
+                                btnRegenerate.setText("초대 코드 재발급");
+
+                                Toast.makeText(
+                                        this,
+                                        "새 초대 코드는 발급되었지만 유효기간을 갱신하지 못했습니다.",
+                                        Toast.LENGTH_LONG
+                                ).show();
+                            });
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    isRegeneratingInviteCode = false;
+
+                    btnRegenerate.setEnabled(true);
+                    btnRegenerate.setAlpha(1f);
+                    btnRegenerate.setText("초대 코드 재발급");
+
+                    showError(
+                            "초대 코드 재발급에 실패했습니다.",
+                            e
+                    );
+                });
+    }
+
+    // 실제 서버에서 대기 중인 원생 및 승인 완료 원생 조회
     void loadRequests() {
 
         if (classId == null || classId.trim().isEmpty()) {
-            showClassIdDialog();
+
+            tvEmpty.setText("담당 반 정보를 확인할 수 없습니다.");
+            tvEmpty.setVisibility(View.VISIBLE);
+
             return;
         }
 
@@ -241,7 +570,12 @@ public class JoinRequestActivity extends AppCompatActivity {
         childRepository.getPendingChildrenByClass(classId)
                 .addOnSuccessListener(snapshot -> {
 
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
                     pendingRequests.clear();
+
                     addChildrenFromSnapshot(
                             snapshot,
                             pendingRequests
@@ -251,6 +585,10 @@ public class JoinRequestActivity extends AppCompatActivity {
 
                 })
                 .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
 
                     isLoading = false;
 
@@ -269,6 +607,10 @@ public class JoinRequestActivity extends AppCompatActivity {
         childRepository.getApprovedChildrenByClass(classId)
                 .addOnSuccessListener(snapshot -> {
 
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
                     completedRequests.clear();
 
                     addChildrenFromSnapshot(
@@ -277,12 +619,17 @@ public class JoinRequestActivity extends AppCompatActivity {
                     );
 
                     isLoading = false;
-                    renderRequests();
 
+                    renderRequests();
                 })
                 .addOnFailureListener(e -> {
 
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
                     isLoading = false;
+
                     renderRequests();
 
                     showError(
@@ -389,8 +736,10 @@ public class JoinRequestActivity extends AppCompatActivity {
         );
 
         if (isLoading) {
+
             tvEmpty.setText("가입 요청을 불러오는 중입니다.");
             tvEmpty.setVisibility(View.VISIBLE);
+
             return;
         }
 
@@ -402,10 +751,11 @@ public class JoinRequestActivity extends AppCompatActivity {
         );
 
         if (currentList.isEmpty()) {
+
             tvEmpty.setText(
                     showPending
-                            ? "가입 요청이 없습니다.\n눌러서 반 ID를 변경할 수 있습니다."
-                            : "처리 완료된 요청이 없습니다.\n눌러서 반 ID를 변경할 수 있습니다."
+                            ? "가입 요청이 없습니다."
+                            : "처리 완료된 요청이 없습니다."
             );
         }
 
@@ -636,11 +986,13 @@ public class JoinRequestActivity extends AppCompatActivity {
         }
 
         if (item.childId == null || item.childId.trim().isEmpty()) {
+
             Toast.makeText(
                     this,
                     "아이 ID를 확인할 수 없습니다.",
                     Toast.LENGTH_SHORT
             ).show();
+
             return;
         }
 
@@ -653,6 +1005,10 @@ public class JoinRequestActivity extends AppCompatActivity {
 
         task.addOnSuccessListener(unused -> {
 
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+
             Toast.makeText(
                     this,
                     accepted
@@ -664,6 +1020,10 @@ public class JoinRequestActivity extends AppCompatActivity {
             loadRequests();
 
         }).addOnFailureListener(e -> {
+
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
 
             item.processing = false;
 

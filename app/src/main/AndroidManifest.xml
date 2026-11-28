@@ -128,16 +128,6 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
-            android:name="com.example.naga.ui.center.SearchCenterActivity"
-            android:exported="false"
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity
-            android:name="com.example.naga.ui.center.SelectClassActivity"
-            android:exported="false"
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity
             android:name="com.example.naga.ui.center.JoinCenterWaitingTActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
@@ -211,6 +201,24 @@
         <activity
             android:name=".NotificationActivity"
             android:exported="false" />
+
+        <!-- 선생님 원 가입 화면 -->
+        <activity
+            android:name="com.example.naga.ui.teacher.JoinCenterTActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 가입 완료 화면 -->
+        <activity
+            android:name="com.example.naga.ui.center.CenterJoinSuccessActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 가입 거절 화면 -->
+        <activity
+            android:name="com.example.naga.ui.center.CenterJoinRejectedActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
     </application>
 

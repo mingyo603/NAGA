@@ -20,11 +20,10 @@ import androidx.appcompat.widget.SwitchCompat;
 import com.example.naga.R;
 import com.example.naga.data.auth.AuthRepository;
 import com.example.naga.data.common.model.NotiType;
-import com.example.naga.data.common.model.UserPrivate;
 import com.example.naga.data.user.UserRepository;
 import com.example.naga.ui.auth.LoginActivity;
 
-import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -56,10 +55,8 @@ public class TeacherMypageActivity extends AppCompatActivity {
 
     String userId;
 
-    // private/info의 기존 알림 설정을 유지하기 위한 Map
     Map<String, Boolean> notificationSettings = new HashMap<>();
 
-    // 교사 알림 종류
     final String PICKUP_ALARM_TYPE =
             NotiType.PICKUP_GUARDIAN_CHANGED.name();
 
@@ -79,10 +76,11 @@ public class TeacherMypageActivity extends AppCompatActivity {
         authRepository = new AuthRepository();
         userRepository = new UserRepository();
 
-        if (FirebaseAuth.getInstance().getCurrentUser() != null) {
-            userId = FirebaseAuth.getInstance()
-                    .getCurrentUser()
-                    .getUid();
+        // AuthRepository를 통해 현재 로그인 사용자 확인
+        FirebaseUser currentUser = authRepository.getCurrentUser();
+
+        if (currentUser != null) {
+            userId = currentUser.getUid();
         }
 
         switchPickupAlarm = findViewById(R.id.switch_pickup_alarm);
@@ -100,10 +98,8 @@ public class TeacherMypageActivity extends AppCompatActivity {
         setupSwitch(switchPickupAlarm);
         setupSwitch(switchJoinAlarm);
 
-        // 기존 private/info 알림 설정 불러오기
         loadAlarmSettings();
 
-        // 하원 알림 변경
         switchPickupAlarm.setOnCheckedChangeListener(
                 (buttonView, isChecked) -> {
 
@@ -119,7 +115,6 @@ public class TeacherMypageActivity extends AppCompatActivity {
                 }
         );
 
-        // 가입 요청 알림 변경
         switchJoinAlarm.setOnCheckedChangeListener(
                 (buttonView, isChecked) -> {
 
@@ -228,11 +223,11 @@ public class TeacherMypageActivity extends AppCompatActivity {
         );
     }
 
+
     // private/info에서 알림 설정 불러오기
     void loadAlarmSettings() {
 
         if (userId == null) {
-
             Toast.makeText(
                     this,
                     "로그인이 필요합니다.",
@@ -261,16 +256,29 @@ public class TeacherMypageActivity extends AppCompatActivity {
                         return;
                     }
 
-                    // 기존 알림 설정 전체를 복사한다.
                     notificationSettings = new HashMap<>();
 
-                    if (userPrivate.notification_settings != null) {
-                        notificationSettings.putAll(
-                                userPrivate.notification_settings
-                        );
+                    // NotiType의 모든 항목을 기본값 true로 초기화
+                    for (NotiType type : NotiType.values()) {
+                        notificationSettings.put(type.name(), true);
                     }
 
-                    // 설정이 없는 경우 기본값은 true
+                    // Firestore에 저장된 기존 설정 반영
+                    if (userPrivate.notification_settings != null) {
+                        for (NotiType type : NotiType.values()) {
+
+                            Boolean savedValue =
+                                    userPrivate.notification_settings.get(type.name());
+
+                            if (savedValue != null) {
+                                notificationSettings.put(
+                                        type.name(),
+                                        savedValue
+                                );
+                            }
+                        }
+                    }
+
                     boolean pickupEnabled = getAlarmSetting(
                             PICKUP_ALARM_TYPE
                     );
@@ -279,7 +287,6 @@ public class TeacherMypageActivity extends AppCompatActivity {
                             JOIN_ALARM_TYPE
                     );
 
-                    // 리스너가 실행되지 않도록 로딩 상태 유지
                     switchPickupAlarm.setChecked(pickupEnabled);
                     switchJoinAlarm.setChecked(joinEnabled);
 
@@ -298,12 +305,12 @@ public class TeacherMypageActivity extends AppCompatActivity {
                 });
     }
 
+
     // 알림 설정값 확인
     boolean getAlarmSetting(String notiType) {
 
         Boolean enabled = notificationSettings.get(notiType);
 
-        // 기존 설정이 없으면 기본값 true
         return enabled == null || enabled;
     }
 
@@ -334,11 +341,9 @@ public class TeacherMypageActivity extends AppCompatActivity {
             return;
         }
 
-        // 기존 값 백업
         Map<String, Boolean> previousSettings =
                 new HashMap<>(notificationSettings);
 
-        // 기존 설정 Map에서 해당 알림 종류만 변경
         notificationSettings.put(notiType, isEnabled);
 
         isSavingAlarmSettings = true;
@@ -346,7 +351,6 @@ public class TeacherMypageActivity extends AppCompatActivity {
         switchPickupAlarm.setEnabled(false);
         switchJoinAlarm.setEnabled(false);
 
-        // UserRepository의 기존 알림 설정 API 사용
         userRepository.updateNotificationSettings(
                 userId,
                 new HashMap<>(notificationSettings)
@@ -361,18 +365,12 @@ public class TeacherMypageActivity extends AppCompatActivity {
             switchPickupAlarm.setEnabled(true);
             switchJoinAlarm.setEnabled(true);
 
-            Toast.makeText(
-                    this,
-                    "알림 설정이 저장되었습니다.",
-                    Toast.LENGTH_SHORT
-            ).show();
         }).addOnFailureListener(e -> {
 
             if (isFinishing() || isDestroyed()) {
                 return;
             }
 
-            // 저장 실패 시 기존 설정 복구
             notificationSettings = previousSettings;
 
             restoreAlarmSwitch(
@@ -548,7 +546,8 @@ public class TeacherMypageActivity extends AppCompatActivity {
                 return;
             }
 
-            if (FirebaseAuth.getInstance().getCurrentUser() == null) {
+            // AuthRepository를 통해 로그인 상태 확인
+            if (authRepository.getCurrentUser() == null) {
                 Toast.makeText(
                         this,
                         "로그인 정보를 확인할 수 없습니다.",
@@ -559,7 +558,6 @@ public class TeacherMypageActivity extends AppCompatActivity {
 
             dialog.dismiss();
 
-            // 비밀번호는 최종 확인 후 UserRepository로 전달
             showWithdrawConfirmDialog(password);
         });
 
@@ -586,7 +584,8 @@ public class TeacherMypageActivity extends AppCompatActivity {
             return;
         }
 
-        if (FirebaseAuth.getInstance().getCurrentUser() == null) {
+        // AuthRepository를 통해 로그인 상태 확인
+        if (authRepository.getCurrentUser() == null) {
             Toast.makeText(
                     this,
                     "로그인 정보를 확인할 수 없습니다.",
@@ -608,7 +607,6 @@ public class TeacherMypageActivity extends AppCompatActivity {
                         return;
                     }
 
-                    // 로컬 프로필 정보 정리
                     getSharedPreferences(
                             "teacher_profile",
                             MODE_PRIVATE
