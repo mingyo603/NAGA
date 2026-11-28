@@ -15,6 +15,7 @@ import com.example.naga.data.common.model.User;
 import com.example.naga.data.common.model.UserRole;
 import com.example.naga.data.common.model.UserPrivate;
 
+import com.example.naga.ui.auth.LoginActivity;
 import com.google.android.gms.tasks.Tasks;
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.FirebaseException;
@@ -163,8 +164,8 @@ public class AuthRepositoryInstrumentedTest {
                     new CountDownLatch(1);
 
             // 3. 테스트 전화번호 인증
-            try (ActivityScenario<MainActivity> scenario =
-                         ActivityScenario.launch(MainActivity.class)) {
+            try (ActivityScenario<LoginActivity> scenario =
+                         ActivityScenario.launch(LoginActivity.class)) {
 
                 scenario.onActivity(activity -> {
 

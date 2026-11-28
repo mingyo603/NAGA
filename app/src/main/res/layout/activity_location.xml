@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/location_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FFF6DC">
+
+    <!-- 위치 확인 화면의 콘텐츠 영역 -->
+    <FrameLayout
+        android:id="@+id/location_content"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintBottom_toTopOf="@id/bottomTab"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+
+        <!-- 하원 진행 상태 영역 -->
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:fillViewport="true">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="20dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="하원 진행 현황"
+                    android:textSize="22sp"
+                    android:textStyle="bold"
+                    android:textColor="#252525" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="20dp"
+                    android:padding="16dp"
+                    android:orientation="vertical"
+                    android:background="@drawable/bg_notification_card">
+
+                    <TextView
+                        android:id="@+id/text_location_child"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="하원 일정 확인 중"
+                        android:textSize="17sp"
+                        android:textStyle="bold"
+                        android:textColor="#252525" />
+
+                    <TextView
+                        android:id="@+id/text_location_status"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:text="하원 대기"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
+                        android:textColor="#9866D3" />
+
+                    <TextView
+                        android:id="@+id/text_location_datetime"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:textSize="13sp"
+                        android:textColor="#777777" />
+
+                    <TextView
+                        android:id="@+id/text_location_guide"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="16dp"
+                        android:textSize="13sp"
+                        android:textColor="#666666" />
+
+                </LinearLayout>
+
+            </LinearLayout>
+        </ScrollView>
+
+
+    </FrameLayout>
+
+    <!-- 공통 하단 TabBar -->
+    <include
+        android:id="@+id/bottomTab"
+        layout="@layout/layout_bottom_tab"
+        android:layout_width="0dp"
+        android:layout_height="100dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+</androidx.constraintlayout.widget.ConstraintLayout>
