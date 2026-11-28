@@ -264,11 +264,6 @@ public class MainActivity extends AppCompatActivity {
         super.onResume();
 
         updateHomeNewRequestCard();
-
-        if (homeCalendarController != null) {
-
-            homeCalendarController.refreshSchedules();
-        }
     }
 
     @Override
