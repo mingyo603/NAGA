@@ -23,6 +23,7 @@ import com.example.naga.data.noti.FirestoreNotificationSender;
 import com.example.naga.data.pickup.PickupRepository;
 import com.example.naga.data.pickup.PickupRequestRepository;
 import com.example.naga.data.user.UserRepository;
+import com.example.naga.data.location.TmapClient;
 
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.ListenerRegistration;
@@ -183,7 +184,7 @@ public class MainActivity extends AppCompatActivity {
                         db,
                         notificationSender,
                         chatRepository,
-                        null
+                        new TmapClient(BuildConfig.TMAP_APP_KEY)
                 );
 
         // 홈 요청 카드 UI 연결
