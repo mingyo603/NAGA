@@ -1,0 +1,98 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "daily_pickups",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "kg_id", "order": "ASCENDING" },
+        { "fieldPath": "class_id", "order": "ASCENDING" },
+        { "fieldPath": "pickup_date", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "daily_pickups",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "child_id", "order": "ASCENDING" },
+        { "fieldPath": "pickup_date", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "daily_pickups",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "guardian_id", "order": "ASCENDING" },
+        { "fieldPath": "pickup_date", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "daily_pickups",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "request_status", "order": "ASCENDING" },
+        { "fieldPath": "requested_at", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "daily_pickups",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "request_status", "order": "ASCENDING" },
+        { "fieldPath": "pickup_date", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "targets",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [
+        { "fieldPath": "user_id", "order": "ASCENDING" },
+        { "fieldPath": "pickup_date", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "chat_rooms",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "participants", "arrayConfig": "CONTAINS" },
+        { "fieldPath": "last_msg_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "helper_stats",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "year_month", "order": "ASCENDING" },
+        { "fieldPath": "score", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "children",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "kg_id", "order": "ASCENDING" },
+        { "fieldPath": "class_id", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "users",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "kg_id", "order": "ASCENDING" },
+        { "fieldPath": "role", "order": "ASCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": [
+    {
+      "collectionGroup": "teacher_requests",
+      "fieldPath": "user_id",
+      "indexes": [
+        { "order": "ASCENDING", "queryScope": "COLLECTION" },
+        { "order": "DESCENDING", "queryScope": "COLLECTION" },
+        { "arrayConfig": "CONTAINS", "queryScope": "COLLECTION" },
+        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
+      ]
+    }
+  ]
+}
