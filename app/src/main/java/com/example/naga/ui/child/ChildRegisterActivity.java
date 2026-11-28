@@ -14,7 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.example.naga.R;
-import com.example.naga.data.child.ChildRepository;
+import com.example.naga.data.auth.AuthRepository;
 import com.example.naga.data.common.model.Child;
 import com.example.naga.ui.auth.SignupCompleteActivity;
 import com.google.android.material.button.MaterialButton;
@@ -51,7 +51,7 @@ public class ChildRegisterActivity extends AppCompatActivity {
 
     MaterialButton btnSave;
 
-    ChildRepository childRepository;
+    AuthRepository authRepository;
 
     String selectedGender = "";
     String selectedBirth = "";
@@ -85,7 +85,7 @@ public class ChildRegisterActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.child_register);
 
-        childRepository = new ChildRepository();
+        authRepository = new AuthRepository();
 
         // 이전 화면에서 부모 정보 전달받기
         receiveSignupData();
@@ -396,18 +396,6 @@ public class ChildRegisterActivity extends AppCompatActivity {
             return;
         }
 
-        // 기존 부모 주소 좌표 확인
-        if (!hasValidSignupGeo()) {
-
-            Toast.makeText(
-                    this,
-                    "주소 정보가 올바르지 않습니다. 이전 화면에서 주소를 다시 확인해주세요.",
-                    Toast.LENGTH_LONG
-            ).show();
-
-            return;
-        }
-
         // Child 모델 생성
         Child child = new Child();
 
@@ -425,12 +413,11 @@ public class ChildRegisterActivity extends AppCompatActivity {
         btnSave.setText("등록 중...");
         updateSaveButton();
 
-        // 실제 백엔드 아이 등록 API 호출
-        childRepository.addChild(
+        // AuthRepository의 회원가입 자녀 등록 재시도 함수 호출
+        authRepository.retrySignupChild(
                 child,
-                selectedRelation,
-                ChildRepository.SIGNUP_REQUEST_ID
-        ).addOnSuccessListener(childId -> {
+                selectedRelation
+        ).addOnSuccessListener(unused -> {
 
             isSaving = false;
 
@@ -441,7 +428,7 @@ public class ChildRegisterActivity extends AppCompatActivity {
             ).show();
 
             // 가입 완료 화면으로 이동
-            goToSignupComplete(childId, childName);
+            goToSignupComplete(null, childName);
 
         }).addOnFailureListener(e -> {
 
@@ -484,8 +471,7 @@ public class ChildRegisterActivity extends AppCompatActivity {
         intent.putExtra("latitude", signupLatitude);
         intent.putExtra("longitude", signupLongitude);
 
-        // 서버에서 반환한 실제 아이 정보 전달
-        intent.putExtra("childId", childId);
+        // 서버에서 반환한 아이 ID는 현재 retrySignupChild가 반환하지 않으므로 전달하지 않음
         intent.putExtra("childName", childName);
         intent.putExtra("childBirth", selectedBirth);
         intent.putExtra("childGender", selectedGender);

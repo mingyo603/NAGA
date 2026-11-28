@@ -4,7 +4,6 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.text.method.HideReturnsTransformationMethod;
 import android.text.method.PasswordTransformationMethod;
-import android.view.View;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.TextView;
@@ -18,12 +17,16 @@ import com.example.naga.data.auth.AuthRepository;
 import com.example.naga.data.user.UserRepository;
 import com.example.naga.data.common.model.User;
 import com.example.naga.data.common.model.UserRole;
+import com.example.naga.data.noti.PushTokenRepository;
 
 import com.example.naga.ui.center.JoinCenterActivity;
 import com.example.naga.ui.teacher.SelectRoleActivity;
+import com.example.naga.ui.teacher.MainTeacherActivity;
+import com.example.naga.MainActivity;
 
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
+import com.google.firebase.firestore.FirebaseFirestore;
 
 public class LoginActivity extends AppCompatActivity {
 
@@ -68,34 +71,28 @@ public class LoginActivity extends AppCompatActivity {
 
         // 아이디 찾기
         findViewById(R.id.tvFindId).setOnClickListener(v -> {
-
             Intent intent = new Intent(
                     LoginActivity.this,
                     FindIdActivity.class
             );
-
             startActivity(intent);
         });
 
         // 비밀번호 찾기
         findViewById(R.id.tvFindPassword).setOnClickListener(v -> {
-
             Intent intent = new Intent(
                     LoginActivity.this,
                     FindPWDActivity.class
             );
-
             startActivity(intent);
         });
 
         // 회원가입
         tvSignUp.setOnClickListener(v -> {
-
             Intent intent = new Intent(
                     LoginActivity.this,
                     SignupActivity.class
             );
-
             startActivity(intent);
         });
 
@@ -104,7 +101,6 @@ public class LoginActivity extends AppCompatActivity {
 
             if (PasswordVisible) {
 
-                // 비밀번호 숨기기
                 etPassword.setTransformationMethod(
                         PasswordTransformationMethod.getInstance()
                 );
@@ -115,7 +111,6 @@ public class LoginActivity extends AppCompatActivity {
 
             } else {
 
-                // 비밀번호 보이기
                 etPassword.setTransformationMethod(
                         HideReturnsTransformationMethod.getInstance()
                 );
@@ -127,6 +122,54 @@ public class LoginActivity extends AppCompatActivity {
 
             etPassword.setSelection(etPassword.length());
         });
+
+        // 자동 로그인 확인
+        checkAutoLogin();
+    }
+
+    // 앱 실행 시 기존 로그인 여부 확인
+    void checkAutoLogin() {
+
+        FirebaseUser currentUser = authRepository.getCurrentUser();
+
+        if (currentUser == null) {
+            return;
+        }
+
+        btnLogin.setEnabled(false);
+
+        userRepository.getUser(currentUser.getUid())
+                .addOnSuccessListener(user -> {
+
+                    if (user == null || user.role == null) {
+
+                        FirebaseAuth.getInstance().signOut();
+
+                        btnLogin.setEnabled(true);
+
+                        Toast.makeText(
+                                this,
+                                "회원정보를 확인할 수 없습니다.",
+                                Toast.LENGTH_SHORT
+                        ).show();
+
+                        return;
+                    }
+
+                    moveByRole(user);
+                })
+                .addOnFailureListener(e -> {
+
+                    FirebaseAuth.getInstance().signOut();
+
+                    btnLogin.setEnabled(true);
+
+                    Toast.makeText(
+                            this,
+                            "회원정보를 불러오지 못했습니다.",
+                            Toast.LENGTH_SHORT
+                    ).show();
+                });
     }
 
     // Firebase 실제 로그인
@@ -153,7 +196,7 @@ public class LoginActivity extends AppCompatActivity {
                 .addOnSuccessListener(authResult -> {
 
                     FirebaseUser firebaseUser =
-                            FirebaseAuth.getInstance().getCurrentUser();
+                            authRepository.getCurrentUser();
 
                     if (firebaseUser == null) {
                         loginFailed("로그인 정보를 확인할 수 없습니다.");
@@ -176,7 +219,7 @@ public class LoginActivity extends AppCompatActivity {
                                     return;
                                 }
 
-                                moveByRole(user.role);
+                                moveByRole(user);
                             })
                             .addOnFailureListener(e -> {
 
@@ -195,37 +238,79 @@ public class LoginActivity extends AppCompatActivity {
                 });
     }
 
-    // 사용자 역할에 따라 화면 이동
-    void moveByRole(String role) {
+    // 사용자 역할 및 원 소속 여부에 따라 화면 이동
+    void moveByRole(User user) {
 
-        if (UserRole.PARENT.name().equals(role)) {
+        // 로그인 및 자동 로그인 성공 시 FCM 토큰 등록
+        FirebaseUser firebaseUser =
+                FirebaseAuth.getInstance().getCurrentUser();
 
-            Intent intent = new Intent(
-                    LoginActivity.this,
-                    JoinCenterActivity.class
-            );
+        if (firebaseUser != null) {
 
-            startActivity(intent);
-            finish();
+            new PushTokenRepository(FirebaseFirestore.getInstance())
+                    .registerCurrentToken(firebaseUser.getUid())
+                    .addOnFailureListener(e ->
+                            android.util.Log.e(
+                                    "LoginActivity",
+                                    "FCM 토큰 등록 실패",
+                                    e
+                            )
+                    );
+        }
 
-        } else if (UserRole.TEACHER.name().equals(role)) {
+        String kgId = user.kg_id;
 
-            Intent intent = new Intent(
-                    LoginActivity.this,
-                    SelectRoleActivity.class
-            );
+        boolean hasKindergarten =
+                kgId != null && !kgId.trim().isEmpty();
 
-            startActivity(intent);
-            finish();
+        Intent intent;
+
+        if (UserRole.PARENT.name().equals(user.role)) {
+
+            // 학부모
+            if (hasKindergarten) {
+
+                intent = new Intent(
+                        LoginActivity.this,
+                        MainActivity.class
+                );
+
+            } else {
+
+                intent = new Intent(
+                        LoginActivity.this,
+                        JoinCenterActivity.class
+                );
+            }
+
+        } else if (UserRole.TEACHER.name().equals(user.role)) {
+
+            // 교사
+            if (hasKindergarten) {
+
+                intent = new Intent(
+                        LoginActivity.this,
+                        MainTeacherActivity.class
+                );
+
+            } else {
+
+                intent = new Intent(
+                        LoginActivity.this,
+                        SelectRoleActivity.class
+                );
+            }
 
         } else {
 
             FirebaseAuth.getInstance().signOut();
 
-            loginFailed(
-                    "등록되지 않은 회원 유형입니다."
-            );
+            loginFailed("등록되지 않은 회원 유형입니다.");
+            return;
         }
+
+        startActivity(intent);
+        finish();
     }
 
     // 로그인 실패 처리
