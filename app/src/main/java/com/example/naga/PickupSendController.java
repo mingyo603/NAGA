@@ -1827,14 +1827,25 @@ public class PickupSendController {
 
         statusView.setText("• " + status);
 
-        distanceView.setText(
+        String distanceText = distance >= 0
+                ? "직선거리 약 " + distance + "m"
+                : "거리 정보 없음";
 
-                distance >= 0
+        if (candidate != null) {
 
-                        ? "직선거리 약 " + distance + "m"
+            String walkText = candidate.walk_min != null
+                    ? candidate.walk_min + "분"
+                    : "확인 불가";
 
-                        : "거리 정보 없음"
-        );
+            String driveText = candidate.drive_min != null
+                    ? candidate.drive_min + "분"
+                    : "확인 불가";
+
+            distanceText += "\n도보 " + walkText
+                    + " · 차량 " + driveText;
+        }
+
+        distanceView.setText(distanceText);
 
         if (candidate == null) {
 
