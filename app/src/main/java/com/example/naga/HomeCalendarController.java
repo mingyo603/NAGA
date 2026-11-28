@@ -21,6 +21,7 @@ import com.example.naga.data.noti.FirestoreNotificationSender;
 import com.example.naga.data.pickup.PickupRepository;
 import com.example.naga.data.pickup.PickupRequestRepository;
 import com.example.naga.data.user.UserRepository;
+import com.example.naga.data.location.TmapClient;
 
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.ListenerRegistration;
@@ -152,7 +153,7 @@ public class HomeCalendarController {
                 db,
                 notificationSender,
                 chatRepository,
-                null
+                new TmapClient(BuildConfig.TMAP_APP_KEY)
         );
 
         // 처음에는 이번 달 오늘 날짜 선택
@@ -230,6 +231,7 @@ public class HomeCalendarController {
     // Firebase 일정 조회
     // ─────────────────────────────────────
 
+
     private void loadSchedules() {
 
         removeListeners();
@@ -274,10 +276,26 @@ public class HomeCalendarController {
 
                         if (child != null) {
 
+                            String childId = doc.getId();
+
                             myChildren.put(
-                                    doc.getId(),
+                                    childId,
                                     child
                             );
+
+                            // 승인된 자녀의 오늘 하원 문서 자동 생성
+                            if (child.status == ChildStatus.APPROVED) {
+
+                                pickupRepository.ensureTodayPickup(childId)
+                                        .addOnFailureListener(e -> {
+
+                                            Log.e(
+                                                    TAG,
+                                                    "오늘 하원 문서 생성 실패: " + childId,
+                                                    e
+                                            );
+                                        });
+                            }
                         }
                     }
 
@@ -298,6 +316,7 @@ public class HomeCalendarController {
                     renderCalendar();
                 });
     }
+
 
     private void subscribeMonthPickups(int token) {
 
