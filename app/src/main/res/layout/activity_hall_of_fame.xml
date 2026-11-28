@@ -216,6 +216,7 @@
                         android:textColor="#999999" />
 
                     <TextView
+                        android:id="@+id/text_hof_second_rank"
                         android:layout_width="match_parent"
                         android:layout_height="76dp"
                         android:layout_marginTop="8dp"
@@ -276,6 +277,7 @@
                         android:textColor="#999999" />
 
                     <TextView
+                        android:id="@+id/text_hof_first_rank"
                         android:layout_width="match_parent"
                         android:layout_height="106dp"
                         android:layout_marginTop="8dp"
@@ -330,6 +332,7 @@
                         android:textColor="#999999" />
 
                     <TextView
+                        android:id="@+id/text_hof_third_rank"
                         android:layout_width="match_parent"
                         android:layout_height="62dp"
                         android:layout_marginTop="8dp"
@@ -345,9 +348,9 @@
 
             </LinearLayout>
 
-            <!-- 전체: 어린이집 단위 순위는 아직 미확정 -->
+            <!-- 로딩, 빈 결과, 오류, 추가 공동 순위 및 전체 탭 안내 -->
             <TextView
-                android:id="@+id/hof_center_ranking_placeholder"
+                android:id="@+id/hof_status"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="32dp"
