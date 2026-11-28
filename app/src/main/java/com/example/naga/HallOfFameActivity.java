@@ -44,6 +44,9 @@ public class HallOfFameActivity extends AppCompatActivity {
     private final int[] counts = {R.id.text_hof_first_count,
             R.id.text_hof_second_count, R.id.text_hof_third_count};
 
+    private final int[] ranks = {R.id.text_hof_first_rank,
+            R.id.text_hof_second_rank, R.id.text_hof_third_rank};
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -59,7 +62,7 @@ public class HallOfFameActivity extends AppCompatActivity {
         bannerMonth = findViewById(R.id.text_hof_banner_month);
         bannerSchool = findViewById(R.id.text_hof_banner_school);
         parentRanking = findViewById(R.id.hof_parent_ranking);
-        status = findViewById(R.id.hof_center_ranking_placeholder);
+        status = findViewById(R.id.hof_status);
         userRepository = new UserRepository();
         kindergartenRepository = new KindergartenRepository();
         hallRepository = new HallOfFameRepository(FirebaseFirestore.getInstance());
@@ -67,7 +70,6 @@ public class HallOfFameActivity extends AppCompatActivity {
         btnCurrent.setOnClickListener(v -> showPeriod(0));
         btnPrevious.setOnClickListener(v -> showPeriod(1));
         btnAll.setOnClickListener(v -> showPeriod(2));
-        showPeriod(selectedPeriod);
     }
 
     @Override
@@ -170,35 +172,41 @@ public class HallOfFameActivity extends AppCompatActivity {
             showStatus("해당 월의 하원 도움 기록이 없습니다.");
             return;
         }
-        boolean[] filled = new boolean[3];
-        for (int i = 0; i < 3; i++) setRankingItem(i, "—", "기록 없음", "");
+        for (int i = 0; i < 3; i++) setRankingItem(i, "—", "기록 없음", "", "—");
+        int slot = 0;
         StringBuilder extra = new StringBuilder();
+        // Repository가 반환한 순서와 실제 순위를 그대로 사용한다.
         for (HallOfFameRepository.RankEntry entry : entries) {
-            if (entry == null || entry.rank < 1 || entry.rank > 3 || entry.stat == null || entry.user == null) continue;
-            int i = entry.rank - 1;
+            if (entry == null || entry.rank < 1 || entry.stat == null || entry.user == null) continue;
             String name = entry.user.name;
             if (name == null || name.trim().isEmpty()) name = "보호자";
             name = name.trim();
             String count = "하원 도움 " + entry.stat.help_count + "회";
-            if (!filled[i]) {
+            if (slot < 3) {
                 String initial = name.substring(0, name.offsetByCodePoints(0, 1));
-                setRankingItem(i, initial, name, count);
-                filled[i] = true;
+                setRankingItem(slot, initial, name, count, String.valueOf(entry.rank));
             } else {
                 if (extra.length() > 0) extra.append('\n');
                 extra.append("공동 ").append(entry.rank).append("위 · ")
                         .append(name).append(" · ").append(count);
             }
+            slot++;
+        }
+        if (slot == 0) {
+            parentRanking.setVisibility(View.GONE);
+            showStatus("해당 월의 하원 도움 기록이 없습니다.");
+            return;
         }
         parentRanking.setVisibility(View.VISIBLE);
         if (extra.length() == 0) status.setVisibility(View.GONE);
         else showStatus(extra.toString());
     }
 
-    private void setRankingItem(int index, String initial, String name, String count) {
+    private void setRankingItem(int index, String initial, String name, String count, String rank) {
         ((TextView) findViewById(initials[index])).setText(initial);
         ((TextView) findViewById(names[index])).setText(name);
         ((TextView) findViewById(counts[index])).setText(count);
+        ((TextView) findViewById(ranks[index])).setText(rank);
     }
 
     private void updateFilterButton(TextView button, boolean selected) {
