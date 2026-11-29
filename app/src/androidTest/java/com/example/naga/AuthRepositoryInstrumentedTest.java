@@ -415,40 +415,42 @@ public class AuthRepositoryInstrumentedTest {
             if (createdUid != null) {
 
                 try {
-                    Tasks.await(
-                            FirestorePaths.privateInfo(
-                                    db,
-                                    createdUid
-                            ).delete(),
-                            15,
-                            TimeUnit.SECONDS
-                    );
-
-                    Tasks.await(
-                            db.collection(FirestorePaths.USERS)
-                                    .document(createdUid)
-                                    .delete(),
-                            15,
-                            TimeUnit.SECONDS
-                    );
-
-                    FirebaseUser currentUser =
-                            auth.getCurrentUser();
-
-                    if (currentUser != null
-                            && createdUid.equals(
-                            currentUser.getUid())) {
-
+                    try {
                         Tasks.await(
-                                currentUser.delete(),
+                                FirestorePaths.privateInfo(
+                                        db,
+                                        createdUid
+                                ).delete(),
                                 15,
                                 TimeUnit.SECONDS
                         );
+
+                        Tasks.await(
+                                db.collection(FirestorePaths.USERS)
+                                        .document(createdUid)
+                                        .delete(),
+                                15,
+                                TimeUnit.SECONDS
+                        );
+                    } catch (Exception ignored) {
+                        FirebaseUser currentUser =
+                                auth.getCurrentUser();
+
+                        if (currentUser != null
+                                && createdUid.equals(
+                                currentUser.getUid())) {
+
+                            Tasks.await(
+                                    currentUser.delete(),
+                                    15,
+                                    TimeUnit.SECONDS
+                            );
+                        }
+
+                        Log.d(TAG, "테스트 데이터 정리 완료");
                     }
 
-                    Log.d(TAG, "테스트 데이터 정리 완료");
-
-                } catch (Exception cleanupError) {
+                    } catch (Exception cleanupError) {
                     Log.e(
                             TAG,
                             "테스트 데이터 정리 실패: " +
