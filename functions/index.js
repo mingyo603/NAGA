@@ -579,6 +579,9 @@ Object.assign(exports, require("./kindergartenManagement"));
 
 Object.assign(exports, require("./teacherDirectory"));
 
+// 회원 탈퇴: Firestore 정리 후 Auth 계정 삭제 (같은 번호로 재가입 가능)
+Object.assign(exports, require("./accountDeletion"));
+
 // Recovery can leave a phone-only account if the app terminates before cleanup.
 const { getAuth } = require("firebase-admin/auth");
 const { cleanupRecoveryAccounts } = require("./accountRecoveryCleanup");
