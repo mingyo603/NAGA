@@ -13,19 +13,18 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.example.naga.R;
 import com.example.naga.data.common.model.Child;
 import com.example.naga.data.common.model.ChildGuardian;
+import com.example.naga.data.common.model.ChildStatus;
 import com.example.naga.data.common.model.DailyPickup;
 import com.example.naga.data.common.model.KindergartenClass;
 import com.example.naga.data.common.model.PickupStatus;
 import com.example.naga.data.common.model.User;
 import com.example.naga.data.noti.FirestoreNotificationSender;
 import com.example.naga.data.pickup.PickupRepository;
-import com.google.android.gms.tasks.Task;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.ListenerRegistration;
@@ -36,7 +35,6 @@ import com.google.android.material.card.MaterialCardView;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -62,19 +60,33 @@ public class MainTeacherActivity extends AppCompatActivity {
     private FirebaseFirestore db;
     private PickupRepository pickupRepository;
 
+    // 실시간 리스너
+    private ListenerRegistration teacherProfileListener;
+    private ListenerRegistration kindergartenListener;
     private ListenerRegistration pickupListener;
+
+    // 가입 요청 리스너 분리
+    private ListenerRegistration childRequestListener;
+    private ListenerRegistration teacherRequestListener;
 
     private String teacherUid;
     private String kindergartenId;
     private String classId;
 
+    // 유치원 및 담당 반 이름
+    private String kindergartenName;
+    private String teacherClassName;
+
     private boolean activityActive = false;
+
     private int pickupLoadVersion = 0;
+    private int classLoadVersion = 0;
 
     private final Map<String, Child> childCache = new HashMap<>();
 
-    // 실제 가입 요청 조회 기능 연결 전까지는 0건
-    private int newJoinRequestCount = 0;
+    // 원생 및 교사 가입 요청 수
+    private int childJoinRequestCount = 0;
+    private int teacherJoinRequestCount = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -97,7 +109,6 @@ public class MainTeacherActivity extends AppCompatActivity {
         layoutPickupList = findViewById(R.id.layout_pickup_list);
         cardNewRequest = findViewById(R.id.card_new_request);
 
-        // Firebase 초기화
         db = FirebaseFirestore.getInstance();
 
         FirestoreNotificationSender sender =
@@ -117,12 +128,10 @@ public class MainTeacherActivity extends AppCompatActivity {
         requestIconBg.setCornerRadius(dp(50));
         tvRequestIcon.setBackground(requestIconBg);
 
-        // 새 가입 요청 카드 클릭
         cardNewRequest.setOnClickListener(v -> openJoinRequest());
 
-        updateNewRequestCount();
+        tvNewRequestCount.setText("새 가입 요청 확인 중...");
 
-        // 초기 요약 숫자
         updateSummary();
     }
 
@@ -132,14 +141,8 @@ public class MainTeacherActivity extends AppCompatActivity {
 
         activityActive = true;
 
-        // 화면에 다시 진입할 때 실시간 데이터 구독
+        // 교사 정보 실시간 구독
         loadTeacherClass();
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        loadTeacherName();
     }
 
     @Override
@@ -148,36 +151,22 @@ public class MainTeacherActivity extends AppCompatActivity {
 
         activityActive = false;
 
-        if (pickupListener != null) {
-            pickupListener.remove();
-            pickupListener = null;
-        }
+        // 비동기 작업의 이전 결과 무효화
+        pickupLoadVersion++;
+        classLoadVersion++;
+
+        removeTeacherProfileListener();
+        removeKindergartenListener();
+        removePickupListener();
+        removeRequestListeners();
     }
 
-    // 마이페이지와 동일한 교사 이름 사용
-    void loadTeacherName() {
-
-        String teacherName = getSharedPreferences(
-                "teacher_profile",
-                MODE_PRIVATE
-        ).getString("name", "김민지");
-
-        if (teacherName == null || teacherName.trim().isEmpty()) {
-            teacherName = "김민지";
-        }
-
-        TextView tvTeacherName = findViewById(R.id.tv_teacher_name);
-
-        if (tvTeacherName != null) {
-            tvTeacherName.setText(teacherName);
-        }
-    }
-
-    // 로그인한 교사의 원 / 담당 반 조회
+    // 교사 프로필 실시간 구독
     private void loadTeacherClass() {
 
         if (FirebaseAuth.getInstance().getCurrentUser() == null) {
             showToast("로그인 정보를 확인할 수 없어요.");
+            tvNewRequestCount.setText("새 가입 요청 0건");
             return;
         }
 
@@ -185,54 +174,204 @@ public class MainTeacherActivity extends AppCompatActivity {
                 .getCurrentUser()
                 .getUid();
 
-        db.collection("users")
-                .document(teacherUid)
-                .get()
-                .addOnSuccessListener(userSnapshot -> {
+        removeTeacherProfileListener();
 
-                    if (!activityActive || isFinishing()) return;
+        teacherProfileListener = db.collection("users")
+                .document(teacherUid)
+                .addSnapshotListener((userSnapshot, error) -> {
+
+                    if (!activityActive || isFinishing()) {
+                        return;
+                    }
+
+                    if (error != null) {
+                        showToast("교사 정보를 불러오지 못했어요.");
+                        return;
+                    }
+
+                    if (userSnapshot == null || !userSnapshot.exists()) {
+                        showToast("교사 정보를 찾을 수 없어요.");
+                        showEmptyPickup();
+                        resetJoinRequestCounts();
+                        return;
+                    }
 
                     User user = userSnapshot.toObject(User.class);
 
-                    if (user == null || user.kg_id == null
+                    if (user == null) {
+                        return;
+                    }
+
+                    updateTeacherName(user.name);
+
+                    if (user.kg_id == null
                             || user.kg_id.trim().isEmpty()) {
 
-                        showToast("소속 기관 정보를 찾을 수 없어요.");
+                        kindergartenId = null;
+                        classId = null;
+
+                        kindergartenName = null;
+                        teacherClassName = null;
+
+                        removeKindergartenListener();
+                        removePickupListener();
+                        removeRequestListeners();
+
+                        resetJoinRequestCounts();
+
+                        tvCenterClassInfo.setText("소속 기관 없음");
                         showEmptyPickup();
                         return;
                     }
 
-                    kindergartenId = user.kg_id;
+                    String newKindergartenId = user.kg_id.trim();
 
-                    findTeacherClass();
-                })
-                .addOnFailureListener(e -> {
+                    // 소속 원이 변경되었거나 담당 반이 아직 조회되지 않은 경우
+                    if (!newKindergartenId.equals(kindergartenId)
+                            || classId == null) {
 
-                    if (!activityActive) return;
+                        kindergartenId = newKindergartenId;
+                        classId = null;
 
-                    showToast("교사 정보를 불러오지 못했어요.");
-                    showEmptyPickup();
+                        kindergartenName = null;
+                        teacherClassName = null;
+
+                        removeKindergartenListener();
+                        removePickupListener();
+                        removeRequestListeners();
+
+                        resetJoinRequestCounts();
+
+                        tvCenterClassInfo.setText("기관 정보 확인 중...");
+
+                        listenKindergartenName();
+                        findTeacherClass();
+                    }
                 });
+    }
+
+    // 교사 이름 화면 갱신
+    private void updateTeacherName(String name) {
+
+        TextView tvTeacherName = findViewById(R.id.tv_teacher_name);
+
+        if (tvTeacherName == null) {
+            return;
+        }
+
+        if (name == null || name.trim().isEmpty()) {
+            name = "선생님";
+        } else {
+            name = name.trim() + " 선생님";
+        }
+
+        tvTeacherName.setText(name);
+    }
+
+    // 유치원 이름 실시간 조회
+    private void listenKindergartenName() {
+
+        removeKindergartenListener();
+
+        if (kindergartenId == null) {
+            return;
+        }
+
+        final String requestedKgId = kindergartenId;
+
+        kindergartenListener = db.collection("kindergartens")
+                .document(requestedKgId)
+                .addSnapshotListener((snapshot, error) -> {
+
+                    if (!activityActive
+                            || isFinishing()
+                            || !requestedKgId.equals(kindergartenId)) {
+                        return;
+                    }
+
+                    if (error != null) {
+                        kindergartenName = null;
+                        updateCenterClassInfo();
+                        return;
+                    }
+
+                    if (snapshot == null || !snapshot.exists()) {
+                        kindergartenName = null;
+                        updateCenterClassInfo();
+                        return;
+                    }
+
+                    kindergartenName = snapshot.getString("name");
+
+                    updateCenterClassInfo();
+                });
+    }
+
+    // 유치원 이름과 담당 반 이름 함께 표시
+    private void updateCenterClassInfo() {
+
+        if (tvCenterClassInfo == null) {
+            return;
+        }
+
+        String centerName =
+                kindergartenName != null
+                        && !kindergartenName.trim().isEmpty()
+                        ? kindergartenName.trim()
+                        : "유치원";
+
+        String className =
+                teacherClassName != null
+                        && !teacherClassName.trim().isEmpty()
+                        ? teacherClassName.trim()
+                        : "담당 반";
+
+        tvCenterClassInfo.setText(
+                centerName + " " + className
+        );
     }
 
     // 교사의 UID와 일치하는 담당 반 조회
     private void findTeacherClass() {
 
+        if (kindergartenId == null || teacherUid == null) {
+            return;
+        }
+
+        final String requestedKgId = kindergartenId;
+        final int version = ++classLoadVersion;
+
         db.collection("kindergartens")
-                .document(kindergartenId)
+                .document(requestedKgId)
                 .collection("classes")
                 .whereEqualTo("teacher_id", teacherUid)
                 .limit(1)
                 .get()
                 .addOnSuccessListener(classSnapshots -> {
 
-                    if (!activityActive || isFinishing()) return;
+                    if (!activityActive
+                            || isFinishing()
+                            || version != classLoadVersion
+                            || !requestedKgId.equals(kindergartenId)) {
+                        return;
+                    }
 
                     if (classSnapshots.isEmpty()) {
 
-                        tvCenterClassInfo.setText("담당 반 없음");
-                        showEmptyPickup();
+                        classId = null;
+                        teacherClassName = null;
 
+                        removePickupListener();
+                        removeRequestListeners();
+                        resetJoinRequestCounts();
+
+                        tvCenterClassInfo.setText(
+                                (kindergartenName != null
+                                        ? kindergartenName
+                                        : "유치원") + " 담당 반 없음"
+                        );
+
+                        showEmptyPickup();
                         showToast("담당 반 정보를 찾을 수 없어요.");
                         return;
                     }
@@ -247,39 +386,181 @@ public class MainTeacherActivity extends AppCompatActivity {
                         return;
                     }
 
-                    classId = kindergartenClass.class_id;
+                    // 반 문서 ID를 기준으로 사용
+                    // 초대코드 검증 결과의 class_id도 문서 ID이므로 일치시킨다.
+                    classId = classSnapshots.getDocuments()
+                            .get(0)
+                            .getId();
 
-                    if (classId == null || classId.isEmpty()) {
-                        classId = classSnapshots.getDocuments()
-                                .get(0)
-                                .getId();
-                    }
+                    teacherClassName = kindergartenClass.name;
 
-                    // 기존 원 / 반 배지에 반 이름 표시
-                    tvCenterClassInfo.setText(
-                            kindergartenClass.name != null
-                                    ? kindergartenClass.name
-                                    : "담당 반"
-                    );
+                    updateCenterClassInfo();
 
                     listenTodayPickups();
+
+                    // 원생 + 교사 가입 요청 실시간 구독
+                    listenNewJoinRequests();
                 })
                 .addOnFailureListener(e -> {
 
-                    if (!activityActive) return;
+                    if (!activityActive
+                            || version != classLoadVersion) {
+                        return;
+                    }
 
                     showToast("담당 반 정보를 불러오지 못했어요.");
                     showEmptyPickup();
                 });
     }
 
-    // 오늘 하원 명단 실시간 구독
-    private void listenTodayPickups() {
+    // 원생 및 교사 가입 요청 실시간 구독
+    private void listenNewJoinRequests() {
+
+        removeRequestListeners();
+
+        if (kindergartenId == null) {
+            resetJoinRequestCounts();
+            return;
+        }
+
+        final String requestedKgId = kindergartenId;
+        final String requestedClassId = classId;
+
+        // 1. 원생 가입 요청: 담당 반의 승인 대기 원생
+        if (requestedClassId != null
+                && !requestedClassId.trim().isEmpty()) {
+
+            childRequestListener = db.collection("children")
+                    .whereEqualTo("kg_id", requestedKgId)
+                    .whereEqualTo("class_id", requestedClassId)
+                    .whereEqualTo("status", ChildStatus.PENDING)
+                    .addSnapshotListener((snapshot, error) -> {
+
+                        if (!activityActive
+                                || isFinishing()
+                                || !requestedKgId.equals(kindergartenId)
+                                || !requestedClassId.equals(classId)) {
+                            return;
+                        }
+
+                        if (error != null) {
+                            showToast("원생 가입 요청을 불러오지 못했어요.");
+                            return;
+                        }
+
+                        if (snapshot == null) {
+                            return;
+                        }
+
+                        childJoinRequestCount = snapshot.size();
+
+                        updateNewRequestCount();
+                    });
+        } else {
+            childJoinRequestCount = 0;
+        }
+
+        // 2. 교사 가입 요청: 해당 원의 승인 대기 교사
+        teacherRequestListener = db.collection("kindergartens")
+                .document(requestedKgId)
+                .collection("teacher_requests")
+                .whereEqualTo("status", 0)
+                .addSnapshotListener((snapshot, error) -> {
+
+                    if (!activityActive
+                            || isFinishing()
+                            || !requestedKgId.equals(kindergartenId)) {
+                        return;
+                    }
+
+                    if (error != null) {
+                        showToast("교사 가입 요청을 불러오지 못했어요.");
+                        return;
+                    }
+
+                    if (snapshot == null) {
+                        return;
+                    }
+
+                    teacherJoinRequestCount = snapshot.size();
+
+                    updateNewRequestCount();
+                });
+
+        updateNewRequestCount();
+    }
+
+    // 가입 요청 숫자 초기화
+    private void resetJoinRequestCounts() {
+
+        childJoinRequestCount = 0;
+        teacherJoinRequestCount = 0;
+
+        updateNewRequestCount();
+    }
+
+    // 가입 요청 숫자 화면 갱신
+    private void updateNewRequestCount() {
+
+        if (tvNewRequestCount == null) {
+            return;
+        }
+
+        int totalRequestCount =
+                childJoinRequestCount + teacherJoinRequestCount;
+
+        int newJoinRequestCount = totalRequestCount;
+
+        tvNewRequestCount.setText(
+                "새 가입 요청 " + totalRequestCount + "건"
+        );
+    }
+
+    // 교사 프로필 리스너 해제
+    private void removeTeacherProfileListener() {
+
+        if (teacherProfileListener != null) {
+            teacherProfileListener.remove();
+            teacherProfileListener = null;
+        }
+    }
+
+    // 유치원 리스너 해제
+    private void removeKindergartenListener() {
+
+        if (kindergartenListener != null) {
+            kindergartenListener.remove();
+            kindergartenListener = null;
+        }
+    }
+
+    // 하원 리스너 해제
+    private void removePickupListener() {
 
         if (pickupListener != null) {
             pickupListener.remove();
             pickupListener = null;
         }
+    }
+
+    // 가입 요청 리스너 해제
+    private void removeRequestListeners() {
+
+        if (childRequestListener != null) {
+            childRequestListener.remove();
+            childRequestListener = null;
+        }
+
+        if (teacherRequestListener != null) {
+            teacherRequestListener.remove();
+            teacherRequestListener = null;
+        }
+    }
+
+    // 오늘 하원 명단 실시간 구독
+    private void listenTodayPickups() {
+
+        removePickupListener();
 
         pickupListener = pickupRepository.listenClassPickups(
                 kindergartenId,
@@ -289,7 +570,9 @@ public class MainTeacherActivity extends AppCompatActivity {
                     @Override
                     public void onChanged(List<DailyPickup> pickups) {
 
-                        if (!activityActive || isFinishing()) return;
+                        if (!activityActive || isFinishing()) {
+                            return;
+                        }
 
                         loadPickupItems(pickups);
                     }
@@ -297,7 +580,9 @@ public class MainTeacherActivity extends AppCompatActivity {
                     @Override
                     public void onError(Exception e) {
 
-                        if (!activityActive) return;
+                        if (!activityActive) {
+                            return;
+                        }
 
                         showToast("하원 명단을 불러오지 못했어요.");
                     }
@@ -320,7 +605,6 @@ public class MainTeacherActivity extends AppCompatActivity {
 
         List<DailyPickup> sortedPickups = new ArrayList<>(pickups);
 
-        // 예정 시간이 빠른 순서로 정렬
         Collections.sort(sortedPickups, (a, b) -> {
 
             if (a.scheduled_time == null) return 1;
@@ -444,7 +728,6 @@ public class MainTeacherActivity extends AppCompatActivity {
 
         if (completedCount[0] == total) {
 
-            // 시간순 정렬 유지
             setupPickupList();
             updateSummary();
         }
@@ -507,14 +790,6 @@ public class MainTeacherActivity extends AppCompatActivity {
         startActivity(intent);
     }
 
-    // 새 가입 요청 숫자
-    void updateNewRequestCount() {
-
-        tvNewRequestCount.setText(
-                "새 가입 요청 " + newJoinRequestCount + "건"
-        );
-    }
-
     // 하원 목록 생성
     void setupPickupList() {
 
@@ -532,7 +807,6 @@ public class MainTeacherActivity extends AppCompatActivity {
 
             PickupItem item = pickupList.get(i);
 
-            // 한 줄 전체
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
@@ -658,7 +932,6 @@ public class MainTeacherActivity extends AppCompatActivity {
 
             btnHandover.setEnabled(canHandover);
 
-            // 인계 확인 버튼 클릭
             btnHandover.setOnClickListener(v -> {
 
                 if (item.canHandover()) {
@@ -718,7 +991,6 @@ public class MainTeacherActivity extends AppCompatActivity {
                     button.setEnabled(false);
                     button.setText("처리중");
 
-                    // 실제 Firestore 인계 완료 처리
                     pickupRepository.completeHandover(
                             item.pickupId,
                             teacherUid

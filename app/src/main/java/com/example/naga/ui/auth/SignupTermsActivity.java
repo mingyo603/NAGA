@@ -6,7 +6,6 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
-import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -54,9 +53,12 @@ public class SignupTermsActivity extends AppCompatActivity {
     private static final int COLOR_PRIMARY = Color.rgb(255, 179, 0);
     private static final int COLOR_SUB_TEXT = Color.rgb(120, 120, 120);
 
-    // Android 13 이상 알림 권한
     private static final String POST_NOTIFICATIONS_PERMISSION =
             "android.permission.POST_NOTIFICATIONS";
+
+    private static final int SETTINGS_NONE = 0;
+    private static final int SETTINGS_NOTIFICATION = 1;
+    private static final int SETTINGS_LOCATION = 2;
 
     SharedPreferences permissionPrefs;
 
@@ -66,6 +68,9 @@ public class SignupTermsActivity extends AppCompatActivity {
     boolean updatingSwitches = false;
     boolean isRequestingNotification = false;
     boolean isRequestingLocation = false;
+
+    // 앱 설정에서 돌아왔을 때 갱신할 권한
+    int settingsPermissionTarget = SETTINGS_NONE;
 
     ActivityResultLauncher<String> notificationLauncher;
     ActivityResultLauncher<String[]> locationLauncher;
@@ -118,7 +123,6 @@ public class SignupTermsActivity extends AppCompatActivity {
 
         btnAgreeSignup = findViewById(R.id.btn_agree_signup);
 
-        // API 33 이상과 미만의 Parcelable 가져오기
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
 
             phoneCredential = getIntent().getParcelableExtra(
@@ -140,17 +144,14 @@ public class SignupTermsActivity extends AppCompatActivity {
 
                     isRequestingNotification = false;
 
-                    boolean permissionGranted =
-                            hasNotificationPermission();
-
                     setSwitchChecked(
                             switchNotification,
-                            permissionGranted
+                            granted && hasNotificationPermission()
                     );
 
                     updateSignupButton();
 
-                    if (!permissionGranted) {
+                    if (!hasNotificationPermission()) {
                         showPermissionDeniedDialog(true);
                     }
                 }
@@ -178,6 +179,7 @@ public class SignupTermsActivity extends AppCompatActivity {
                 }
         );
 
+        // 최초 진입 시 실제 권한 상태로 초기화
         updatePermissionSwitches();
 
         // 알림 스위치
@@ -189,12 +191,14 @@ public class SignupTermsActivity extends AppCompatActivity {
                     }
 
                     if (isChecked) {
+
                         requestNotificationPermission();
+
                     } else {
-                        setSwitchChecked(
-                                switchNotification,
-                                hasNotificationPermission()
-                        );
+
+                        // OFF 상태를 그대로 유지
+                        // Android 시스템 권한 자체는 변경하지 않음
+                        updateSignupButton();
                     }
                 }
         );
@@ -208,12 +212,13 @@ public class SignupTermsActivity extends AppCompatActivity {
                     }
 
                     if (isChecked) {
+
                         requestLocationPermission();
+
                     } else {
-                        setSwitchChecked(
-                                switchLocation,
-                                hasLocationPermission()
-                        );
+
+                        // OFF 상태를 그대로 유지
+                        updateSignupButton();
                     }
                 }
         );
@@ -306,12 +311,14 @@ public class SignupTermsActivity extends AppCompatActivity {
     void requestNotificationPermission() {
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+
             setSwitchChecked(switchNotification, true);
             updateSignupButton();
             return;
         }
 
         if (hasNotificationPermission()) {
+
             setSwitchChecked(switchNotification, true);
             updateSignupButton();
             return;
@@ -327,8 +334,10 @@ public class SignupTermsActivity extends AppCompatActivity {
         );
 
         if (alreadyRequested && !showRationale) {
+
             setSwitchChecked(switchNotification, false);
             showPermissionSettingsDialog(true);
+            updateSignupButton();
             return;
         }
 
@@ -347,6 +356,7 @@ public class SignupTermsActivity extends AppCompatActivity {
     void requestLocationPermission() {
 
         if (hasLocationPermission()) {
+
             setSwitchChecked(switchLocation, true);
             updateSignupButton();
             return;
@@ -366,8 +376,10 @@ public class SignupTermsActivity extends AppCompatActivity {
                 );
 
         if (alreadyRequested && !showRationale) {
+
             setSwitchChecked(switchLocation, false);
             showPermissionSettingsDialog(false);
+            updateSignupButton();
             return;
         }
 
@@ -389,10 +401,13 @@ public class SignupTermsActivity extends AppCompatActivity {
         boolean canRequestAgain;
 
         if (notification) {
+
             canRequestAgain = shouldShowRequestPermissionRationale(
                     POST_NOTIFICATIONS_PERMISSION
             );
+
         } else {
+
             canRequestAgain =
                     shouldShowRequestPermissionRationale(
                             Manifest.permission.ACCESS_FINE_LOCATION
@@ -413,7 +428,7 @@ public class SignupTermsActivity extends AppCompatActivity {
         showPermissionDialog(notification, false);
     }
 
-    // 흰색 배경 권한 안내 팝업
+    // 권한 안내 팝업
     void showPermissionDialog(
             boolean notification,
             boolean canRequestAgain
@@ -451,7 +466,8 @@ public class SignupTermsActivity extends AppCompatActivity {
                 .setTitle(title)
                 .setView(messageView)
                 .setNegativeButton("취소", (d, which) -> {
-                    updatePermissionSwitches();
+
+                    // 다른 스위치의 선택 상태를 초기화하지 않음
                     updateSignupButton();
                 })
                 .setPositiveButton(
@@ -482,15 +498,16 @@ public class SignupTermsActivity extends AppCompatActivity {
                             }
 
                         } else {
-                            openAppSettings();
+
+                            openAppSettings(notification);
                         }
                     });
         });
 
         dialog.show();
 
-        // 팝업 배경을 기본 흰색으로 변경
         if (dialog.getWindow() != null) {
+
             dialog.getWindow().setBackgroundDrawable(
                     new ColorDrawable(Color.WHITE)
             );
@@ -498,7 +515,11 @@ public class SignupTermsActivity extends AppCompatActivity {
     }
 
     // 앱 권한 설정 화면 이동
-    void openAppSettings() {
+    void openAppSettings(boolean notification) {
+
+        settingsPermissionTarget = notification
+                ? SETTINGS_NOTIFICATION
+                : SETTINGS_LOCATION;
 
         Intent intent = new Intent(
                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -541,16 +562,37 @@ public class SignupTermsActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
 
-        if (switchNotification != null
-                && !isRequestingNotification
-                && !isRequestingLocation) {
+        if (switchNotification == null) {
+            return;
+        }
 
-            updatePermissionSwitches();
+        // 설정 화면에서 돌아온 경우 해당 스위치만 갱신
+        if (settingsPermissionTarget == SETTINGS_NOTIFICATION) {
+
+            setSwitchChecked(
+                    switchNotification,
+                    hasNotificationPermission()
+            );
+
+            settingsPermissionTarget = SETTINGS_NONE;
+
+        } else if (settingsPermissionTarget == SETTINGS_LOCATION) {
+
+            setSwitchChecked(
+                    switchLocation,
+                    hasLocationPermission()
+            );
+
+            settingsPermissionTarget = SETTINGS_NONE;
+        }
+
+        // 일반적인 화면 복귀에서는 사용자가 끈 스위치를 유지
+        if (!isRequestingNotification && !isRequestingLocation) {
             updateSignupButton();
         }
     }
 
-    // 실제 권한 상태를 스위치에 반영
+    // 최초 진입 시 실제 권한 상태를 스위치에 반영
     void updatePermissionSwitches() {
 
         setSwitchChecked(
@@ -570,7 +612,9 @@ public class SignupTermsActivity extends AppCompatActivity {
     ) {
 
         updatingSwitches = true;
+
         switchView.setChecked(checked);
+
         updatingSwitches = false;
     }
 
@@ -646,9 +690,17 @@ public class SignupTermsActivity extends AppCompatActivity {
                         && cbTermLocation.isChecked()
                         && cbTermAge.isChecked();
 
-        boolean allPermissionsGranted =
-                hasNotificationPermission()
+        // 스위치 선택 상태와 실제 Android 권한 모두 확인
+        boolean notificationReady =
+                switchNotification.isChecked()
+                        && hasNotificationPermission();
+
+        boolean locationReady =
+                switchLocation.isChecked()
                         && hasLocationPermission();
+
+        boolean allPermissionsGranted =
+                notificationReady && locationReady;
 
         boolean canSignup =
                 allRequiredChecked
@@ -683,6 +735,28 @@ public class SignupTermsActivity extends AppCompatActivity {
             Toast.makeText(
                     this,
                     "필수 약관에 모두 동의해주세요.",
+                    Toast.LENGTH_SHORT
+            ).show();
+
+            return;
+        }
+
+        if (!switchNotification.isChecked()) {
+
+            Toast.makeText(
+                    this,
+                    "알림 권한에 동의해주세요.",
+                    Toast.LENGTH_SHORT
+            ).show();
+
+            return;
+        }
+
+        if (!switchLocation.isChecked()) {
+
+            Toast.makeText(
+                    this,
+                    "위치 권한에 동의해주세요.",
                     Toast.LENGTH_SHORT
             ).show();
 
@@ -751,7 +825,6 @@ public class SignupTermsActivity extends AppCompatActivity {
                 Double.NaN
         );
 
-        // 필수 입력값 검사
         if (isBlank(name)
                 || isBlank(phone)
                 || isBlank(email)
@@ -767,7 +840,6 @@ public class SignupTermsActivity extends AppCompatActivity {
             return;
         }
 
-        // null 검사 이후 공백 제거
         final String cleanName = name.trim();
         final String cleanPhone = phone.trim();
         final String cleanEmail = email.trim();
@@ -845,7 +917,6 @@ public class SignupTermsActivity extends AppCompatActivity {
 
         btnAgreeSignup.setText("가입 처리 중...");
 
-        // 부모 정보만 먼저 저장
         Task<Void> signupTask =
                 authRepository.registerWithVerifiedPhone(
                         cleanEmail,
@@ -999,7 +1070,6 @@ public class SignupTermsActivity extends AppCompatActivity {
 
         btnAgreeSignup.setText("정보 저장 중...");
 
-        // 최초 저장에 사용했던 부모 정보 그대로 재시도
         authRepository.retrySaveCurrentUserInfo(
                 pendingUser,
                 pendingUserPrivate
