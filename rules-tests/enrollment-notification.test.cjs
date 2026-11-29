@@ -12,7 +12,8 @@ const assert = require("node:assert/strict");
 
 const {
   initializeTestEnvironment,
-  assertFails
+  assertFails,
+  assertSucceeds
 } = require("@firebase/rules-unit-testing");
 
 const {
@@ -23,6 +24,8 @@ const {
   collection,
   query,
   where,
+  writeBatch,
+  serverTimestamp,
   Timestamp
 } = require("firebase/firestore");
 
@@ -561,4 +564,203 @@ test("N16. Duplicate teacher enrollment sends no extra notification", async () =
       name
     );
   }
+});
+
+// ── 가입 결과 알림 (JOIN_RESULT) ──
+
+async function resultNotis(accountName) {
+  let result = [];
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const snapshot = await getDocs(
+      collection(
+        context.firestore(),
+        `users/${accounts[accountName].uid}/notifications`
+      )
+    );
+
+    result = snapshot.docs
+      .map((item) => item.data())
+      .filter((item) => item.noti_type === "JOIN_RESULT");
+  });
+
+  return result;
+}
+
+function teacherResultNoti(approved) {
+  return {
+    noti_type: "JOIN_RESULT",
+    title: approved ? "원 가입 승인" : "원 가입 거절",
+    body: "test",
+    ref_type: "KINDERGARTEN",
+    ref_id: KG_ID,
+    is_read: false,
+    created_at: serverTimestamp()
+  };
+}
+
+test("N19. Child rejection (N13) notified the guardian once", async () => {
+  const list = await resultNotis("noti_parent");
+
+  assert.equal(list.length, 1);
+  assert.equal(list[0].title, "원 가입 거절");
+  assert.equal(list[0].ref_type, "CHILD");
+  assert.equal(list[0].ref_id, childId);
+  assert.equal(list[0].is_read, false);
+  assert.ok(list[0].created_at);
+
+  // 결정한 교사에게는 가지 않는다
+  assert.equal((await resultNotis("noti_class_teacher")).length, 0);
+});
+
+test("N20. Child approval notifies the guardian", async () => {
+  const result = await callFunction(
+    "decideChildEnrollment",
+    { child_id: childId, status: 1 },
+    "noti_class_teacher"
+  );
+
+  assertOk(result);
+
+  const list = await resultNotis("noti_parent");
+  const approved = list.filter((item) => item.title === "원 가입 승인");
+
+  assert.equal(list.length, 2);
+  assert.equal(approved.length, 1);
+  assert.equal(approved[0].ref_id, childId);
+});
+
+test("N21. Deciding again is denied and sends no extra notification", async () => {
+  const result = await callFunction(
+    "decideChildEnrollment",
+    { child_id: childId, status: 1 },
+    "noti_class_teacher"
+  );
+
+  assertError(result, "FAILED_PRECONDITION");
+  assert.equal((await resultNotis("noti_parent")).length, 2);
+});
+
+test("N22. Non-class teacher cannot decide, guardian gets nothing", async () => {
+  const legacy = (await childrenOf("noti_other_parent"))[0];
+
+  const result = await callFunction(
+    "decideChildEnrollment",
+    { child_id: legacy.id, status: 1 },
+    "noti_other_teacher"
+  );
+
+  assertError(result, "PERMISSION_DENIED");
+  assert.equal((await resultNotis("noti_other_parent")).length, 0);
+});
+
+test("N23. Client cannot create child join result notification", async () => {
+  const db = testEnv
+    .authenticatedContext(accounts.noti_class_teacher.uid)
+    .firestore();
+
+  await assertFails(
+    setDoc(
+      doc(db, `users/${accounts.noti_parent.uid}/notifications/fake_child_result`),
+      {
+        noti_type: "JOIN_RESULT",
+        title: "원 가입 승인",
+        body: null,
+        ref_type: "CHILD",
+        ref_id: childId,
+        is_read: false,
+        created_at: serverTimestamp()
+      }
+    )
+  );
+});
+
+test("N24. Teacher result notification without a decision is denied", async () => {
+  // N15에서 신청한 noti_applicant: 아직 대기(0)
+  const db = testEnv
+    .authenticatedContext(accounts.noti_other_teacher.uid)
+    .firestore();
+
+  await assertFails(
+    setDoc(
+      doc(db, `users/${accounts.noti_applicant.uid}/notifications/forged_result`),
+      teacherResultNoti(true)
+    )
+  );
+});
+
+test("N25. Rejecting with a result notification in the same write succeeds", async () => {
+  const applicant = accounts.noti_applicant.uid;
+  const approver = accounts.noti_class_teacher.uid;
+  const db = testEnv.authenticatedContext(approver).firestore();
+
+  const batch = writeBatch(db);
+
+  batch.update(
+    doc(db, `kindergartens/${KG_ID}/teacher_requests/${applicant}`),
+    { status: 2, decided_at: serverTimestamp(), decided_by: approver }
+  );
+  batch.set(
+    doc(collection(db, `users/${applicant}/notifications`)),
+    teacherResultNoti(false)
+  );
+
+  await assertSucceeds(batch.commit());
+
+  const list = await resultNotis("noti_applicant");
+
+  assert.equal(list.length, 1);
+  assert.equal(list[0].ref_type, "KINDERGARTEN");
+  assert.equal(list[0].ref_id, KG_ID);
+});
+
+test("N26. Extra teacher result notification after the decision is denied", async () => {
+  const db = testEnv
+    .authenticatedContext(accounts.noti_class_teacher.uid)
+    .firestore();
+
+  await assertFails(
+    setDoc(
+      doc(db, `users/${accounts.noti_applicant.uid}/notifications/late_result`),
+      teacherResultNoti(false)
+    )
+  );
+
+  assert.equal((await resultNotis("noti_applicant")).length, 1);
+});
+
+test("N27. Re-applied teacher approval with result notification succeeds", async () => {
+  const applicant = accounts.noti_applicant.uid;
+  const approver = accounts.noti_class_teacher.uid;
+
+  const again = await callFunction(
+    "requestTeacherEnrollment",
+    { invite_code: INVITE_CODE },
+    "noti_applicant"
+  );
+
+  assertOk(again);
+
+  const db = testEnv.authenticatedContext(approver).firestore();
+  const batch = writeBatch(db);
+
+  batch.update(
+    doc(db, `kindergartens/${KG_ID}/teacher_requests/${applicant}`),
+    { status: 1, decided_at: serverTimestamp(), decided_by: approver }
+  );
+  batch.update(doc(db, `users/${applicant}`), { kg_id: KG_ID });
+  batch.set(
+    doc(collection(db, `users/${applicant}/notifications`)),
+    teacherResultNoti(true)
+  );
+
+  await assertSucceeds(batch.commit());
+
+  const list = await resultNotis("noti_applicant");
+
+  assert.equal(list.length, 2);
+  assert.equal(
+    list.filter((item) => item.title === "원 가입 승인").length,
+    1
+  );
 });

@@ -72,8 +72,32 @@ function teacherJoinRequestNotification(teacherName, applicantUid) {
   );
 }
 
+/** 보호자에게: 원생 가입 결과 (승인·거절, 누르면 아이 문서로 이동) */
+function childJoinResultNotification(childName, childId, approved) {
+  const name = typeof childName === "string" && childName.trim()
+    ? childName.trim()
+    : "아이";
+
+  return approved
+    ? notificationData(
+      "JOIN_RESULT",
+      "원 가입 승인",
+      `${name}의 원 가입이 승인됐어요`,
+      "CHILD",
+      childId
+    )
+    : notificationData(
+      "JOIN_RESULT",
+      "원 가입 거절",
+      `${name}의 원 가입 신청이 거절됐어요. 다시 신청할 수 있어요`,
+      "CHILD",
+      childId
+    );
+}
+
 module.exports = {
   createNotificationInTx,
   childJoinRequestNotification,
   teacherJoinRequestNotification,
+  childJoinResultNotification,
 };

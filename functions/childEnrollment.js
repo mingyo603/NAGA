@@ -2,7 +2,8 @@ const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { getFirestore, FieldValue, Timestamp } = require("firebase-admin/firestore");
 const {
   createNotificationInTx,
-  childJoinRequestNotification
+  childJoinRequestNotification,
+  childJoinResultNotification
 } = require("./enrollmentNotifications");
 
 const PENDING = 0;
@@ -778,6 +779,25 @@ exports.decideChildEnrollment = onCall(
         tx.update(guardianRef, {
           kg_id: child.kg_id
         });
+      }
+
+      // 보호자 전원에게 가입 결과 알림 (결정과 같은 트랜잭션)
+      // → 결정이 저장될 때만 정확히 한 번 생기고, 이미 처리된 신청은 위에서 거부되어 다시 가지 않는다.
+      const recipients = Array.isArray(child.guardian_ids)
+        ? [...new Set(child.guardian_ids.filter(validId))]
+        : [];
+
+      for (const guardianUid of recipients) {
+        createNotificationInTx(
+          tx,
+          db,
+          guardianUid,
+          childJoinResultNotification(
+            child.name,
+            childId,
+            status === APPROVED
+          )
+        );
       }
     });
 
