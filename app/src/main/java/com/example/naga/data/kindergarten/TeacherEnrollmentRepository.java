@@ -4,6 +4,8 @@ import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.TeacherRequest;
 import com.example.naga.data.common.model.User;
 import com.example.naga.data.common.model.UserRole;
+import com.example.naga.data.common.model.NotiType;
+import com.example.naga.data.common.model.RefType;
 
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
@@ -20,6 +22,7 @@ import com.google.firebase.functions.FirebaseFunctions;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.HashMap;
 
 /**
  * 교사의 원 가입 신청 및 승인 관리.
@@ -302,6 +305,24 @@ public class TeacherEnrollmentRepository {
                         "kg_id", kgId
                 );
             }
+
+            // 신청한 교사에게 가입 결과 알림 (결정과 같은 트랜잭션)
+            // 보안 규칙이 "같은 쓰기에서 신청이 대기 → 승인·거절로 바뀌고, 결정한 사람 = 나"일 때만 허용한다.
+            Map<String, Object> noti = new HashMap<>();
+            noti.put("noti_type", NotiType.JOIN_RESULT.name());
+            noti.put("title", approve ? "원 가입 승인" : "원 가입 거절");
+            noti.put("body", approve
+                    ? "원 가입 신청이 승인됐어요. 이제 우리 원 기능을 쓸 수 있어요"
+                    : "원 가입 신청이 거절됐어요. 초대코드로 다시 신청할 수 있어요");
+            noti.put("ref_type", RefType.KINDERGARTEN.name());
+            noti.put("ref_id", kgId);
+            noti.put("is_read", false);
+            noti.put("created_at", FieldValue.serverTimestamp());
+
+            tx.set(
+                    FirestorePaths.notifications(db, teacherUid).document(),
+                    noti
+            );
 
             return null;
         });

@@ -998,7 +998,20 @@ service cloud.firestore {
             );
         }
 
+        // 교사 원 가입 결과: 같은 쓰기에서 신청을 승인·거절한 그 원 교사가 → 신청한 교사에게
+        // (신청이 이번 쓰기 전에는 대기(0), 후에는 1·2여야 함 → 결정 한 번에 알림 한 번)
+        function validTeacherResultNoti(kgId, toUid) {
+          return isTeacher(kgId)
+            && toUid != request.auth.uid
+            && exists(teacherRequestPath(kgId, toUid))
+            && get(teacherRequestPath(kgId, toUid)).data.status == 0
+            && get(teacherRequestPath(kgId, toUid)).data.user_id == toUid
+            && getAfter(teacherRequestPath(kgId, toUid)).data.status in [1, 2]
+            && getAfter(teacherRequestPath(kgId, toUid)).data.decided_by == request.auth.uid;
+        }
+
         // 알림 종류와 가리키는 대상이 맞고, 실제 이벤트·권한이 맞는지
+        // (원생 가입 결과 JOIN_RESULT + CHILD 는 서버 전용이라 여기서 허용하지 않음)
         function validNotiRef(toUid) {
           let d = request.resource.data;
 
@@ -1017,6 +1030,12 @@ service cloud.firestore {
               && d.get('ref_id', null) is string
               && exists(pickupPath(d.ref_id))
               && validPickupNoti(d.noti_type, d.ref_id, toUid)
+            )
+            || (
+              d.noti_type == 'JOIN_RESULT'
+              && d.get('ref_type', null) == 'KINDERGARTEN'
+              && d.get('ref_id', null) is string
+              && validTeacherResultNoti(d.ref_id, toUid)
             );
         }
 
