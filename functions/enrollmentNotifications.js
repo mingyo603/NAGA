@@ -72,7 +72,19 @@ function teacherJoinRequestNotification(teacherName, applicantUid) {
   );
 }
 
+/** 가입 결과는 신청 알림과 구분한다. 교사 결과에는 가입 요청 화면 링크를 넣지 않는다. */
+function enrollmentResultNotification(approved, childId = null) {
+  return notificationData(
+    "JOIN_RESULT",
+    approved ? "원 가입 승인" : "원 가입 거절",
+    approved ? "원 가입 신청이 승인되었습니다." : "원 가입 신청이 거절되었습니다.",
+    childId ? "CHILD" : null,
+    childId
+  );
+}
+
 module.exports = {
+  enrollmentResultNotification,
   createNotificationInTx,
   childJoinRequestNotification,
   teacherJoinRequestNotification,
