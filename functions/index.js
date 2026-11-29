@@ -7,7 +7,7 @@
  * - 만료된 토큰은 device_tokens에서 지운다.
  * - data 메시지로 보내서, 앱이 켜져 있으면 앱 안 팝업이, 꺼져 있으면 시스템 알림이 뜬다.
  */
-const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { onDocumentCreated, onDocumentUpdated } = require("firebase-functions/v2/firestore");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { setGlobalOptions } = require("firebase-functions/v2");
@@ -15,7 +15,7 @@ const logger = require("firebase-functions/logger");
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore, FieldValue, Timestamp } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
-const { randomInt } = require("node:crypto");
+const { randomInt, createHash } = require("node:crypto");
 
 // 신규 초대코드는 영문 대문자와 숫자를 모두 포함한 6자리로 생성한다.
 function generateMixedInviteCode() {
@@ -31,6 +31,7 @@ function generateMixedInviteCode() {
 const {
   createNotificationInTx,
   teacherJoinRequestNotification,
+  enrollmentResultNotification,
 } = require("./enrollmentNotifications");
 
 initializeApp();
@@ -43,6 +44,30 @@ const DEAD_TOKEN_ERRORS = new Set([
   "messaging/registration-token-not-registered",
   "messaging/invalid-registration-token",
 ]);
+
+// 기존 교사 승인·거절 트랜잭션의 커밋 이후에만 결과를 알린다.
+// 같은 이벤트가 재전달되어도 읽음 상태를 덮어쓰거나 중복 문서를 만들지 않는다.
+exports.notifyTeacherEnrollmentResult = onDocumentUpdated(
+  { document: "kindergartens/{kgId}/teacher_requests/{uid}", retry: true },
+  async (event) => {
+    const before = event.data?.before.data();
+    const after = event.data?.after.data();
+    const { kgId, uid } = event.params;
+    if (!before || !after || before.status !== 0 ||
+        ![1, 2].includes(after.status) || before.user_id !== uid ||
+        after.user_id !== uid || !after.decided_at ||
+        !after.decided_by || after.decided_by === uid) return;
+
+    const id = "join_result_" + createHash("sha256")
+      .update(`${kgId}/${uid}/${event.id}`).digest("hex");
+    const ref = getFirestore().doc(`users/${uid}/notifications/${id}`);
+    try {
+      await ref.create(enrollmentResultNotification(after.status === 1));
+    } catch (error) {
+      if (error.code !== 6 && error.code !== "already-exists") throw error;
+    }
+  }
+);
 
 exports.sendPushOnNotification = onDocumentCreated(
   "users/{uid}/notifications/{notiId}",

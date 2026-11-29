@@ -2,7 +2,8 @@ const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { getFirestore, FieldValue, Timestamp } = require("firebase-admin/firestore");
 const {
   createNotificationInTx,
-  childJoinRequestNotification
+  childJoinRequestNotification,
+  enrollmentResultNotification
 } = require("./enrollmentNotifications");
 
 const PENDING = 0;
@@ -768,6 +769,20 @@ exports.decideChildEnrollment = onCall(
         guardianRefs.push(guardianRef);
       }
 
+      // 거절 시에도 유효한 주 보호자에게 결과를 전달한다.
+      // 기존 거절 권한과 상태 검증은 유지하며, 잘못된 보호자 정보에는 알리지 않는다.
+      let resultGuardianRef = guardianRefs[0] || null;
+      if (status === REJECTED &&
+          Array.isArray(child.guardian_ids) && child.guardian_ids.length === 1 &&
+          validId(child.guardian_ids[0]) &&
+          child.guardians?.[child.guardian_ids[0]]?.is_primary === true) {
+        const ref = db.doc(`users/${child.guardian_ids[0]}`);
+        const snapshot = await tx.get(ref);
+        if (snapshot.exists && snapshot.get("role") === "PARENT") {
+          resultGuardianRef = ref;
+        }
+      }
+
       tx.update(childRef, {
         status: status,
         decided_at: FieldValue.serverTimestamp(),
@@ -778,6 +793,11 @@ exports.decideChildEnrollment = onCall(
         tx.update(guardianRef, {
           kg_id: child.kg_id
         });
+      }
+
+      if (resultGuardianRef) {
+        createNotificationInTx(tx, db, resultGuardianRef.id,
+          enrollmentResultNotification(status === APPROVED, childId));
       }
     });
 

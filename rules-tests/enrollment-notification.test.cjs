@@ -23,7 +23,9 @@ const {
   collection,
   query,
   where,
-  Timestamp
+  Timestamp,
+  writeBatch,
+  serverTimestamp
 } = require("firebase/firestore");
 
 const PROJECT_ID = "demo-naga";
@@ -561,4 +563,94 @@ test("N16. Duplicate teacher enrollment sends no extra notification", async () =
       name
     );
   }
+});
+
+// 가입 결과 알림: 기존 신청 알림과 구분하고 신청 당사자에게만 전달한다.
+async function resultNotifications(accountName, refType) {
+  return (await notifications(accountName, refType))
+    .filter(item => item.noti_type === "JOIN_RESULT");
+}
+
+async function waitForResults(accountName, refType, count) {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    const list = await resultNotifications(accountName, refType);
+    if (list.length >= count) return list;
+    await new Promise(resolve => setTimeout(resolve, 200));
+  }
+  assert.fail(`Missing JOIN_RESULT for ${accountName}`);
+}
+
+async function decideTeacher(approve, actor = "noti_class_teacher") {
+  const uid = accounts.noti_applicant.uid;
+  const actorUid = accounts[actor].uid;
+  const db = testEnv.authenticatedContext(actorUid).firestore();
+  const batch = writeBatch(db);
+  batch.update(doc(db, `kindergartens/${KG_ID}/teacher_requests/${uid}`), {
+    status: approve ? 1 : 2,
+    decided_at: serverTimestamp(),
+    decided_by: actorUid
+  });
+  if (approve) batch.update(doc(db, `users/${uid}`), { kg_id: KG_ID });
+  await batch.commit();
+}
+
+test("N19. Rejected child result is delivered only to its guardian", async () => {
+  const list = await resultNotifications("noti_parent", "CHILD");
+  assert.equal(list.length, 1);
+  assert.equal(list[0].title, "원 가입 거절");
+  assert.equal(list[0].ref_id, childId);
+  assert.equal(list[0].is_read, false);
+  assert.ok(list[0].created_at);
+  assert.equal((await resultNotifications("noti_other_parent", "CHILD")).length, 0);
+});
+
+test("N20. Unauthorized child decision creates no result", async () => {
+  const result = await callFunction("decideChildEnrollment", { child_id: childId, status: 1 }, "noti_other_teacher");
+  assertError(result, "PERMISSION_DENIED");
+  assert.equal((await resultNotifications("noti_parent", "CHILD")).length, 1);
+});
+
+test("N21. Child approval after reapplication creates a new result", async () => {
+  assertOk(await callFunction("decideChildEnrollment", { child_id: childId, status: 1 }, "noti_class_teacher"));
+  const list = await resultNotifications("noti_parent", "CHILD");
+  assert.equal(list.length, 2);
+  assert.equal(list.filter(item => item.title === "원 가입 승인" && item.ref_id === childId).length, 1);
+  assert.equal((await resultNotifications("noti_class_teacher", "CHILD")).length, 0);
+});
+
+test("N22. Duplicate child decision creates no extra result", async () => {
+  assertError(await callFunction("decideChildEnrollment", { child_id: childId, status: 1 }, "noti_class_teacher"), "FAILED_PRECONDITION");
+  assert.equal((await resultNotifications("noti_parent", "CHILD")).length, 2);
+});
+
+test("N23. Unauthorized teacher decision is denied", async () => {
+  await assertFails(decideTeacher(false, "noti_other_parent"));
+  assert.equal((await resultNotifications("noti_applicant", null)).length, 0);
+});
+
+test("N24. Teacher rejection triggers a result for the applicant", async () => {
+  await decideTeacher(false);
+  const list = await waitForResults("noti_applicant", null, 1);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].title, "원 가입 거절");
+  assert.equal(list[0].ref_id, null);
+  assert.equal(list[0].is_read, false);
+  assert.ok(list[0].created_at);
+});
+
+test("N25. Teacher reapplication and approval trigger a distinct result", async () => {
+  assertOk(await callFunction("requestTeacherEnrollment", { invite_code: INVITE_CODE }, "noti_applicant"));
+  await decideTeacher(true);
+  const list = await waitForResults("noti_applicant", null, 2);
+  assert.equal(list.length, 2);
+  assert.equal(list.filter(item => item.title === "원 가입 승인").length, 1);
+  assert.equal((await readDocument(`users/${accounts.noti_applicant.uid}`)).kg_id, KG_ID);
+  assert.equal((await resultNotifications("noti_class_teacher", null)).length, 0);
+  assert.equal((await resultNotifications("noti_other_teacher", null)).length, 0);
+});
+
+test("N26. Repeated teacher decision is denied without changing results", async () => {
+  await assertFails(decideTeacher(false));
+  assert.equal((await resultNotifications("noti_applicant", null)).length, 2);
 });
