@@ -165,6 +165,26 @@ public class ChildRepository {
                 .onSuccessTask(result -> Tasks.<Void>forResult(null));
     }
 
+    /** 보호자의 승인 대기 중인 아이 가입 신청 취소. */
+    public Task<Void> cancelChildEnrollment(String childId) {
+
+        if (firebaseAuth.getCurrentUser() == null) {
+            return error("로그인이 필요합니다.");
+        }
+
+        if (isBlank(childId)) {
+            return error("아이 ID가 필요합니다.");
+        }
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("child_id", childId);
+
+        return functions
+                .getHttpsCallable("cancelChildEnrollment")
+                .call(data)
+                .onSuccessTask(result -> Tasks.<Void>forResult(null));
+    }
+
     // [예전 흐름] 아이 생성 + 원생 가입 신청을 한 번에 하는 방식.
     // 새 화면에서는 addChild() → requestEnrollment()를 쓴다. 기존 테스트 호환을 위해 남겨 둔다.
     // 기존 소속 보호자의 추가 원생 가입 신청
