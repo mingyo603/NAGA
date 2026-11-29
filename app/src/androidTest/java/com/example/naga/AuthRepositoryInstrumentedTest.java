@@ -412,51 +412,50 @@ public class AuthRepositoryInstrumentedTest {
         } finally {
 
             // 이번 테스트에서 생성한 계정만 정리
+            // users·private 문서는 보안 규칙상 앱에서 지울 수 없을 수 있으니(delete: false) 각각 따로 시도하고,
+            // 결과와 관계없이 Auth 계정은 항상 삭제한다 (같은 테스트 전화번호를 다음 실행에서 다시 쓰기 위해)
             if (createdUid != null) {
 
                 try {
-                    try {
-                        Tasks.await(
-                                FirestorePaths.privateInfo(
-                                        db,
-                                        createdUid
-                                ).delete(),
-                                15,
-                                TimeUnit.SECONDS
-                        );
-
-                        Tasks.await(
-                                db.collection(FirestorePaths.USERS)
-                                        .document(createdUid)
-                                        .delete(),
-                                15,
-                                TimeUnit.SECONDS
-                        );
-                    } catch (Exception ignored) {
-                        FirebaseUser currentUser =
-                                auth.getCurrentUser();
-
-                        if (currentUser != null
-                                && createdUid.equals(
-                                currentUser.getUid())) {
-
-                            Tasks.await(
-                                    currentUser.delete(),
-                                    15,
-                                    TimeUnit.SECONDS
-                            );
-                        }
-
-                        Log.d(TAG, "테스트 데이터 정리 완료");
-                    }
-
-                    } catch (Exception cleanupError) {
-                    Log.e(
-                            TAG,
-                            "테스트 데이터 정리 실패: " +
-                                    createdUid,
-                            cleanupError
+                    Tasks.await(
+                            FirestorePaths.privateInfo(db, createdUid).delete(),
+                            15,
+                            TimeUnit.SECONDS
                     );
+                } catch (Exception e) {
+                    Log.w(TAG, "개인정보 문서 정리 실패(무시): " + createdUid, e);
+                }
+
+                try {
+                    Tasks.await(
+                            db.collection(FirestorePaths.USERS)
+                                    .document(createdUid)
+                                    .delete(),
+                            15,
+                            TimeUnit.SECONDS
+                    );
+                } catch (Exception e) {
+                    Log.w(TAG, "회원 문서 정리 실패(무시): " + createdUid, e);
+                }
+
+                try {
+                    FirebaseUser currentUser = auth.getCurrentUser();
+
+                    if (currentUser != null
+                            && createdUid.equals(currentUser.getUid())) {
+
+                        Tasks.await(
+                                currentUser.delete(),
+                                15,
+                                TimeUnit.SECONDS
+                        );
+
+                        Log.d(TAG, "테스트 계정 삭제 완료: " + createdUid);
+                    } else {
+                        Log.e(TAG, "로그인 세션이 달라 테스트 계정을 지우지 못했습니다: " + createdUid);
+                    }
+                } catch (Exception cleanupError) {
+                    Log.e(TAG, "테스트 계정 삭제 실패: " + createdUid, cleanupError);
                 }
             }
 

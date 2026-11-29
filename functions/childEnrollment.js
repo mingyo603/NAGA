@@ -769,6 +769,23 @@ exports.decideChildEnrollment = onCall(
         guardianRefs.push(guardianRef);
       }
 
+      // 결과 알림 받을 보호자: guardian_ids 중 사용자 문서가 실제로 있고 역할이 PARENT인 계정만
+      // (알림에 아이 이름이 들어가므로 수신 자격을 확인한다. 트랜잭션은 읽기를 쓰기보다 먼저 끝내야 한다)
+      const guardianIds = Array.isArray(child.guardian_ids)
+        ? [...new Set(child.guardian_ids.filter(validId))]
+        : [];
+
+      const guardianSnapshots = guardianIds.length > 0
+        ? await tx.getAll(
+          ...guardianIds.map((id) => db.doc(`users/${id}`))
+        )
+        : [];
+
+      const recipients = guardianSnapshots
+        .filter((snapshot) =>
+          snapshot.exists && snapshot.get("role") === "PARENT")
+        .map((snapshot) => snapshot.id);
+
       tx.update(childRef, {
         status: status,
         decided_at: FieldValue.serverTimestamp(),
@@ -781,12 +798,8 @@ exports.decideChildEnrollment = onCall(
         });
       }
 
-      // 보호자 전원에게 가입 결과 알림 (결정과 같은 트랜잭션)
+      // 보호자에게 가입 결과 알림 (결정과 같은 트랜잭션)
       // → 결정이 저장될 때만 정확히 한 번 생기고, 이미 처리된 신청은 위에서 거부되어 다시 가지 않는다.
-      const recipients = Array.isArray(child.guardian_ids)
-        ? [...new Set(child.guardian_ids.filter(validId))]
-        : [];
-
       for (const guardianUid of recipients) {
         createNotificationInTx(
           tx,

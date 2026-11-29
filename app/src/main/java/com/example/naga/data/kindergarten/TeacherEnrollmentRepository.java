@@ -7,6 +7,7 @@ import com.example.naga.data.common.model.UserRole;
 import com.example.naga.data.common.model.NotiType;
 import com.example.naga.data.common.model.RefType;
 
+import com.google.firebase.Timestamp;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
 import com.google.firebase.auth.FirebaseAuth;
@@ -307,7 +308,17 @@ public class TeacherEnrollmentRepository {
             }
 
             // 신청한 교사에게 가입 결과 알림 (결정과 같은 트랜잭션)
-            // 보안 규칙이 "같은 쓰기에서 신청이 대기 → 승인·거절로 바뀌고, 결정한 사람 = 나"일 때만 허용한다.
+            // 알림 ID를 신청 1건당 하나로 고정한다: join_result_{kgId}_{신청 시각 ms}
+            // (보안 규칙이 같은 ID·실제 결정과 맞는 제목일 때만 허용)
+            Timestamp requestedAt = requestSnapshot.getTimestamp("requested_at");
+
+            if (requestedAt == null) {
+                throw failure("가입 신청 시각 정보가 없습니다.");
+            }
+
+            long requestedMillis = requestedAt.getSeconds() * 1000L
+                    + requestedAt.getNanoseconds() / 1_000_000;
+
             Map<String, Object> noti = new HashMap<>();
             noti.put("noti_type", NotiType.JOIN_RESULT.name());
             noti.put("title", approve ? "원 가입 승인" : "원 가입 거절");
@@ -320,7 +331,8 @@ public class TeacherEnrollmentRepository {
             noti.put("created_at", FieldValue.serverTimestamp());
 
             tx.set(
-                    FirestorePaths.notifications(db, teacherUid).document(),
+                    FirestorePaths.notifications(db, teacherUid)
+                            .document("join_result_" + kgId + "_" + requestedMillis),
                     noti
             );
 
