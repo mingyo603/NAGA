@@ -16,6 +16,7 @@ const {
   setDoc,
   updateDoc,
   deleteDoc,
+  deleteField,
   writeBatch,
   collectionGroup,
   query,
@@ -1029,7 +1030,7 @@ test("161. Invalid accepts_requests update denied", async () => {
 test("162. Arbitrary private phone update denied", async () => {
   await assertFails(updateAs("test_user", "users/test_user/private/info", { phone: "01012345678" }));
 });
-test("163. Private email modification denied", async () => {
+test("163. Private email modification without verified claims denied", async () => {
   await assertFails(updateAs("test_user", "users/test_user/private/info", { email: "other@example.com" }));
 });
 test("164. Valid verified phone update allowed", async () => {
@@ -1074,4 +1075,54 @@ test("Teacher without address still requires verified phone", async () => {
 test("Teacher without address still requires mandatory consents", async () => {
   await assertFails(registrationBatch("teacher_no_consent", verifiedClaims,
     { role: "TEACHER", home_geo: null }, { addresses: {}, consents: {} }));
+});
+
+// Verified email changes: only the owner may sync the verified token email.
+test("Verified owner email sync allowed", async () => {
+  const db = testEnv.authenticatedContext("test_user", {
+    email: "updated@example.com", email_verified: true
+  }).firestore();
+  await assertSucceeds(updateDoc(doc(db, "users/test_user/private/info"), {
+    email: "updated@example.com"
+  }));
+});
+
+for (const [label, claims, email] of [
+  ["unverified email", { email: "new@example.com", email_verified: false }, "new@example.com"],
+  ["missing verification claim", { email: "new@example.com" }, "new@example.com"],
+  ["different token email", { email: "old@example.com", email_verified: true }, "new@example.com"],
+  ["missing token email", { email_verified: true }, "new@example.com"],
+  ["empty email", { email: "", email_verified: true }, ""],
+  ["null email", { email: "new@example.com", email_verified: true }, null],
+  ["deleted email", { email: "new@example.com", email_verified: true }, deleteField()]
+]) {
+  test(`Private email sync denies ${label}`, async () => {
+    const db = testEnv.authenticatedContext("test_user", claims).firestore();
+    await assertFails(updateDoc(doc(db, "users/test_user/private/info"), { email }));
+  });
+}
+
+test("Verified email cannot modify another user's private document", async () => {
+  const db = testEnv.authenticatedContext("parent_a", {
+    email: "new@example.com", email_verified: true
+  }).firestore();
+  await assertFails(updateDoc(doc(db, "users/test_user/private/info"), {
+    email: "new@example.com"
+  }));
+});
+
+test("Unauthenticated private email sync denied", async () => {
+  const db = testEnv.unauthenticatedContext().firestore();
+  await assertFails(updateDoc(doc(db, "users/test_user/private/info"), {
+    email: "new@example.com"
+  }));
+});
+
+test("Verified email sync cannot change protected consents", async () => {
+  const db = testEnv.authenticatedContext("test_user", {
+    email: "new@example.com", email_verified: true
+  }).firestore();
+  await assertFails(updateDoc(doc(db, "users/test_user/private/info"), {
+    email: "new@example.com", consents: {}
+  }));
 });
