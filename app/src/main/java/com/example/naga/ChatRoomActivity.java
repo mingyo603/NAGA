@@ -168,7 +168,7 @@ public class ChatRoomActivity extends AppCompatActivity {
         final String owner = uid;
         users.getUser(owner).addOnSuccessListener(user -> {
             if (!isCurrent(current, owner)) return;
-            myName = user.name == null || user.name.trim().isEmpty() ? "보호자" : user.name;
+            myName = user == null || user.name == null || user.name.trim().isEmpty() ? "보호자" : user.name;
             updateComposer();
         }).addOnFailureListener(e -> { if (isCurrent(current, owner)) fail("내 정보를 불러오지 못했습니다.", e); });
         roomRegistration = FirestorePaths.chatRoom(db, roomId).addSnapshotListener((snap, e) -> {
@@ -197,7 +197,7 @@ public class ChatRoomActivity extends AppCompatActivity {
                 updateHeader();
                 users.getUser(otherUid).addOnSuccessListener(user -> {
                     if (!isCurrent(current, owner)) return;
-                    otherName = user.name == null || user.name.trim().isEmpty() ? "보호자" : user.name;
+                    otherName = user == null || user.name == null || user.name.trim().isEmpty() ? "보호자" : user.name;
                     updateHeader();
                     renderMessages(false);
                 }).addOnFailureListener(err -> {

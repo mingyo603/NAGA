@@ -127,7 +127,7 @@ public class ChatListActivity extends AppCompatActivity {
         users.getUser(other).addOnSuccessListener(user -> {
             if (!isCurrent(current, owner)) return;
             loadingNames.remove(other);
-            names.put(other, user.name == null || user.name.trim().isEmpty() ? "보호자" : user.name);
+            names.put(other, user == null || user.name.trim().isEmpty() ? "보호자" : user.name);
             chatAdapter.notifyDataSetChanged();
         }).addOnFailureListener(e -> {
             if (!isCurrent(current, owner)) return;
