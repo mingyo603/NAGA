@@ -189,21 +189,9 @@ public class UserRepositoryInstrumentedTest {
                     read(userRef).getString("name")
             );
 
-            // 7. 프로필 이미지 참조 변경
-            String profileRef =
-                    "test/profiles/" + testId + ".jpg";
-
-            await(
-                    repository.updateProfileImage(
-                            testUid,
-                            profileRef
-                    )
-            );
-
-            assertEquals(
-                    profileRef,
-                    read(userRef).getString("profile_img")
-            );
+            // 7. 임의 프로필 이미지 참조 변경은 차단한다.
+            assertTaskFails(repository.updateProfileImage(testUid,
+                    "test/profiles/" + testId + ".jpg"), "원생 사진 프로필 연동");
 
             // 8. 주소 변경
             await(

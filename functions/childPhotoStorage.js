@@ -1,10 +1,13 @@
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { getFirestore, FieldValue, Timestamp } = require("firebase-admin/firestore");
 const { getStorage } = require("firebase-admin/storage");
-const { randomUUID } = require("node:crypto");
+const { randomUUID, createHash } = require("node:crypto");
+const sharp = require("sharp");
 
 const MAX_BYTES = 2 * 1024 * 1024;
 const OPTIONS = { region: "asia-northeast3", timeoutSeconds: 60 };
+const MAX_PIXELS = 16_000_000;
+const SAVE_OPTIONS = { ...OPTIONS, memory: "512MiB", concurrency: 2 };
 
 function childIdOf(request) {
   if (!request.auth) throw new HttpsError("unauthenticated", "로그인이 필요합니다.");
@@ -15,7 +18,7 @@ function childIdOf(request) {
   return id;
 }
 
-function imageOf(value) {
+async function imageOf(value) {
   if (typeof value !== "string" || value.length > Math.ceil(MAX_BYTES / 3) * 4 ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) {
     throw new HttpsError("invalid-argument", "사진은 2MB 이하의 JPEG 또는 PNG여야 합니다.");
@@ -28,6 +31,18 @@ function imageOf(value) {
     bytes[2] === 255 && bytes.at(-2) === 255 && bytes.at(-1) === 217;
   const png = bytes.length >= 24 && bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
   if (!jpeg && !png) throw new HttpsError("invalid-argument", "JPEG 또는 PNG 사진만 등록할 수 있습니다.");
+  // 시그니처뿐 아니라 실제 픽셀을 디코딩한다. 압축된 대용량 이미지도 제한한다.
+  try {
+    const decoder = sharp(bytes, { failOn: "warning", limitInputPixels: MAX_PIXELS, sequentialRead: true });
+    const meta = await decoder.metadata();
+    if (meta.format !== (jpeg ? "jpeg" : "png") || !meta.width || !meta.height ||
+        meta.width * meta.height > MAX_PIXELS || (meta.pages || 1) !== 1) {
+      throw new Error("invalid image");
+    }
+    await decoder.raw().toBuffer();
+  } catch (_) {
+    throw new HttpsError("invalid-argument", "손상된 사진이거나 허용된 이미지 크기를 초과했습니다.");
+  }
   return { bytes, contentType: jpeg ? "image/jpeg" : "image/png" };
 }
 
@@ -46,41 +61,152 @@ async function authorize(tx, db, id, uid, write) {
   const user = userSnap.data();
   if (!child || !user) throw new HttpsError("permission-denied", "사진 접근 권한이 없습니다.");
   if (user.role === "PARENT" && Array.isArray(child.guardian_ids) && child.guardian_ids.includes(uid)) {
-    return { ref, child };
+    return { ref, child, user };
   }
   if (!write && user.role === "TEACHER" && child.status === 1 && child.kg_id && child.class_id && user.kg_id === child.kg_id) {
     const cls = await tx.get(db.doc(`kindergartens/${child.kg_id}/classes/${child.class_id}`));
-    if (cls.data()?.teacher_id === uid) return { ref, child };
+    if (cls.data()?.teacher_id === uid) return { ref, child, user };
   }
   throw new HttpsError("permission-denied", "사진 접근 권한이 없습니다.");
 }
+
+async function requireSingleChild(tx, db, uid, id) {
+  const children = await tx.get(db.collection("children")
+    .where("guardian_ids", "array-contains", uid).limit(2));
+  if (children.size !== 1 || children.docs[0].id !== id) {
+    throw new HttpsError("failed-precondition", "아이 한 명 등록 정책을 확인해주세요.");
+  }
+}
+
+function photoLock(ref) {
+  return ref.collection("photo_internal").doc("lock");
+}
+
+function assertPhotoReady(state) {
+  // 만료된 잠금이라도 완료되지 않은 저장/삭제의 기록은 지우지 않는다.
+  if (state?.pending === true || state?.expires_at?.toMillis() > Date.now()) {
+    throw new HttpsError("aborted", "사진 처리가 완료되지 않았습니다. 잠시 후 저장 또는 삭제를 다시 시도해주세요.");
+  }
+}
+
+function sha256(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+async function resolveChildPhoto(tx, ref, child) {
+  const state = (await tx.get(photoLock(ref))).data();
+  assertPhotoReady(state);
+  if (!child.main_photo_id) return null;
+  const photo = await tx.get(ref.collection("photos").doc(child.main_photo_id));
+  if (photo.data()?.image_ref !== objectFor(ref.id).name) return null;
+  return { id: ref.id, photoId: photo.id, revision: state?.revision ?? null, digest: state?.sha256 ?? null };
+}
+
+function samePhoto(before, after) {
+  return !!after && before.id === after.id && before.photoId === after.photoId &&
+    before.revision === after.revision && before.digest === after.digest;
+}
+
+async function downloadVerified(before, resolve) {
+  if (!before) return { imageBase64: null };
+  let bytes;
+  try {
+    [bytes] = await objectFor(before.id).download();
+  } catch (e) {
+    if (Number(e.code) !== 404) throw e;
+    // 정상 삭제가 끝난 경우와 참조만 남은 경우를 구별한다.
+    if (!await resolve()) return { imageBase64: null };
+    throw new HttpsError("failed-precondition", "사진 파일을 찾을 수 없습니다. 다시 저장하거나 삭제해주세요.");
+  }
+  if (bytes.length > MAX_BYTES) throw new HttpsError("failed-precondition", "사진 크기가 올바르지 않습니다.");
+  // 파일을 읽는 중에 권한, 대표 사진 또는 저장 상태가 바뀌었는지 확인한다.
+  if (!samePhoto(before, await resolve())) {
+    throw new HttpsError("aborted", "사진 정보가 변경되었습니다. 다시 시도해주세요.");
+  }
+  if (before.digest !== null && sha256(bytes) !== before.digest) {
+    throw new HttpsError("failed-precondition", "사진 정보가 일치하지 않습니다. 다시 저장하거나 삭제해주세요.");
+  }
+  return { imageBase64: bytes.toString("base64") };
+}
+
+// 저장된 원생 사진을 선택하거나 기본 프로필로 되돌린다. 이미지 복제 없음.
+exports.setChildPhotoProfile = onCall(OPTIONS, async request => {
+  const id = childIdOf(request);
+  const uid = request.auth.uid;
+  const enabled = request.data?.enabled;
+  if (typeof enabled !== "boolean") throw new HttpsError("invalid-argument", "프로필 사용 여부가 필요합니다.");
+  const db = getFirestore();
+  const file = objectFor(id);
+  if (enabled) {
+    // 권한 확인 후 파일 존재 여부를 확인한다.
+    await db.runTransaction(tx => authorize(tx, db, id, uid, true));
+    const [exists] = await file.exists();
+    if (!exists) throw new HttpsError("failed-precondition", "등록된 사진이 없습니다.");
+  }
+  await db.runTransaction(async tx => {
+    const { ref, child, user } = await authorize(tx, db, id, uid, true);
+    assertPhotoReady((await tx.get(photoLock(ref))).data());
+    const userRef = db.doc(`users/${uid}`);
+    if (enabled) {
+      await requireSingleChild(tx, db, uid, id);
+      if (!child.main_photo_id) throw new HttpsError("failed-precondition", "등록된 사진이 없습니다.");
+      const photo = await tx.get(ref.collection("photos").doc(child.main_photo_id));
+      if (photo.data()?.image_ref !== file.name) throw new HttpsError("failed-precondition", "등록된 사진이 없습니다.");
+      tx.update(userRef, { profile_img: file.name });
+    } else if (user.profile_img === file.name) {
+      tx.update(userRef, { profile_img: null });
+    }
+  });
+  return { success: true };
+});
 
 // One physical object per child. A server-only lease serializes normal concurrent writes.
 async function mutate(request, remove) {
   const id = childIdOf(request);
   const uid = request.auth.uid;
-  const image = remove ? null : imageOf(request.data?.imageBase64);
+  const useAsProfile = request.data?.useAsProfile;
+  if (!remove && useAsProfile !== undefined && typeof useAsProfile !== "boolean") {
+    throw new HttpsError("invalid-argument", "프로필 사용 여부를 확인해주세요.");
+  }
   const db = getFirestore();
-  const lock = db.doc(`children/${id}/photo_internal/lock`);
+  // 권한 없는 요청은 이미지 디코딩 전에 차단한다. 실제 쓰기 전 다시 검증한다.
+  if (!remove) await db.runTransaction(tx => authorize(tx, db, id, uid, true));
+  const image = remove ? null : await imageOf(request.data?.imageBase64);
+  const digest = remove ? null : sha256(image.bytes);
+  const lock = photoLock(db.doc(`children/${id}`));
   const owner = randomUUID();
   await db.runTransaction(async tx => {
     await authorize(tx, db, id, uid, true);
+    if (!remove) await requireSingleChild(tx, db, uid, id);
     const snap = await tx.get(lock);
     if (snap.data()?.expires_at?.toMillis() > Date.now()) {
       throw new HttpsError("aborted", "사진 처리 중입니다. 잠시 후 다시 시도해주세요.");
     }
-    tx.set(lock, { owner, expires_at: Timestamp.fromMillis(Date.now() + 180000) });
+    // Storage 변경 전에 복구 필요 상태를 영속화한다. 실패 시 만료되어도 pending은 유지된다.
+    tx.set(lock, { owner, pending: true, expires_at: Timestamp.fromMillis(Date.now() + 180000) });
   });
   try {
     const file = objectFor(id);
     if (remove) await file.delete({ ignoreNotFound: true });
     else await file.save(image.bytes, { resumable: false, metadata: { contentType: image.contentType, cacheControl: "private, no-store" } });
     await db.runTransaction(async tx => {
-      const { ref, child } = await authorize(tx, db, id, uid, true);
+      const { ref, child, user } = await authorize(tx, db, id, uid, true);
+      if (!remove) await requireSingleChild(tx, db, uid, id);
       const lockSnap = await tx.get(lock);
       if (lockSnap.data()?.owner !== owner) throw new HttpsError("aborted", "사진 처리 시간이 초과되었습니다.");
       const photos = await tx.get(ref.collection("photos"));
+      const userRef = db.doc(`users/${uid}`);
       if (remove) {
+        // 이전 데이터에 공동 보호자가 있는 경우도 동일 참조를 함께 해제한다.
+        const otherGuardians = [...new Set(child.guardian_ids)].filter(other =>
+          typeof other === "string" && other !== uid && /^[A-Za-z0-9_-]{1,128}$/.test(other));
+        const otherUsers = await Promise.all(otherGuardians.map(other => tx.get(db.doc(`users/${other}`))));
+        if (user.profile_img === file.name) tx.update(userRef, { profile_img: null });
+        for (const other of otherUsers) {
+          if (other.data()?.role === "PARENT" && other.data()?.profile_img === file.name) {
+            tx.update(other.ref, { profile_img: null });
+          }
+        }
         for (const photo of photos.docs) tx.delete(photo.ref);
         tx.update(ref, { main_photo_id: null });
       } else {
@@ -89,32 +215,59 @@ async function mutate(request, remove) {
         for (const old of photos.docs) if (old.id !== photoRef.id) tx.delete(old.ref);
         tx.set(photoRef, { image_ref: file.name, registered_at: photo?.data().registered_at || FieldValue.serverTimestamp() });
         tx.update(ref, { main_photo_id: photoRef.id });
+        // 처음 등록 시 기본으로 연동하고, 교체 시 기존 선택을 유지한다.
+        const linkProfile = useAsProfile === undefined
+          ? (!child.main_photo_id || user.profile_img === file.name) : useAsProfile;
+        if (linkProfile) tx.update(userRef, { profile_img: file.name });
+        else if (user.profile_img === file.name) tx.update(userRef, { profile_img: null });
       }
-      tx.delete(lock);
+      // 메타데이터와 완료 상태를 같은 Firestore 트랜잭션에서 확정한다.
+      if (remove) tx.delete(lock);
+      else tx.set(lock, { pending: false, revision: owner, sha256: digest });
     });
     return { success: true };
-  } finally {
-    await db.runTransaction(async tx => {
-      const snap = await tx.get(lock);
-      if (snap.data()?.owner === owner) tx.delete(lock);
-    });
+  } catch (e) {
+    // 두 서비스는 원자적으로 커밋할 수 없다. 실패 시 잠금/미완료 표시를 유지한다.
+    // 잠금 만료 후 보호자가 저장 또는 삭제를 재시도하면 상태를 복구할 수 있다.
+    // 완료 여부가 불명확한 원격 쓰기와 경합하지 않도록 잠금을 조기 해제하지 않는다.
+    if (e instanceof HttpsError) throw e;
+    console.error("Child photo operation not confirmed", { code: typeof e?.code === "number" ? e.code : "unknown" });
+    throw new HttpsError("unavailable", "사진 처리를 완료하지 못했습니다. 잠시 후 다시 시도해주세요.");
   }
 }
 
-exports.saveChildPhoto = onCall(OPTIONS, request => mutate(request, false));
+exports.saveChildPhoto = onCall(SAVE_OPTIONS, request => mutate(request, false));
 exports.removeStoredChildPhoto = onCall(OPTIONS, request => mutate(request, true));
 exports.readChildPhoto = onCall(OPTIONS, async request => {
   const id = childIdOf(request);
   const db = getFirestore();
-  await db.runTransaction(tx => authorize(tx, db, id, request.auth.uid, false));
-  try {
-    const [bytes] = await objectFor(id).download();
-    if (bytes.length > MAX_BYTES) throw new HttpsError("failed-precondition", "사진 크기가 올바르지 않습니다.");
-    // Recheck after the file read, including teacher membership changes.
-    await db.runTransaction(tx => authorize(tx, db, id, request.auth.uid, false));
-    return { imageBase64: bytes.toString("base64") };
-  } catch (e) {
-    if (Number(e.code) === 404) return { imageBase64: null };
-    throw e;
+  const resolve = () => db.runTransaction(async tx => {
+    const { ref, child } = await authorize(tx, db, id, request.auth.uid, false);
+    return resolveChildPhoto(tx, ref, child);
+  });
+  return downloadVerified(await resolve(), resolve);
+});
+
+// 학부모 프로필 조회도 기존 아동 사진 조회 권한을 그대로 따른다.
+exports.readParentProfilePhoto = onCall(OPTIONS, async request => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "로그인이 필요합니다.");
+  const parentUid = request.data?.parentUid;
+  if (typeof parentUid !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(parentUid)) {
+    throw new HttpsError("invalid-argument", "회원 ID가 올바르지 않습니다.");
   }
+  const db = getFirestore();
+  const uid = request.auth.uid;
+  const resolve = () => db.runTransaction(async tx => {
+    const target = (await tx.get(db.doc(`users/${parentUid}`))).data();
+    if (!target) throw new HttpsError("permission-denied", "사진 접근 권한이 없습니다.");
+    const match = typeof target.profile_img === "string" && /^child_photos\/([A-Za-z0-9_-]{1,128})\/representative$/.exec(target.profile_img);
+    if (target.role !== "PARENT" || !match) {
+      if (uid !== parentUid) throw new HttpsError("permission-denied", "사진 접근 권한이 없습니다.");
+      return null;
+    }
+    const { ref, child } = await authorize(tx, db, match[1], uid, false);
+    if (!child.guardian_ids?.includes(parentUid)) throw new HttpsError("permission-denied", "사진 접근 권한이 없습니다.");
+    return resolveChildPhoto(tx, ref, child);
+  });
+  return downloadVerified(await resolve(), resolve);
 });

@@ -33,11 +33,6 @@ service cloud.firestore {
       return /databases/$(database)/documents/children/$(childId);
     }
 
-    // 사진 문서 경로
-    function photoPath(childId, photoId) {
-      return /databases/$(database)/documents/children/$(childId)/photos/$(photoId);
-    }
-
     // 현재 사용자 정보
     function currentUser() {
       return get(userPath(request.auth.uid)).data;
@@ -87,39 +82,6 @@ service cloud.firestore {
         );
     }
 
-    // 대표 사진 변경의 유효성 확인
-    function validMainPhotoChange(childId) {
-      let oldPhotoId = resource.data.get(
-        'main_photo_id', null
-      );
-
-      let newPhotoId = request.resource.data.get(
-        'main_photo_id', null
-      );
-
-      return oldPhotoId == newPhotoId
-        || (
-          newPhotoId == null
-          && (
-            oldPhotoId in [null, '']
-            || (
-              oldPhotoId is string
-              && !existsAfter(
-                photoPath(childId, oldPhotoId)
-              )
-            )
-          )
-        )
-        || (
-          oldPhotoId in [null, '']
-          && newPhotoId is string
-          && newPhotoId != ''
-          && existsAfter(
-            photoPath(childId, newPhotoId)
-          )
-        );
-    }
-
     // 아이 기본정보 수정 권한
     function canUpdateChild(childId) {
       return isGuardian(resource.data)
@@ -128,8 +90,7 @@ service cloud.firestore {
           .affectedKeys().hasOnly([
             'name',
             'birth_date',
-            'gender',
-            'main_photo_id'
+            'gender'
           ])
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
@@ -138,33 +99,7 @@ service cloud.firestore {
           || (request.resource.data.birth_date is string
             && request.resource.data.birth_date.matches('[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])')))
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['gender'])
-          || request.resource.data.gender in ['M', 'F', null])
-        && validMainPhotoChange(childId);
-    }
-
-    // 아이 사진 관리 권한
-    function canManageChildPhotos(childId) {
-      return isSignedIn()
-        && exists(childPath(childId))
-        && isGuardian(
-          get(childPath(childId)).data
-        )
-        && currentUser().role == 'PARENT';
-    }
-
-    // 사진 문서 필드 및 타입 확인
-    function validPhotoData(data) {
-      return data.keys().hasOnly([
-          'image_ref',
-          'registered_at'
-        ])
-        && data.keys().hasAll([
-          'image_ref',
-          'registered_at'
-        ])
-        && data.image_ref is string
-        && data.image_ref.size() > 0
-        && data.registered_at is timestamp;
+          || request.resource.data.gender in ['M', 'F', null]);
     }
 
     // 가입 승인에 따른 교사 소속 변경
@@ -271,16 +206,15 @@ service cloud.firestore {
         && data.accepts_requests is bool
         && (data.get('home_geo', null) is latlng
           || (data.role == 'TEACHER' && data.get('home_geo', null) == null))
-        && (data.get('profile_img', null) == null || data.profile_img is string)
+        && (data.get('profile_img', null) in [null, ''])
         && (data.get('hof_public', null) == null || data.hof_public is bool);
     }
 
     function validUserUpdate() {
       let changed = request.resource.data.diff(resource.data).affectedKeys();
       let data = request.resource.data;
-      return changed.hasOnly(['name', 'profile_img', 'home_geo', 'accepts_requests'])
+      return changed.hasOnly(['name', 'home_geo', 'accepts_requests'])
         && (!changed.hasAny(['name']) || validName(data.name))
-        && (!changed.hasAny(['profile_img']) || data.get('profile_img', null) == null || data.profile_img is string)
         && (!changed.hasAny(['home_geo']) || data.home_geo is latlng)
         && (!changed.hasAny(['accepts_requests']) || data.accepts_requests is bool);
     }
@@ -428,6 +362,11 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // 보호자당 아이 등록 요청 직렬화: 서버 전용
+    match /child_registration_slots/{uid} {
+      allow read, write: if false;
+    }
+
     // 본인의 교사 가입 신청 내역 조회
     match /{path=**}/teacher_requests/{uid} {
       allow list: if isSignedIn()
@@ -454,36 +393,8 @@ service cloud.firestore {
           get(childPath(childId)).data
         );
 
-        // 사진 등록과 대표 사진 지정은 동시에 처리
-        allow create: if canManageChildPhotos(childId)
-          && validPhotoData(request.resource.data)
-          && request.resource.data.registered_at
-            == request.time
-          && get(childPath(childId)).data.get(
-            'main_photo_id', null
-          ) in [null, '']
-          && getAfter(childPath(childId)).data.main_photo_id
-            == photoId;
-
-        // 등록 시각은 유지하고 사진 참조만 변경 가능
-        allow update: if canManageChildPhotos(childId)
-          && validPhotoData(request.resource.data)
-          && request.resource.data.diff(resource.data)
-            .affectedKeys().hasOnly(['image_ref'])
-          && get(childPath(childId)).data.main_photo_id
-            == photoId;
-
-        // 대표 사진 삭제 시 대표 사진 ID도 함께 초기화
-        allow delete: if canManageChildPhotos(childId)
-          && (
-            get(childPath(childId)).data.get(
-              'main_photo_id', null
-            ) != photoId
-            ||
-            getAfter(childPath(childId)).data.get(
-              'main_photo_id', null
-            ) == null
-          );
+        // 실제 사진과 참조값은 Cloud Functions에서만 변경한다.
+        allow create, update, delete: if false;
       }
     }
 

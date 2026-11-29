@@ -690,8 +690,8 @@ test("39. Own child gender update allowed", async () => {
   );
 });
 
-test("40. Existing child photo assignment allowed", async () => {
-  await assertSucceeds(
+test("40. Existing child photo assignment denied", async () => {
+  await assertFails(
     updateAs("parent_a", "children/child_legacy", {
       main_photo_id: "photo_legacy"
     })
@@ -732,8 +732,8 @@ test("44. Unauthorized child approval status change denied", async () => {
 
 // Child photo management tests
 
-test("45. Own child atomic photo creation allowed", async () => {
-  await assertSucceeds(
+test("45. Own child atomic photo creation denied", async () => {
+  await assertFails(
     addPhotoBatch(
       "parent_a",
       "child_empty",
@@ -742,8 +742,8 @@ test("45. Own child atomic photo creation allowed", async () => {
   );
 });
 
-test("46. Own child photo update allowed", async () => {
-  await assertSucceeds(
+test("46. Own child photo update denied", async () => {
+  await assertFails(
     updateAs(
       "parent_a",
       "children/child_a/photos/photo_a",
@@ -754,8 +754,8 @@ test("46. Own child photo update allowed", async () => {
   );
 });
 
-test("47. Own child atomic photo deletion allowed", async () => {
-  await assertSucceeds(
+test("47. Own child atomic photo deletion denied", async () => {
+  await assertFails(
     deletePhotoBatch(
       "parent_a",
       "child_delete",
@@ -1125,4 +1125,18 @@ test("Verified email sync cannot change protected consents", async () => {
   await assertFails(updateDoc(doc(db, "users/test_user/private/info"), {
     email: "new@example.com", consents: {}
   }));
+});
+
+// 프로필 사진은 원생 사진 서버 API에서만 설정할 수 있다.
+test("Registration with arbitrary profile image denied", async () => {
+  await assertFails(registrationBatch("forged_profile_parent", verifiedClaims,
+    { profile_img: "https://example.com/arbitrary.jpg" }));
+  await assertFails(registrationBatch("forged_profile_teacher", verifiedClaims,
+    { role: "TEACHER", home_geo: null, profile_img: "https://example.com/arbitrary.jpg" },
+    { addresses: {} }));
+});
+
+test("Client cannot write child registration slot", async () => {
+  await assertFails(createAs("parent_a", "child_registration_slots/parent_a", {child_id: "other"}));
+  await assertFails(readAs("parent_a", "child_registration_slots/parent_a"));
 });
