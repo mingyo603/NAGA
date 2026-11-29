@@ -207,15 +207,14 @@ public class ChildRepositoryInstrumentedTest {
                 .collection("notifications").whereEqualTo("ref_id", childId)
                 .get(Source.SERVER)).size());
 
-        // 7. 승인 후 보호자의 소속 원 연결 및 추가 아이 등록
+        // 7. 승인 후 보호자의 소속 원 연결 및 두 번째 아이 등록 차단
         signIn(parent);
         assertEquals(kgId, readOwnMembership(parent));
         String secondRequestId = ChildRepository.newRequestId();
         fixturePaths.add("children/" + parent.uid + "_" + secondRequestId);
-        String secondId = await(repository.addChild(child, "Mother", secondRequestId));
-        await(repository.requestEnrollment(secondId, kgId, classId, null));
-        assertEquals(ChildStatus.PENDING, await(repository.getChild(secondId)).status);
-        assertEquals(2, await(repository.getChildrenByGuardian(parent.uid)).size());
+        expectFunctionError(repository.addChild(child, "Mother", secondRequestId),
+                FirebaseFunctionsException.Code.ALREADY_EXISTS);
+        assertEquals(1, await(repository.getChildrenByGuardian(parent.uid)).size());
     }
 
     private Account createAccount(String name, String role, String membership)

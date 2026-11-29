@@ -81,7 +81,6 @@ public class EditProfileTActivity extends AppCompatActivity {
     String originalPhone = "";
     String originalEmail = "";
     String originalName = "";
-    String originalProfileImage = "";
 
     String verificationId = "";
     String verifiedPhone = "";
@@ -239,11 +238,6 @@ public class EditProfileTActivity extends AppCompatActivity {
                                 userSnapshot.getString("name") == null
                                         ? ""
                                         : userSnapshot.getString("name");
-
-                        originalProfileImage =
-                                userSnapshot.getString("profile_img") == null
-                                        ? ""
-                                        : userSnapshot.getString("profile_img");
 
                         etName.setText(originalName);
                     }
@@ -1699,10 +1693,6 @@ public class EditProfileTActivity extends AppCompatActivity {
             return;
         }
 
-        String profileImage = originalProfileImage == null
-                ? ""
-                : originalProfileImage;
-
         firebaseUser.reload()
                 .addOnSuccessListener(unused -> {
 
@@ -1742,7 +1732,6 @@ public class EditProfileTActivity extends AppCompatActivity {
                         Map<String, Object> fields = new HashMap<>();
 
                         fields.put("name", name);
-                        fields.put("profile_img", profileImage);
 
                         saveTask = userRepository.updateUserFields(
                                 firebaseUser.getUid(),
@@ -1770,7 +1759,6 @@ public class EditProfileTActivity extends AppCompatActivity {
                         // 인증된 전화번호를 UserRepository에서 일괄 저장
                         saveTask = userRepository.updateMyInfo(
                                 name,
-                                profileImage,
                                 phone
                         );
                     }
