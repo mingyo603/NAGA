@@ -76,7 +76,6 @@ public class TeacherMypageActivity extends AppCompatActivity {
         authRepository = new AuthRepository();
         userRepository = new UserRepository();
 
-        // AuthRepository를 통해 현재 로그인 사용자 확인
         FirebaseUser currentUser = authRepository.getCurrentUser();
 
         if (currentUser != null) {
@@ -163,20 +162,49 @@ public class TeacherMypageActivity extends AppCompatActivity {
         loadProfile();
     }
 
-    // 프로필 정보 불러오기
+    // Firestore에서 실제 교사 프로필 정보 불러오기
     void loadProfile() {
 
-        String name = getSharedPreferences(
-                "teacher_profile",
-                MODE_PRIVATE
-        ).getString("name", "김민지");
-
-        if (name == null || name.trim().isEmpty()) {
-            name = "김민지";
+        if (userId == null) {
+            profileName.setText("이름 없음");
+            profileInitial.setText("?");
+            return;
         }
 
-        profileName.setText(name);
-        profileInitial.setText(name.substring(0, 1));
+        userRepository.getUser(userId)
+                .addOnSuccessListener(user -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    String name = "";
+
+                    if (user != null && user.name != null) {
+                        name = user.name.trim();
+                    }
+
+                    if (name.isEmpty()) {
+                        name = "이름 없음";
+                    }
+
+                    profileName.setText(name);
+
+                    profileInitial.setText(
+                            name.equals("이름 없음")
+                                    ? "?"
+                                    : name.substring(0, 1)
+                    );
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    profileName.setText("정보를 불러올 수 없습니다.");
+                    profileInitial.setText("?");
+                });
     }
 
     // 프로필 스타일
@@ -199,17 +227,17 @@ public class TeacherMypageActivity extends AppCompatActivity {
     // 스위치 색상 설정
     void setupSwitch(SwitchCompat switchView) {
 
-        int[][] states = new int[][] {
-                new int[] { android.R.attr.state_checked },
-                new int[] {}
+        int[][] states = new int[][]{
+                new int[]{android.R.attr.state_checked},
+                new int[]{}
         };
 
-        int[] thumbColors = new int[] {
+        int[] thumbColors = new int[]{
                 Color.WHITE,
                 Color.WHITE
         };
 
-        int[] trackColors = new int[] {
+        int[] trackColors = new int[]{
                 ORANGE,
                 GRAY
         };
@@ -223,8 +251,7 @@ public class TeacherMypageActivity extends AppCompatActivity {
         );
     }
 
-
-    // private/info에서 알림 설정 불러오기
+    // 알림 설정 불러오기
     void loadAlarmSettings() {
 
         if (userId == null) {
@@ -258,12 +285,10 @@ public class TeacherMypageActivity extends AppCompatActivity {
 
                     notificationSettings = new HashMap<>();
 
-                    // NotiType의 모든 항목을 기본값 true로 초기화
                     for (NotiType type : NotiType.values()) {
                         notificationSettings.put(type.name(), true);
                     }
 
-                    // Firestore에 저장된 기존 설정 반영
                     if (userPrivate.notification_settings != null) {
                         for (NotiType type : NotiType.values()) {
 
@@ -304,7 +329,6 @@ public class TeacherMypageActivity extends AppCompatActivity {
                     handleAlarmLoadFailure();
                 });
     }
-
 
     // 알림 설정값 확인
     boolean getAlarmSetting(String notiType) {
@@ -420,15 +444,14 @@ public class TeacherMypageActivity extends AppCompatActivity {
     // 로그아웃 확인창
     void showLogoutConfirmDialog() {
 
-        new AlertDialog.Builder(this)
-                .setTitle("로그아웃")
-                .setMessage("로그아웃 하시겠어요?")
-                .setNegativeButton("취소", null)
-                .setPositiveButton(
-                        "로그아웃",
-                        (dialog, which) -> logout()
-                )
-                .show();
+        showMessageDialog(
+                "로그아웃",
+                "로그아웃 하시겠어요?",
+                "로그아웃",
+                "취소",
+                false,
+                () -> logout()
+        );
     }
 
     // AuthRepository를 통한 로그아웃
@@ -546,7 +569,6 @@ public class TeacherMypageActivity extends AppCompatActivity {
                 return;
             }
 
-            // AuthRepository를 통해 로그인 상태 확인
             if (authRepository.getCurrentUser() == null) {
                 Toast.makeText(
                         this,
@@ -568,8 +590,8 @@ public class TeacherMypageActivity extends AppCompatActivity {
     void showWithdrawConfirmDialog(String password) {
 
         showMessageDialog(
-                "정말 탈퇴하시겠어요?",
-                "회원탈퇴를 진행하면 사용자 정보와 알림 정보, 로그인 계정이 삭제됩니다. 이 작업은 되돌릴 수 없습니다.",
+                "회원탈퇴",
+                "정말 탈퇴하시겠어요?\n\n회원탈퇴를 진행하면 사용자 정보와 알림 정보, 로그인 계정이 삭제됩니다. 이 작업은 되돌릴 수 없습니다.",
                 "탈퇴하기",
                 "취소",
                 true,
@@ -584,7 +606,6 @@ public class TeacherMypageActivity extends AppCompatActivity {
             return;
         }
 
-        // AuthRepository를 통해 로그인 상태 확인
         if (authRepository.getCurrentUser() == null) {
             Toast.makeText(
                     this,
