@@ -4,6 +4,9 @@ import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.Child;
 import com.example.naga.data.common.model.ChildPhoto;
 
+import android.util.Base64;
+import com.google.firebase.functions.FirebaseFunctions;
+
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
 import com.google.firebase.auth.FirebaseAuth;
@@ -153,6 +156,49 @@ public class ChildPhotoRepository {
             transaction.delete(photo);
             return null;
         });
+    }
+
+    // 실제 이미지 등록 및 교체: 원생별 고정 경로에 한 장만 저장한다.
+    public Task<Void> saveStoredChildPhoto(String childId, byte[] imageBytes) {
+        if (firebaseAuth.getCurrentUser() == null || isBlank(childId)) {
+            return error("로그인 및 아이 ID가 필요합니다.");
+        }
+        if (imageBytes == null || imageBytes.length == 0 || imageBytes.length > 2 * 1024 * 1024) {
+            return error("사진은 2MB 이하로 선택해주세요.");
+        }
+        Map<String, Object> data = new HashMap<>();
+        data.put("childId", childId);
+        data.put("imageBase64", Base64.encodeToString(imageBytes, Base64.NO_WRAP));
+        return photoFunctions().getHttpsCallable("saveChildPhoto").call(data)
+                .onSuccessTask(result -> Tasks.<Void>forResult(null));
+    }
+
+    // 공개 다운로드 URL 대신 인증된 서버 함수에서 이미지 바이트를 받는다.
+    public Task<byte[]> readStoredChildPhoto(String childId) {
+        if (firebaseAuth.getCurrentUser() == null || isBlank(childId)) {
+            return error("로그인 및 아이 ID가 필요합니다.");
+        }
+        Map<String, Object> data = new HashMap<>();
+        data.put("childId", childId);
+        return photoFunctions().getHttpsCallable("readChildPhoto").call(data)
+                .onSuccessTask(result -> {
+                    Object value = ((Map<?, ?>) result.getData()).get("imageBase64");
+                    return Tasks.forResult(value == null ? null : Base64.decode((String) value, Base64.DEFAULT));
+                });
+    }
+
+    public Task<Void> deleteStoredChildPhoto(String childId) {
+        if (firebaseAuth.getCurrentUser() == null || isBlank(childId)) {
+            return error("로그인 및 아이 ID가 필요합니다.");
+        }
+        Map<String, Object> data = new HashMap<>();
+        data.put("childId", childId);
+        return photoFunctions().getHttpsCallable("removeStoredChildPhoto").call(data)
+                .onSuccessTask(result -> Tasks.<Void>forResult(null));
+    }
+
+    private FirebaseFunctions photoFunctions() {
+        return FirebaseFunctions.getInstance("asia-northeast3");
     }
 
     private boolean isBlank(String value) {
