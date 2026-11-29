@@ -24,6 +24,8 @@ import com.example.naga.data.user.UserRepository;
 import com.example.naga.ui.auth.LoginActivity;
 
 import com.google.firebase.auth.FirebaseUser;
+import com.google.firebase.firestore.DocumentSnapshot;
+import com.google.firebase.firestore.FirebaseFirestore;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -39,6 +41,9 @@ public class TeacherMypageActivity extends AppCompatActivity {
     TextView profileName;
     TextView profileInitial;
 
+    // 유치원명 및 반 정보
+    TextView profileKindergartenClass;
+
     final int ORANGE = Color.parseColor("#FFB21E");
     final int DARK = Color.parseColor("#333333");
     final int GRAY = Color.parseColor("#D0D0D0");
@@ -52,6 +57,7 @@ public class TeacherMypageActivity extends AppCompatActivity {
 
     AuthRepository authRepository;
     UserRepository userRepository;
+    FirebaseFirestore db;
 
     String userId;
 
@@ -75,6 +81,7 @@ public class TeacherMypageActivity extends AppCompatActivity {
 
         authRepository = new AuthRepository();
         userRepository = new UserRepository();
+        db = FirebaseFirestore.getInstance();
 
         FirebaseUser currentUser = authRepository.getCurrentUser();
 
@@ -91,6 +98,9 @@ public class TeacherMypageActivity extends AppCompatActivity {
 
         profileName = findViewById(R.id.tv_profile_name);
         profileInitial = findViewById(R.id.tv_profile_initial);
+
+        profileKindergartenClass =
+                findViewById(R.id.tv_profile_kindergarten_class);
 
         setupProfileStyle();
 
@@ -159,6 +169,7 @@ public class TeacherMypageActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+
         loadProfile();
     }
 
@@ -168,6 +179,10 @@ public class TeacherMypageActivity extends AppCompatActivity {
         if (userId == null) {
             profileName.setText("이름 없음");
             profileInitial.setText("?");
+
+            profileKindergartenClass.setText(
+                    "유치원 · 반 정보 없음"
+            );
             return;
         }
 
@@ -205,6 +220,200 @@ public class TeacherMypageActivity extends AppCompatActivity {
                     profileName.setText("정보를 불러올 수 없습니다.");
                     profileInitial.setText("?");
                 });
+
+        // 유치원 및 반 정보 불러오기
+        loadKindergartenClassInfo();
+    }
+
+    // 유치원명과 교사가 담당하는 반 정보 불러오기
+    void loadKindergartenClassInfo() {
+
+        if (userId == null) {
+            profileKindergartenClass.setText(
+                    "유치원 · 반 정보 없음"
+            );
+            return;
+        }
+
+        profileKindergartenClass.setText(
+                "유치원 · 반 정보 불러오는 중"
+        );
+
+        // 1. users 문서에서 kg_id 조회
+        db.collection("users")
+                .document(userId)
+                .get()
+                .addOnSuccessListener(userDocument -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    if (!userDocument.exists()) {
+                        showKindergartenInfoUnavailable();
+                        return;
+                    }
+
+                    String kindergartenId =
+                            userDocument.getString("kg_id");
+
+                    if (kindergartenId == null ||
+                            kindergartenId.trim().isEmpty()) {
+
+                        showKindergartenInfoUnavailable();
+                        return;
+                    }
+
+                    // 2. 유치원 문서 조회
+                    loadKindergartenName(kindergartenId);
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    showKindergartenInfoUnavailable();
+                });
+    }
+
+    // 유치원 이름 조회
+    void loadKindergartenName(String kindergartenId) {
+
+        // 수정: 실제 Firestore 컬렉션 경로는 소문자 kindergartens
+        db.collection("kindergartens")
+                .document(kindergartenId)
+                .get()
+                .addOnSuccessListener(kindergartenDocument -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    String kindergartenName = "";
+
+                    if (kindergartenDocument.exists()) {
+
+                        kindergartenName = getFirstAvailableString(
+                                kindergartenDocument,
+                                "name",
+                                "kindergarten_name",
+                                "kg_name"
+                        );
+                    }
+
+                    if (kindergartenName.isEmpty()) {
+                        kindergartenName = "유치원";
+                    }
+
+                    // 3. 해당 교사의 담당 반 조회
+                    loadTeacherClass(
+                            kindergartenId,
+                            kindergartenName
+                    );
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    // 유치원 이름 조회에 실패해도 반 조회는 진행
+                    loadTeacherClass(
+                            kindergartenId,
+                            "유치원"
+                    );
+                });
+    }
+
+    // 현재 교사가 담당하는 반 조회
+    void loadTeacherClass(
+            String kindergartenId,
+            String kindergartenName
+    ) {
+
+        // 수정: 실제 Firestore 하위 컬렉션 경로는 소문자 classes
+        db.collection("kindergartens")
+                .document(kindergartenId)
+                .collection("classes")
+                .whereEqualTo("teacher_id", userId)
+                .limit(1)
+                .get()
+                .addOnSuccessListener(querySnapshot -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    if (querySnapshot.isEmpty()) {
+
+                        profileKindergartenClass.setText(
+                                kindergartenName + " · 담당 반 없음"
+                        );
+
+                        return;
+                    }
+
+                    DocumentSnapshot classDocument =
+                            querySnapshot.getDocuments().get(0);
+
+                    String className = getFirstAvailableString(
+                            classDocument,
+                            "name",
+                            "class_name",
+                            "className"
+                    );
+
+                    if (className.isEmpty()) {
+                        className = "반 정보 없음";
+                    }
+
+                    profileKindergartenClass.setText(
+                            kindergartenName + " · " + className
+                    );
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    profileKindergartenClass.setText(
+                            kindergartenName + " · 반 정보를 불러올 수 없습니다."
+                    );
+                });
+    }
+
+    // 문서에서 사용 가능한 문자열 필드 찾기
+    String getFirstAvailableString(
+            DocumentSnapshot document,
+            String... fieldNames
+    ) {
+
+        if (document == null) {
+            return "";
+        }
+
+        for (String fieldName : fieldNames) {
+
+            String value = document.getString(fieldName);
+
+            if (value != null && !value.trim().isEmpty()) {
+                return value.trim();
+            }
+        }
+
+        return "";
+    }
+
+    // 유치원 정보가 없는 경우
+    void showKindergartenInfoUnavailable() {
+
+        if (profileKindergartenClass != null) {
+            profileKindergartenClass.setText(
+                    "유치원 · 반 정보 없음"
+            );
+        }
     }
 
     // 프로필 스타일
@@ -255,6 +464,7 @@ public class TeacherMypageActivity extends AppCompatActivity {
     void loadAlarmSettings() {
 
         if (userId == null) {
+
             Toast.makeText(
                     this,
                     "로그인이 필요합니다.",
@@ -290,6 +500,7 @@ public class TeacherMypageActivity extends AppCompatActivity {
                     }
 
                     if (userPrivate.notification_settings != null) {
+
                         for (NotiType type : NotiType.values()) {
 
                             Boolean savedValue =

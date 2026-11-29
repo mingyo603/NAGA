@@ -220,6 +220,12 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- 교사 알림 화면 -->
+        <activity
+            android:name="com.example.naga.ui.teacher.TeacherNotificationActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
     </application>
 
 </manifest>

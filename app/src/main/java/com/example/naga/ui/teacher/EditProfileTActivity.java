@@ -2,17 +2,22 @@ package com.example.naga.ui.teacher;
 
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.CountDownTimer;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.text.method.HideReturnsTransformationMethod;
 import android.text.method.PasswordTransformationMethod;
+import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -40,7 +45,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 public class EditProfileTActivity extends AppCompatActivity {
 
@@ -131,6 +135,10 @@ public class EditProfileTActivity extends AppCompatActivity {
         firebaseUser = authRepository.getCurrentUser();
 
         bindViews();
+
+        // 이메일은 표시만 하고 수정할 수 없도록 설정
+        setEmailReadOnly();
+
         setInitialMessages();
         setupPasswordEyes();
 
@@ -197,6 +205,25 @@ public class EditProfileTActivity extends AppCompatActivity {
         });
     }
 
+    // 이메일은 회색으로 표시하고 수정할 수 없도록 설정
+    void setEmailReadOnly() {
+
+        etEmail.setFocusable(false);
+        etEmail.setFocusableInTouchMode(false);
+        etEmail.setClickable(false);
+        etEmail.setLongClickable(false);
+        etEmail.setCursorVisible(false);
+
+        etEmail.setTextColor(Color.parseColor("#999999"));
+        etEmail.setHintTextColor(Color.parseColor("#BBBBBB"));
+
+        etEmail.setBackgroundTintList(
+                ColorStateList.valueOf(
+                        Color.parseColor("#E6E6E6")
+                )
+        );
+    }
+
     // 기존 회원정보 불러오기
     void loadExistingInformation() {
 
@@ -224,7 +251,6 @@ public class EditProfileTActivity extends AppCompatActivity {
 
         String uid = firebaseUser.getUid();
 
-        // UserRepository를 통해 공개 회원정보 조회
         userRepository.getUser(uid)
                 .addOnSuccessListener(user -> {
 
@@ -256,7 +282,6 @@ public class EditProfileTActivity extends AppCompatActivity {
 
                     etName.setText(originalName);
 
-                    // UserRepository를 통해 비공개 회원정보 조회
                     userRepository.getUserPrivate(uid)
                             .addOnSuccessListener(userPrivate -> {
 
@@ -487,7 +512,6 @@ public class EditProfileTActivity extends AppCompatActivity {
 
                 } else {
 
-                    // 전화번호 형식 검사는 하지 않음
                     hideMessage(tvPhoneError);
                     setButtonEnabled(btnResend, true);
                 }
@@ -695,7 +719,6 @@ public class EditProfileTActivity extends AppCompatActivity {
                     }
                 };
 
-        // AuthRepository를 통한 인증번호 전송
         authRepository.sendPhoneVerificationCode(
                 this,
                 phone,
@@ -1193,7 +1216,6 @@ public class EditProfileTActivity extends AppCompatActivity {
             return;
         }
 
-        // 전화번호는 형식 검사 없이 입력 여부와 인증 여부만 확인
         if (phone.isEmpty()) {
 
             Toast.makeText(
@@ -1274,6 +1296,7 @@ public class EditProfileTActivity extends AppCompatActivity {
 
         boolean phoneChanged = !isPhoneUnchanged();
 
+        // 이메일은 수정할 수 없으므로 기존 이메일과 동일하게 유지
         boolean emailChanged =
                 !email.equalsIgnoreCase(originalEmail);
 
@@ -1313,62 +1336,260 @@ public class EditProfileTActivity extends AppCompatActivity {
             boolean emailChanged,
             boolean passwordChanged) {
 
-        EditText passwordInput = new EditText(this);
+        // 둥근 흰색 다이얼로그 카드
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
 
+        GradientDrawable cardBackground = new GradientDrawable();
+        cardBackground.setColor(Color.WHITE);
+        cardBackground.setCornerRadius(dp(22));
+        cardBackground.setStroke(dp(1), 0xFFF0E3C0);
+
+        card.setBackground(cardBackground);
+        card.setPadding(
+                0,
+                dp(22),
+                0,
+                dp(20)
+        );
+
+        // 제목
+        TextView titleView = new TextView(this);
+        titleView.setText("본인 확인");
+        titleView.setTextColor(Color.parseColor("#333333"));
+        titleView.setTextSize(18);
+        titleView.setTypeface(null, Typeface.BOLD);
+        titleView.setPadding(
+                dp(24),
+                0,
+                dp(24),
+                dp(12)
+        );
+
+        card.addView(titleView);
+
+        // 내용 영역
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(
+                dp(24),
+                dp(4),
+                dp(24),
+                0
+        );
+
+        // 안내 문구
+        TextView description = new TextView(this);
+        description.setText(
+                "회원정보를 변경하려면\n현재 비밀번호를 입력해주세요."
+        );
+        description.setTextSize(14);
+        description.setTextColor(Color.parseColor("#666666"));
+        description.setLineSpacing(dp(3), 1f);
+        description.setPadding(
+                0,
+                0,
+                0,
+                dp(18)
+        );
+
+        content.addView(description);
+
+        // 비밀번호 입력창
+        EditText passwordInput = new EditText(this);
         passwordInput.setSingleLine(true);
+        passwordInput.setTextSize(14);
         passwordInput.setHint("현재 비밀번호");
+        passwordInput.setHintTextColor(
+                Color.parseColor("#AAAAAA")
+        );
+        passwordInput.setTextColor(
+                Color.parseColor("#333333")
+        );
 
         passwordInput.setInputType(
                 android.text.InputType.TYPE_CLASS_TEXT
                         | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
         );
 
-        int padding = (int) (20 * getResources()
-                .getDisplayMetrics().density);
-
         passwordInput.setPadding(
-                padding,
-                padding,
-                padding,
-                padding
+                dp(14),
+                dp(12),
+                dp(14),
+                dp(12)
         );
 
-        new AlertDialog.Builder(this)
-                .setTitle("본인 확인")
-                .setMessage(
-                        "회원정보를 변경하려면 현재 비밀번호를 입력해주세요."
+        GradientDrawable inputBackground = new GradientDrawable();
+        inputBackground.setColor(Color.WHITE);
+        inputBackground.setCornerRadius(dp(12));
+        inputBackground.setStroke(dp(1), 0xFFF0E3C0);
+
+        passwordInput.setBackground(inputBackground);
+
+        content.addView(
+                passwordInput,
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
                 )
-                .setView(passwordInput)
-                .setNegativeButton("취소", (dialog, which) -> {
-                })
-                .setPositiveButton("확인", (dialog, which) -> {
+        );
 
-                    String currentPassword =
-                            passwordInput.getText().toString();
+        card.addView(content);
 
-                    if (currentPassword.isEmpty()) {
+        // 버튼 영역
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        buttons.setGravity(Gravity.CENTER);
+        buttons.setPadding(
+                dp(24),
+                dp(18),
+                dp(24),
+                0
+        );
 
-                        Toast.makeText(
-                                this,
-                                "현재 비밀번호를 입력해주세요.",
-                                Toast.LENGTH_SHORT
-                        ).show();
+        TextView cancelButton =
+                createProfileDialogButton("취소", false);
 
-                        return;
-                    }
+        TextView confirmButton =
+                createProfileDialogButton("확인", false);
 
-                    reauthenticateAndSave(
-                            currentPassword,
-                            name,
-                            phone,
-                            email,
-                            newPassword,
-                            phoneChanged,
-                            emailChanged,
-                            passwordChanged
-                    );
-                })
-                .show();
+        buttons.addView(
+                cancelButton,
+                createProfileButtonParams()
+        );
+
+        buttons.addView(
+                confirmButton,
+                createProfileButtonParams()
+        );
+
+        card.addView(buttons);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setView(card)
+                .create();
+
+        // 취소 버튼
+        cancelButton.setOnClickListener(v -> dialog.dismiss());
+
+        // 확인 버튼
+        confirmButton.setOnClickListener(v -> {
+
+            String currentPassword =
+                    passwordInput.getText().toString();
+
+            if (currentPassword.trim().isEmpty()) {
+
+                passwordInput.setError(
+                        "현재 비밀번호를 입력해주세요."
+                );
+
+                passwordInput.requestFocus();
+                return;
+            }
+
+            dialog.dismiss();
+
+            reauthenticateAndSave(
+                    currentPassword,
+                    name,
+                    phone,
+                    email,
+                    newPassword,
+                    phoneChanged,
+                    emailChanged,
+                    passwordChanged
+            );
+        });
+
+        dialog.show();
+
+        if (dialog.getWindow() != null) {
+
+            dialog.getWindow().setBackgroundDrawableResource(
+                    android.R.color.transparent
+            );
+
+            dialog.getWindow().setLayout(
+                    getResources().getDisplayMetrics().widthPixels
+                            - dp(48),
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+            );
+        }
+    }
+
+    // 프로필 수정 다이얼로그 버튼 디자인
+    TextView createProfileDialogButton(
+            String text,
+            boolean danger) {
+
+        TextView button = new TextView(this);
+
+        button.setText(text);
+        button.setTextSize(14);
+        button.setTypeface(null, Typeface.BOLD);
+        button.setGravity(Gravity.CENTER);
+
+        button.setPadding(
+                dp(10),
+                dp(12),
+                dp(10),
+                dp(12)
+        );
+
+        GradientDrawable background = new GradientDrawable();
+        background.setCornerRadius(dp(24));
+
+        if (danger) {
+
+            background.setColor(RED);
+            button.setTextColor(Color.WHITE);
+
+        } else if (text.equals("취소")) {
+
+            background.setColor(
+                    Color.parseColor("#F5F1E8")
+            );
+
+            button.setTextColor(
+                    Color.parseColor("#777777")
+            );
+
+        } else {
+
+            background.setColor(ORANGE);
+            button.setTextColor(Color.WHITE);
+        }
+
+        button.setBackground(background);
+
+        return button;
+    }
+
+    // 다이얼로그 버튼 크기
+    LinearLayout.LayoutParams createProfileButtonParams() {
+
+        LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(
+                        0,
+                        dp(44),
+                        1
+                );
+
+        params.setMargins(
+                dp(4),
+                0,
+                dp(4),
+                0
+        );
+
+        return params;
+    }
+
+    // dp를 px로 변환
+    int dp(float value) {
+        return (int) (value * getResources()
+                .getDisplayMetrics().density + 0.5f);
     }
 
     // Firebase 이메일/비밀번호 재인증
@@ -1631,7 +1852,6 @@ public class EditProfileTActivity extends AppCompatActivity {
 
         if (passwordChanged) {
 
-            // AuthRepository의 비밀번호 변경 함수 사용
             authRepository.changePassword(
                     currentPassword,
                     newPassword
@@ -1793,14 +2013,7 @@ public class EditProfileTActivity extends AppCompatActivity {
 
                                 } else {
 
-                                    Toast.makeText(
-                                            this,
-                                            "회원정보가 저장되었습니다.",
-                                            Toast.LENGTH_SHORT
-                                    ).show();
-
-                                    setResult(RESULT_OK);
-                                    finish();
+                                    showSaveCompleteDialog();
                                 }
                             })
                             .addOnFailureListener(e -> {
@@ -1840,6 +2053,116 @@ public class EditProfileTActivity extends AppCompatActivity {
                             Toast.LENGTH_LONG
                     ).show();
                 });
+    }
+
+    // 회원정보 저장 완료 다이얼로그
+    void showSaveCompleteDialog() {
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+
+        container.setPadding(
+                dp(24),
+                dp(22),
+                dp(24),
+                dp(20)
+        );
+
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(Color.WHITE);
+        background.setCornerRadius(dp(22));
+        background.setStroke(dp(1), 0xFFF0E3C0);
+
+        container.setBackground(background);
+
+        TextView title = new TextView(this);
+        title.setText("회원정보 수정 완료");
+        title.setTextSize(18);
+        title.setTypeface(null, Typeface.BOLD);
+        title.setTextColor(0xFF333333);
+
+        LinearLayout.LayoutParams titleParams =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                );
+
+        titleParams.bottomMargin = dp(12);
+
+        container.addView(title, titleParams);
+
+        TextView message = new TextView(this);
+        message.setText("회원정보가 저장되었습니다.");
+        message.setTextSize(14);
+        message.setTextColor(0xFF666666);
+        message.setLineSpacing(dp(3), 1f);
+
+        LinearLayout.LayoutParams messageParams =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                );
+
+        messageParams.bottomMargin = dp(22);
+
+        container.addView(message, messageParams);
+
+        TextView confirmButton = new TextView(this);
+        confirmButton.setText("확인");
+        confirmButton.setTextSize(14);
+        confirmButton.setTypeface(null, Typeface.BOLD);
+        confirmButton.setTextColor(Color.WHITE);
+        confirmButton.setGravity(Gravity.CENTER);
+
+        confirmButton.setPadding(
+                dp(12),
+                dp(12),
+                dp(12),
+                dp(12)
+        );
+
+        GradientDrawable buttonBackground = new GradientDrawable();
+        buttonBackground.setColor(0xFFFFB21E);
+        buttonBackground.setCornerRadius(dp(10));
+
+        confirmButton.setBackground(buttonBackground);
+
+        container.addView(
+                confirmButton,
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        dp(46)
+                )
+        );
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setView(container)
+                .create();
+
+        confirmButton.setOnClickListener(v -> {
+            dialog.dismiss();
+
+            setResult(RESULT_OK);
+            finish();
+        });
+
+        dialog.setOnShowListener(d -> {
+
+            if (dialog.getWindow() != null) {
+
+                dialog.getWindow().setBackgroundDrawableResource(
+                        android.R.color.transparent
+                );
+
+                dialog.getWindow().setLayout(
+                        getResources().getDisplayMetrics().widthPixels
+                                - dp(48),
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                );
+            }
+        });
+
+        dialog.show();
     }
 
     // 이메일 인증 완료 여부 확인
