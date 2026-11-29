@@ -604,7 +604,7 @@ public class SignupTermsTActivity extends AppCompatActivity {
 
             Toast.makeText(
                     this,
-                    "회원가입을 완료하려면 알림 권한을 허용해주세요.",
+                    "알림 권한을 허용해주세요.",
                     Toast.LENGTH_SHORT
             ).show();
 
@@ -621,12 +621,6 @@ public class SignupTermsTActivity extends AppCompatActivity {
         }
 
         if (phoneCredential == null) {
-
-            Toast.makeText(
-                    this,
-                    "휴대폰 인증 정보가 없습니다. 이전 화면에서 다시 인증해주세요.",
-                    Toast.LENGTH_LONG
-            ).show();
 
             return;
         }

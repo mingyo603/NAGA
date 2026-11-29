@@ -389,7 +389,7 @@ public class ChildRegisterActivity extends AppCompatActivity {
 
             Toast.makeText(
                     this,
-                    "자녀 정보와 아이와의 관계를 모두 선택해주세요.",
+                    "자녀 정보와 아이와의 관계를 모두 입력해주세요.",
                     Toast.LENGTH_SHORT
             ).show();
 

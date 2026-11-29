@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -50,7 +51,12 @@ public class MainTeacherActivity extends AppCompatActivity {
     TextView tvEmptyPickup;
     TextView tvNewRequestCount;
     TextView tvCenterClassInfo;
-    TextView tvRequestIcon;
+
+    // 가입 요청 아이콘
+    ImageView tvRequestIcon;
+
+    // 알림 버튼
+    ImageView btnTeacherNotifications;
 
     LinearLayout layoutPickupList;
     MaterialCardView cardNewRequest;
@@ -104,10 +110,23 @@ public class MainTeacherActivity extends AppCompatActivity {
         tvEmptyPickup = findViewById(R.id.tv_empty_pickup);
         tvNewRequestCount = findViewById(R.id.tv_new_request_count);
         tvCenterClassInfo = findViewById(R.id.tv_center_class_info);
+
         tvRequestIcon = findViewById(R.id.tv_request_icon);
 
         layoutPickupList = findViewById(R.id.layout_pickup_list);
         cardNewRequest = findViewById(R.id.card_new_request);
+
+        // 알림 버튼 연결
+        btnTeacherNotifications =
+                findViewById(R.id.btn_teacher_notifications);
+
+        btnTeacherNotifications.setOnClickListener(v -> {
+            Intent intent = new Intent(
+                    MainTeacherActivity.this,
+                    TeacherNotificationActivity.class
+            );
+            startActivity(intent);
+        });
 
         db = FirebaseFirestore.getInstance();
 
@@ -122,11 +141,10 @@ public class MainTeacherActivity extends AppCompatActivity {
         badge.setCornerRadius(dp(30));
         tvCenterClassInfo.setBackground(badge);
 
-        // 가입 요청 아이콘 배경
-        GradientDrawable requestIconBg = new GradientDrawable();
-        requestIconBg.setColor(Color.WHITE);
-        requestIconBg.setCornerRadius(dp(50));
-        tvRequestIcon.setBackground(requestIconBg);
+        // 가입 요청 아이콘
+        // 흰색 원형 배경과 보라색 봉투는 ic_mail.xml에 포함
+        tvRequestIcon.setImageResource(R.drawable.ic_mail);
+        tvRequestIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
 
         cardNewRequest.setOnClickListener(v -> openJoinRequest());
 
@@ -387,7 +405,6 @@ public class MainTeacherActivity extends AppCompatActivity {
                     }
 
                     // 반 문서 ID를 기준으로 사용
-                    // 초대코드 검증 결과의 class_id도 문서 ID이므로 일치시킨다.
                     classId = classSnapshots.getDocuments()
                             .get(0)
                             .getId();
@@ -508,8 +525,6 @@ public class MainTeacherActivity extends AppCompatActivity {
 
         int totalRequestCount =
                 childJoinRequestCount + teacherJoinRequestCount;
-
-        int newJoinRequestCount = totalRequestCount;
 
         tvNewRequestCount.setText(
                 "새 가입 요청 " + totalRequestCount + "건"
@@ -965,60 +980,205 @@ public class MainTeacherActivity extends AppCompatActivity {
         }
     }
 
-    // 인계 확인 다이얼로그
+    // 인계 확인 다이얼로그 - 회원탈퇴와 동일한 흰색 테마
     void showHandoverConfirmDialog(
             PickupItem item,
             MaterialButton button
     ) {
 
-        new AlertDialog.Builder(this)
-                .setTitle("인계 확인")
-                .setMessage(
-                        item.childName
-                                + " 아동을 보호자에게 안전하게 인계하셨나요?\n\n"
-                                + "인계 완료 후에는 상태를 되돌릴 수 없습니다."
-                )
-                .setNegativeButton("취소", (dialog, which) -> {
-                    dialog.dismiss();
-                })
-                .setPositiveButton("인계 완료", (dialog, which) -> {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(createHandoverDialogBackground());
 
-                    if (teacherUid == null || item.pickupId == null) {
-                        showToast("인계 정보를 확인할 수 없어요.");
-                        return;
-                    }
+        card.setPadding(
+                dp(24),
+                dp(22),
+                dp(24),
+                dp(20)
+        );
 
-                    button.setEnabled(false);
-                    button.setText("처리중");
+        // 제목
+        TextView titleView = new TextView(this);
+        titleView.setText("인계 확인");
+        titleView.setTextColor(Color.parseColor("#333333"));
+        titleView.setTextSize(18);
+        titleView.setTypeface(null, Typeface.BOLD);
 
-                    pickupRepository.completeHandover(
-                            item.pickupId,
-                            teacherUid
-                    ).addOnSuccessListener(unused -> {
+        LinearLayout.LayoutParams titleParams =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                );
 
-                        if (isFinishing()) return;
+        titleParams.bottomMargin = dp(12);
+        card.addView(titleView, titleParams);
 
-                        item.status = PickupStatus.HANDED_OVER;
+        // 안내 문구
+        TextView messageView = new TextView(this);
+        messageView.setText(
+                item.childName
+                        + " 아동을 보호자에게 안전하게 인계하셨나요?\n\n"
+                        + "인계 완료 후에는 상태를 되돌릴 수 없습니다."
+        );
 
-                        setupPickupList();
-                        updateSummary();
+        messageView.setTextColor(Color.parseColor("#666666"));
+        messageView.setTextSize(14);
+        messageView.setLineSpacing(dp(3), 1f);
 
-                        showToast("인계가 완료됐어요.");
+        LinearLayout.LayoutParams messageParams =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                );
 
-                    }).addOnFailureListener(e -> {
+        messageParams.bottomMargin = dp(18);
+        card.addView(messageView, messageParams);
 
-                        if (isFinishing()) return;
+        // 버튼 영역
+        LinearLayout buttonRow = new LinearLayout(this);
+        buttonRow.setOrientation(LinearLayout.HORIZONTAL);
+        buttonRow.setGravity(Gravity.CENTER);
 
-                        setupPickupList();
+        // 취소 버튼
+        TextView cancelButton = createHandoverDialogButton(
+                "취소",
+                false
+        );
 
-                        showToast(
-                                e.getMessage() != null
-                                        ? e.getMessage()
-                                        : "인계 처리에 실패했어요."
-                        );
-                    });
-                })
-                .show();
+        // 인계 완료 버튼
+        TextView confirmButton = createHandoverDialogButton(
+                "인계 완료",
+                true
+        );
+
+        LinearLayout.LayoutParams dialogButtonParams =
+                new LinearLayout.LayoutParams(
+                        0,
+                        dp(44),
+                        1
+                );
+
+        dialogButtonParams.setMargins(
+                dp(4),
+                0,
+                dp(4),
+                0
+        );
+
+        buttonRow.addView(cancelButton, dialogButtonParams);
+        buttonRow.addView(confirmButton, dialogButtonParams);
+
+        card.addView(buttonRow);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setView(card)
+                .create();
+
+        cancelButton.setOnClickListener(v ->
+                dialog.dismiss()
+        );
+
+        confirmButton.setOnClickListener(v -> {
+
+            dialog.dismiss();
+
+            if (teacherUid == null || item.pickupId == null) {
+                showToast("인계 정보를 확인할 수 없어요.");
+                return;
+            }
+
+            button.setEnabled(false);
+            button.setText("처리중");
+
+            pickupRepository.completeHandover(
+                    item.pickupId,
+                    teacherUid
+            ).addOnSuccessListener(unused -> {
+
+                if (isFinishing()) return;
+
+                item.status = PickupStatus.HANDED_OVER;
+
+                setupPickupList();
+                updateSummary();
+
+                showToast("인계가 완료됐어요.");
+
+            }).addOnFailureListener(e -> {
+
+                if (isFinishing()) return;
+
+                setupPickupList();
+
+                showToast(
+                        e.getMessage() != null
+                                ? e.getMessage()
+                                : "인계 처리에 실패했어요."
+                );
+            });
+        });
+
+        dialog.show();
+
+        if (dialog.getWindow() != null) {
+
+            dialog.getWindow().setBackgroundDrawableResource(
+                    android.R.color.transparent
+            );
+
+            dialog.getWindow().setLayout(
+                    getResources().getDisplayMetrics().widthPixels
+                            - dp(48),
+                    -2
+            );
+        }
+    }
+
+    // 인계 확인 다이얼로그 배경
+    private GradientDrawable createHandoverDialogBackground() {
+
+        GradientDrawable background = new GradientDrawable();
+
+        background.setColor(Color.WHITE);
+        background.setCornerRadius(dp(22));
+        background.setStroke(
+                dp(1),
+                Color.parseColor("#F0E3C0")
+        );
+
+        return background;
+    }
+
+    // 인계 확인 다이얼로그 버튼
+    private TextView createHandoverDialogButton(
+            String text,
+            boolean positive
+    ) {
+
+        TextView button = new TextView(this);
+
+        button.setText(text);
+        button.setTextSize(14);
+        button.setTypeface(null, Typeface.BOLD);
+        button.setGravity(Gravity.CENTER);
+
+        GradientDrawable background = new GradientDrawable();
+        background.setCornerRadius(dp(24));
+
+        if (positive) {
+
+            background.setColor(Color.parseColor("#FFB21E"));
+            button.setTextColor(Color.WHITE);
+
+        } else {
+
+            background.setColor(Color.parseColor("#F5F1E8"));
+            button.setTextColor(Color.parseColor("#777777"));
+        }
+
+        button.setBackground(background);
+
+        return button;
     }
 
     // 인계 버튼 색상 설정
