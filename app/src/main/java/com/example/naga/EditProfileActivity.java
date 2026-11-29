@@ -1411,12 +1411,18 @@ public class EditProfileActivity extends AppCompatActivity {
 
                 task = task.onSuccessTask(v -> {
 
-                    step[0] = "전화번호 및 이름 저장";
+                    step[0] = "전화번호 인증 토큰 갱신";
 
-                    current();
+                    return current().getIdToken(true)
+                            .onSuccessTask(token -> {
 
-                    return repository.getCurrentUserInfo()
-                            .onSuccessTask(user -> {
+                                current();
+
+                                step[0] = "전화번호 및 이름 저장";
+
+                                return repository.getCurrentUserInfo();
+
+                            }).onSuccessTask(user -> {
 
                                 current();
 
