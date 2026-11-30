@@ -139,6 +139,59 @@
 
 
 
+            <!-- 아이 대표 사진 (회원정보 저장과 별도로 즉시 반영) -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="아이 사진"
+                android:textColor="#757575"
+                android:textSize="13sp" />
+
+            <ImageView
+                android:id="@+id/iv_edit_child_photo"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_mypage_avatar"
+                android:scaleType="centerCrop"
+                android:src="@drawable/ic_profile"
+                android:contentDescription="아이 사진" />
+
+            <TextView
+                android:id="@+id/tv_edit_child_photo_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="아이 사진 확인 중"
+                android:textSize="12sp"
+                android:textColor="#757575" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_edit_child_photo"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="사진 등록/변경"
+                    android:enabled="false" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_delete_child_photo"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:text="사진 삭제"
+                    android:enabled="false" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="사진은 한 장만 등록할 수 있으며 변경·삭제는 즉시 반영됩니다. 등록한 사진은 내 프로필에도 사용됩니다."
+                android:textColor="#757575"
+                android:textSize="12sp" />
+
             <!-- 현재 비밀번호 -->
             <TextView
                 android:id="@+id/tv_current_password_label"
