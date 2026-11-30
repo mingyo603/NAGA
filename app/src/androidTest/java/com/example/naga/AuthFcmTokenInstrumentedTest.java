@@ -252,24 +252,23 @@ public class AuthFcmTokenInstrumentedTest {
                             && createdUid.equals(
                             current.getUid())) {
 
-                        waitFor(
-                                FirestorePaths.privateInfo(
-                                        db,
-                                        createdUid
-                                ).delete()
-                        );
-
-                        waitFor(
-                                db.collection(FirestorePaths.USERS)
-                                        .document(createdUid)
-                                        .delete()
-                        );
+                        // users·private 문서는 보안 규칙상 앱에서 지울 수 없다 (delete: false).
+                        // 실패해도 계정 삭제는 반드시 해야 다음 테스트가 같은 전화번호를 쓸 수 있다.
+                        try {
+                            waitFor(FirestorePaths.privateInfo(db, createdUid).delete());
+                        } catch (Exception ignored) {
+                        }
+                        try {
+                            waitFor(db.collection(FirestorePaths.USERS)
+                                    .document(createdUid).delete());
+                        } catch (Exception ignored) {
+                        }
 
                         waitFor(current.delete());
 
                         android.util.Log.d(
                                 TAG,
-                                "테스트 데이터 정리 완료. UID="
+                                "테스트 계정 삭제 완료. UID="
                                         + createdUid
                         );
                     }
