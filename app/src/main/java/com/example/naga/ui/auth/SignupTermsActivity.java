@@ -844,7 +844,7 @@ public class SignupTermsActivity extends AppCompatActivity {
         final String cleanName = name.trim();
         final String cleanPhone = phone.trim();
         final String cleanEmail = email.trim();
-        final String cleanPassword = password.trim();
+        final String cleanPassword = password;
         final String cleanAddress = address.trim();
 
         boolean validGeo =
