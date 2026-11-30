@@ -181,6 +181,8 @@ after(async () => {
 
 let sequence = 0;
 const approvedAt = Timestamp.fromMillis(1700000000000);
+const kstDate = (offset = 0) => new Date(Date.now() + 9 * 3600000 + offset * 86400000)
+  .toISOString().slice(0, 10);
 
 async function seed(path, data) {
   await testEnv.withSecurityRulesDisabled(async (context) => {
@@ -250,7 +252,7 @@ test("Removal rejects stale approval version", async () => {
 for (const status of [10, 20, 30]) {
   test(`Removal blocks unfinished pickup ${status}`, async () => {
     const f = await fixture();
-    await seed(`daily_pickups/${f.childId}_20261129`, { child_id: f.childId, guardian_id: f.uid, status });
+    await seed(`daily_pickups/${f.childId}_20261129`, { child_id: f.childId, guardian_id: f.uid, status, request_status: 20, pickup_date: kstDate() });
     assertError(await remove(f), "FAILED_PRECONDITION");
     await assertUnchanged(f);
   });
@@ -292,7 +294,7 @@ test("Removal preserves membership when another approved child remains", async (
 
 test("Last membership removal blocks unfinished helper assignment", async () => {
   const f = await fixture();
-  await seed(`daily_pickups/other_${f.childId}`, { child_id: "another_child", guardian_id: f.uid, status: 30, request_status: 20 });
+  await seed(`daily_pickups/other_${f.childId}`, { child_id: "another_child", guardian_id: f.uid, status: 30, request_status: 20, pickup_date: kstDate() });
   assertError(await remove(f), "FAILED_PRECONDITION");
   await assertUnchanged(f);
 });
@@ -300,8 +302,71 @@ test("Last membership removal blocks unfinished helper assignment", async () => 
 test("Last membership removal blocks outstanding request target", async () => {
   const f = await fixture();
   const path = `daily_pickups/target_${f.childId}`;
-  await seed(path, { child_id: "another_child", guardian_id: "another_guardian", status: 10, request_status: 10 });
+  await seed(path, { child_id: "another_child", guardian_id: "another_guardian", status: 10, request_status: 10, pickup_date: kstDate() });
   await seed(`${path}/targets/${f.uid}`, { user_id: f.uid, response: 0 });
   assertError(await remove(f), "FAILED_PRECONDITION");
   await assertUnchanged(f);
+});
+
+async function assertMissing(path) {
+  await testEnv.withSecurityRulesDisabled(async context => {
+    assert.equal((await getDoc(doc(context.firestore(), path))).exists(), false);
+  });
+}
+
+test("Removal deletes current and future waiting pickups without requests", async () => {
+  const f = await fixture();
+  for (const offset of [0, 1]) {
+    await seed(`daily_pickups/${f.childId}_${offset}`, {
+      child_id: f.childId, guardian_id: f.uid, kg_id: "kg_a", class_id: "class_a",
+      status: 10, request_status: null, pickup_date: kstDate(offset)
+    });
+  }
+  const result = await remove(f);
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  for (const offset of [0, 1]) await assertMissing(`daily_pickups/${f.childId}_${offset}`);
+  assert.equal((await readDocument(`children/${f.childId}`)).status, 3);
+});
+
+test("Removal preserves past unfinished pickups and ignores past request targets", async () => {
+  const f = await fixture();
+  for (const status of [10, 30]) {
+    await seed(`daily_pickups/${f.childId}_past_${status}`, {
+      child_id: f.childId, guardian_id: f.uid, status,
+      request_status: 20, pickup_date: kstDate(-1)
+    });
+  }
+  const path = `daily_pickups/old_target_${f.childId}`;
+  await seed(path, { child_id: "another_child", guardian_id: "another_guardian",
+    status: 10, request_status: 10, pickup_date: kstDate(-1) });
+  await seed(`${path}/targets/${f.uid}`, { user_id: f.uid, response: 0 });
+  const result = await remove(f);
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  for (const status of [10, 30]) {
+    assert.equal((await readDocument(`daily_pickups/${f.childId}_past_${status}`)).status, status);
+  }
+  assert.equal((await readDocument(path)).request_status, 10);
+});
+
+test("Removal blocks a future pending request and preserves basic pickup", async () => {
+  const f = await fixture();
+  const path = `daily_pickups/${f.childId}_basic`;
+  await seed(path, { child_id: f.childId, guardian_id: f.uid,
+    status: 10, request_status: null, pickup_date: kstDate() });
+  await seed(`daily_pickups/${f.childId}_future`, { child_id: f.childId,
+    guardian_id: f.uid, status: 10, request_status: 10, pickup_date: kstDate(1) });
+  assertError(await remove(f), "FAILED_PRECONDITION");
+  await assertUnchanged(f);
+  assert.equal((await readDocument(path)).status, 10);
+});
+
+test("Removal preserves today's handed-over ordinary pickup", async () => {
+  const f = await fixture();
+  const path = `daily_pickups/${f.childId}_handed`;
+  const record = { child_id: f.childId, guardian_id: f.uid,
+    status: 30, request_status: null, pickup_date: kstDate() };
+  await seed(path, record);
+  const result = await remove(f);
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.deepEqual(await readDocument(path), record);
 });
