@@ -13,6 +13,12 @@ import android.view.View;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.Locale;
+import java.util.TimeZone;
+import java.text.SimpleDateFormat;
+import java.text.ParsePosition;
 
 import androidx.activity.EdgeToEdge;
 import androidx.activity.result.ActivityResultLauncher;
@@ -27,11 +33,21 @@ import com.example.naga.data.user.UserRepository;
 import com.example.naga.data.common.model.UserPrivate;
 import com.google.android.gms.tasks.Task;
 import com.example.naga.data.common.model.NotiType;
+import com.example.naga.data.common.model.Child;
+import com.example.naga.data.common.model.ChildStatus;
+import com.example.naga.data.child.ChildRepository;
+import com.example.naga.data.kindergarten.KindergartenRepository;
+import com.example.naga.data.common.FirestorePaths;
+import com.example.naga.data.hof.HofDates;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.Source;
 
 public class MyPageActivity extends AppCompatActivity {
 
     private SharedPreferences preferences;
     private UserRepository userRepository;
+    private int profileLoadVersion;
 
     // 현재 수정 중인 주소 ID
     private String editingAddressId;
@@ -223,74 +239,462 @@ public class MyPageActivity extends AppCompatActivity {
         setupProfileEdit();
     }
 
-    // 실제 사용자 이름 조회 및 회원정보 편집 화면 연결
+    // 회원정보와 아이 정보는 화면에 돌아올 때마다 다시 읽는다.
     private void setupProfileEdit() {
 
-        TextView nameView =
-                findViewById(R.id.my_profile_name);
+        TextView nameView = findViewById(R.id.my_profile_name);
+        TextView avatarView = findViewById(R.id.my_profile_avatar);
+        TextView emailView = findViewById(R.id.my_profile_email);
+        TextView detailView = findViewById(R.id.my_profile_detail);
 
-        TextView avatarView =
-                findViewById(R.id.my_profile_avatar);
+        TextView childName = findViewById(R.id.my_child_name);
+        TextView childDetail = findViewById(R.id.my_child_detail);
+        TextView childBirth = findViewById(R.id.my_child_birth);
 
-        View editButton =
-                findViewById(R.id.btn_my_profile_edit);
+        TextView record = findViewById(R.id.text_my_pickup_record);
+        View editButton = findViewById(R.id.btn_my_profile_edit);
 
-        // 편집 버튼 클릭 시 학부모 회원정보 수정 화면으로 이동
+        final int version = ++profileLoadVersion;
+        final String uid = FirebaseAuth.getInstance().getUid();
+
+        // 회원정보 수정 화면 이동
         editButton.setOnClickListener(v -> {
-
-            Intent intent = new Intent(
-                    this,
-                    EditProfileActivity.class
-            );
-
-            startActivity(intent);
+            if (profileLoadActive(version, uid)) {
+                startActivity(new Intent(this, EditProfileActivity.class));
+            }
         });
 
         editButton.setEnabled(false);
 
+        // 데이터 조회 전 기본 화면
         nameView.setText("불러오는 중...");
-        avatarView.setText("");
+        avatarView.setText("?");
+        emailView.setText("이메일 확인 중");
+        detailView.setText("전화번호 확인 중");
 
+        childName.setText("아이 정보 확인 중");
+        childDetail.setText("");
+        childBirth.setText("");
+
+        record.setText("이번 달 도움 횟수 확인 중");
+
+        // 로그인 여부 확인
+        if (uid == null) {
+            nameView.setText("로그인이 필요합니다.");
+            emailView.setText("");
+            detailView.setText("");
+            childName.setText("조회할 수 없습니다.");
+            record.setText("조회할 수 없습니다.");
+            return;
+        }
+
+        // 보호자 정보 조회
         userRepository.getCurrentUserInfo()
                 .addOnSuccessListener(user -> {
 
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
+                    if (!profileLoadActive(version, uid)) return;
 
-                    String name = user.name;
+                    String name =
+                            user.name == null ? "" : user.name.trim();
 
-                    if (name == null || name.trim().isEmpty()) {
+                    nameView.setText(
+                            name.isEmpty() ? "이름 없음" : name
+                    );
 
-                        nameView.setText("");
-                        avatarView.setText("?");
-
-                    } else {
-
-                        nameView.setText(name);
-
+                    if (!name.isEmpty()) {
                         avatarView.setText(
-                                name.substring(0, 1)
+                                name.substring(
+                                        0,
+                                        name.offsetByCodePoints(0, 1)
+                                )
                         );
                     }
 
                     editButton.setEnabled(true);
 
+                    // 이번 달 도움 횟수 조회
+                    loadMonthlyHelpCount(
+                            uid,
+                            user.kg_id,
+                            version,
+                            record
+                    );
+
                 })
                 .addOnFailureListener(e -> {
 
-                    if (isFinishing() || isDestroyed()) {
+                    if (!profileLoadActive(version, uid)) return;
+
+                    nameView.setText("이름 불러오기 실패");
+                    record.setText("도움 횟수 조회 실패");
+
+                });
+
+        // 보호자 개인정보 조회
+        userRepository.getCurrentUserPrivate()
+                .addOnSuccessListener(info -> {
+
+                    if (!profileLoadActive(version, uid)) return;
+
+                    // 이메일 표시
+                    emailView.setText(
+                            nonBlank(info.email)
+                                    ? info.email
+                                    : "등록된 이메일 없음"
+                    );
+
+                    // 현재 휴대폰 번호 표시
+                    if (nonBlank(info.phone)) {
+
+                        String phone = info.phone.trim();
+
+                        // 01012345678 → 010-1234-5678
+                        if (phone.matches("010[0-9]{8}")) {
+
+                            phone = phone.substring(0, 3)
+                                    + "-"
+                                    + phone.substring(3, 7)
+                                    + "-"
+                                    + phone.substring(7);
+                        }
+
+                        detailView.setText(phone);
+
+                    } else {
+
+                        detailView.setText("등록된 전화번호 없음");
+                    }
+
+                })
+                .addOnFailureListener(e -> {
+
+                    if (!profileLoadActive(version, uid)) return;
+
+                    emailView.setText("이메일 조회 실패");
+                    detailView.setText("전화번호 조회 실패");
+
+                });
+
+        // 현재 보호자에게 등록된 아이 조회
+        new ChildRepository()
+                .getChildrenByGuardian(uid)
+                .addOnSuccessListener(snapshot -> {
+
+                    if (!profileLoadActive(version, uid)) return;
+
+                    if (snapshot.isEmpty()) {
+
+                        childName.setText("등록된 아이 없음");
                         return;
                     }
 
-                    nameView.setText("이름 불러오기 실패");
+                    // 보호자 1명당 아이 1명 정책
+                    if (snapshot.size() != 1) {
 
-                    Toast.makeText(
-                            this,
-                            "프로필 정보를 불러오지 못했습니다.",
-                            Toast.LENGTH_SHORT
-                    ).show();
+                        childName.setText(
+                                "등록된 아이 정보 확인 필요"
+                        );
+                        return;
+                    }
+
+                    Child child = snapshot.getDocuments()
+                            .get(0)
+                            .toObject(Child.class);
+
+                    if (child == null) {
+
+                        childName.setText("아이 정보 조회 실패");
+                        return;
+                    }
+
+                    // 아이 이름 표시
+                    childName.setText(
+                            nonBlank(child.name)
+                                    ? child.name
+                                    : "이름 없음"
+                    );
+
+                    // 생년월일 및 만 나이 표시
+                    String age = formatChildAge(child.birth_date);
+
+                    if (age.startsWith("만 ")) {
+
+                        childBirth.setText(
+                                "생년월일 "
+                                        + child.birth_date.replace("-", ".")
+                                        + " (" + age + ")"
+                        );
+
+                    } else {
+
+                        childBirth.setText(
+                                "생년월일 확인 필요"
+                        );
+                    }
+
+                    // 원 가입 상태 확인
+                    if (child.status != ChildStatus.APPROVED) {
+
+                        if (child.status == ChildStatus.PENDING) {
+
+                            childDetail.setText("가입 승인 대기");
+
+                        } else if (child.status == ChildStatus.REJECTED) {
+
+                            childDetail.setText("가입 거절");
+
+                        } else {
+
+                            childDetail.setText("원 미가입");
+                        }
+
+                        return;
+                    }
+
+                    if (!nonBlank(child.kg_id)) {
+
+                        childDetail.setText("소속 유치원 정보 없음");
+                        return;
+                    }
+
+                    // 유치원과 반 이름을 각각 저장
+                    final String[] schoolLabels = {
+                            "유치원 확인 중",
+                            "반 확인 중"
+                    };
+
+                    // 유치원 및 반 조회 결과를 화면에 반영
+                    Runnable renderSchool = () -> {
+
+                        if (!profileLoadActive(version, uid)) {
+                            return;
+                        }
+
+                        childDetail.setText(
+                                schoolLabels[0]
+                                        + " · "
+                                        + schoolLabels[1]
+                        );
+                    };
+
+                    renderSchool.run();
+
+                    KindergartenRepository kindergartenRepository =
+                            new KindergartenRepository();
+
+                    // 실제 유치원 이름 조회
+                    kindergartenRepository
+                            .getKindergarten(child.kg_id)
+                            .addOnSuccessListener(kindergarten -> {
+
+                                schoolLabels[0] =
+                                        nonBlank(kindergarten.name)
+                                                ? kindergarten.name
+                                                : "유치원 이름 없음";
+
+                                renderSchool.run();
+
+                            })
+                            .addOnFailureListener(e -> {
+
+                                schoolLabels[0] = "유치원 조회 실패";
+
+                                renderSchool.run();
+
+                            });
+
+                    // 반 ID 확인
+                    if (!nonBlank(child.class_id)) {
+
+                        schoolLabels[1] = "반 정보 없음";
+
+                        renderSchool.run();
+                        return;
+                    }
+
+                    // 실제 반 이름 조회
+                    kindergartenRepository
+                            .getClass(child.kg_id, child.class_id)
+                            .addOnSuccessListener(kgClass -> {
+
+                                schoolLabels[1] =
+                                        nonBlank(kgClass.name)
+                                                ? kgClass.name
+                                                : "반 이름 없음";
+
+                                renderSchool.run();
+
+                            })
+                            .addOnFailureListener(e -> {
+
+                                schoolLabels[1] = "반 조회 실패";
+
+                                renderSchool.run();
+
+                            });
+
+                })
+                .addOnFailureListener(e -> {
+
+                    if (!profileLoadActive(version, uid)) return;
+
+                    childName.setText("아이 정보 조회 실패");
+
                 });
+    }
+
+
+    // 현재 화면과 로그인 계정이 유효한지 확인
+    private boolean profileLoadActive(int version, String uid) {
+
+        return !isFinishing()
+                && !isDestroyed()
+                && version == profileLoadVersion
+                && uid != null
+                && uid.equals(FirebaseAuth.getInstance().getUid());
+    }
+
+
+    // 문자열이 비어 있는지 확인
+    private static boolean nonBlank(String value) {
+
+        return value != null && !value.trim().isEmpty();
+    }
+
+
+    // 해당 월의 실제 도움 횟수 조회
+    private void loadMonthlyHelpCount(
+            String uid,
+            String kgId,
+            int version,
+            TextView record) {
+
+        if (!nonBlank(kgId)) {
+            record.setText("소속 기관 없음");
+            return;
+        }
+
+        Date now = new Date();
+
+        String month = HofDates.yearMonth(now);
+
+        String statId = FirestorePaths.helperStatId(
+                HofDates.compactMonth(now),
+                uid
+        );
+
+        FirestorePaths.helperStats(
+                        FirebaseFirestore.getInstance(),
+                        kgId
+                )
+                .document(statId)
+                .get(Source.SERVER)
+                .addOnSuccessListener(snapshot -> {
+
+                    if (!profileLoadActive(version, uid)) return;
+
+                    // 조회 중 월이 바뀌었다면 새 월 기준으로 다시 조회
+                    if (!month.equals(HofDates.thisYearMonth())) {
+
+                        record.setText("이번 달 도움 횟수 확인 중");
+
+                        loadMonthlyHelpCount(
+                                uid,
+                                kgId,
+                                version,
+                                record
+                        );
+
+                        return;
+                    }
+
+                    // 이번 달 도움 기록이 없으면 0회
+                    if (!snapshot.exists()) {
+
+                        record.setText("이번 달 도움 0회");
+                        return;
+                    }
+
+                    Object count = snapshot.get("help_count");
+
+                    // 통계 데이터 유효성 확인
+                    if (!(count instanceof Long)
+                            || (Long) count < 0
+                            || !uid.equals(snapshot.getString("user_id"))
+                            || !month.equals(snapshot.getString("year_month"))) {
+
+                        record.setText("도움 횟수 정보 확인 필요");
+                        return;
+                    }
+
+                    record.setText(
+                            "이번 달 도움 " + count + "회"
+                    );
+
+                })
+                .addOnFailureListener(e -> {
+
+                    if (profileLoadActive(version, uid)) {
+                        record.setText("도움 횟수 조회 실패");
+                    }
+
+                });
+    }
+
+
+    // 생년월일을 기준으로 만 나이 계산
+    private static String formatChildAge(String birthDate) {
+
+        if (!nonBlank(birthDate)
+                || !birthDate.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) {
+
+            return "나이 미등록";
+        }
+
+        TimeZone zone = TimeZone.getTimeZone("Asia/Seoul");
+
+        SimpleDateFormat format =
+                new SimpleDateFormat("yyyy-MM-dd", Locale.KOREA);
+
+        format.setTimeZone(zone);
+        format.setLenient(false);
+
+        ParsePosition position = new ParsePosition(0);
+        Date date = format.parse(birthDate, position);
+
+        if (date == null
+                || position.getIndex() != birthDate.length()) {
+
+            return "나이 확인 필요";
+        }
+
+        Calendar birth = Calendar.getInstance(zone);
+        birth.setTime(date);
+
+        Calendar today = Calendar.getInstance(zone);
+
+        if (birth.after(today)) {
+            return "나이 확인 필요";
+        }
+
+        int age =
+                today.get(Calendar.YEAR)
+                        - birth.get(Calendar.YEAR);
+
+        int month =
+                today.get(Calendar.MONTH)
+                        - birth.get(Calendar.MONTH);
+
+        // 올해 생일이 지나지 않았으면 한 살 차감
+        if (month < 0
+                || (month == 0
+                && today.get(Calendar.DAY_OF_MONTH)
+                < birth.get(Calendar.DAY_OF_MONTH))) {
+
+            age--;
+        }
+
+        return "만 " + age + "세";
     }
 
     // 실제 사용자 주소 조회 및 주소 관리
@@ -882,12 +1286,13 @@ public class MyPageActivity extends AppCompatActivity {
         setupNotificationSwitches();
         setupAcceptRequestsSwitch();
 
-        // 실시간 위치 공유 설정은 백엔드 협의 후 연동
+        // 실시간 위치 공유는 필수 기능이므로 ON 상태로 고정
         SwitchCompat locationSwitch =
                 findViewById(R.id.switch_my_live_location);
 
+        locationSwitch.setOnCheckedChangeListener(null);
+        locationSwitch.setChecked(true);
         locationSwitch.setEnabled(false);
-        locationSwitch.setText("연동 예정");
     }
 
     // 알림 설정 불러오기

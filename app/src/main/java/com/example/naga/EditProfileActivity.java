@@ -5,7 +5,6 @@ import android.os.Bundle;
 import android.os.CountDownTimer;
 import android.text.Editable;
 import android.text.TextWatcher;
-import android.text.InputType;
 import android.text.method.HideReturnsTransformationMethod;
 import android.text.method.PasswordTransformationMethod;
 import android.view.View;
@@ -34,7 +33,8 @@ import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.auth.PhoneAuthCredential;
 import com.google.firebase.auth.PhoneAuthOptions;
 import com.google.firebase.auth.PhoneAuthProvider;
-import com.google.firebase.firestore.FirebaseFirestore;
+import com.example.naga.data.child.ChildRepository;
+import com.example.naga.data.common.model.Child;
 
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
@@ -47,13 +47,16 @@ public class EditProfileActivity extends AppCompatActivity {
     private static final int RED = 0xFFE53935;
 
     private final FirebaseAuth auth = FirebaseAuth.getInstance();
-    private final FirebaseFirestore db = FirebaseFirestore.getInstance();
     private final UserRepository repository = new UserRepository();
+    private final ChildRepository childRepository = new ChildRepository();
 
-    private EditText name, phone, code, email;
+    private String childId = "";
+    private boolean childEditable = false;
+
+    private EditText name, phone, code, childName;
     private EditText currentPassword, password, confirm;
 
-    private TextView nameError, phoneError, codeError, emailError;
+    private TextView nameError, phoneError, codeError, childNameError;
     private TextView currentPasswordError, passwordError, confirmError;
     private TextView timerView;
 
@@ -67,7 +70,7 @@ public class EditProfileActivity extends AppCompatActivity {
 
     private String originalName = "";
     private String originalPhone = "";
-    private String originalEmail = "";
+    private String originalChildName = "";
 
     private boolean phoneNeedsSync;
     private boolean loading = true;
@@ -77,8 +80,6 @@ public class EditProfileActivity extends AppCompatActivity {
     // 현재 비밀번호 인증 여부
     private boolean passwordVerified = false;
     private boolean checkingPassword = false;
-
-    private String waitingEmail = "";
     private String verificationId = "";
     private String requestedPhone = "";
 
@@ -135,7 +136,7 @@ public class EditProfileActivity extends AppCompatActivity {
         name = findViewById(R.id.et_name);
         phone = findViewById(R.id.et_phone);
         code = findViewById(R.id.et_code);
-        email = findViewById(R.id.et_email);
+        childName = findViewById(R.id.et_child_name);
 
         currentPassword =
                 findViewById(R.id.et_current_password);
@@ -147,7 +148,7 @@ public class EditProfileActivity extends AppCompatActivity {
         nameError = findViewById(R.id.tv_name_error);
         phoneError = findViewById(R.id.tv_phone_error);
         codeError = findViewById(R.id.tv_code_error);
-        emailError = findViewById(R.id.tv_email_error);
+        childNameError = findViewById(R.id.tv_child_name_error);
 
         currentPasswordError =
                 findViewById(R.id.tv_current_password_error);
@@ -176,7 +177,7 @@ public class EditProfileActivity extends AppCompatActivity {
         setupEye(confirm, confirmEye);
 
         for (EditText field : new EditText[]{
-                name, email, password, confirm, code
+                name, childName, password, confirm, code
         }) {
             watch(field, this::refresh);
         }
@@ -298,12 +299,6 @@ public class EditProfileActivity extends AppCompatActivity {
     private boolean validPhone(String s) {
 
         return s.matches("010[0-9]{8}");
-    }
-
-    private boolean validEmail(String s) {
-
-        return android.util.Patterns.EMAIL_ADDRESS
-                .matcher(s).matches();
     }
 
     private boolean validPassword(String s) {
@@ -467,19 +462,35 @@ public class EditProfileActivity extends AppCompatActivity {
                 && p.equals(c);
     }
 
-    private boolean emailChanged() {
+    // 아이 이름 변경 여부
+    private boolean childNameChanged() {
 
-        return !text(email).equalsIgnoreCase(originalEmail);
+        return childEditable
+                && !text(childName).equals(originalChildName);
     }
 
+
+    // 아이 이름 유효성 검사
+    private boolean childNameValid() {
+
+        if (!childEditable) return true;
+
+        String n = text(childName);
+
+        return !n.isEmpty() && n.length() <= 100;
+    }
+
+
+    // 변경 사항 존재 여부
     private boolean hasChanges() {
 
         return !text(name).equals(originalName)
+                || childNameChanged()
                 || phoneChanged()
-                || phoneNeedsSync
-                || emailChanged()
+                || (phoneNeedsSync && passwordVerified)
                 || !raw(password).isEmpty();
     }
+
 
     // 저장 가능 여부 검사
     private boolean canSave() {
@@ -489,10 +500,11 @@ public class EditProfileActivity extends AppCompatActivity {
                 && !saving
                 && !checkingPassword
                 && nameValid()
+                && childNameValid()
                 && (!phoneChanged()
                 || (validPhone(text(phone))
-                && credentialReady()))
-                && validEmail(text(email))
+                && credentialReady()
+                && passwordVerified))
                 && passwordValid()
                 && hasChanges();
     }
@@ -509,11 +521,13 @@ public class EditProfileActivity extends AppCompatActivity {
                         && !checkingPassword;
 
         for (EditText e : new EditText[]{
-                name, phone, email
+                name, phone
         }) {
 
             e.setEnabled(enabled);
         }
+
+        childName.setEnabled(enabled && childEditable);
 
         // 현재 비밀번호 인증 전에는 새 비밀번호 입력 금지
         currentPassword.setEnabled(
@@ -566,6 +580,7 @@ public class EditProfileActivity extends AppCompatActivity {
         button(
                 send,
                 enabled
+                        && passwordVerified
                         && !sending
                         && phoneChanged()
                         && validPhone(text(phone))
@@ -597,24 +612,28 @@ public class EditProfileActivity extends AppCompatActivity {
                 !phoneChanged()
                         ? (phoneNeedsSync
                            ? "인증된 번호를 저장해주세요."
-                           : "기존 전화번호입니다.")
-                        : validPhone(text(phone))
-                          ? "전화번호 형식이 올바릅니다."
-                          : "010으로 시작하는 11자리를 입력해주세요.",
-                !phoneChanged() || validPhone(text(phone))
+                           : "기존 전화번호입니다. 변경 시 먼저 정확한 현재 비밀번호를 입력해주세요.")
+                        : !validPhone(text(phone))
+                          ? "010으로 시작하는 11자리를 입력해주세요."
+                          : !passwordVerified
+                            ? "현재 비밀번호를 먼저 확인해주세요."
+                            : "전화번호 형식이 올바릅니다.",
+                !phoneChanged()
+                        || (validPhone(text(phone)) && passwordVerified)
                         ? GREEN : RED
         );
 
-        message(
-                emailError,
-                !validEmail(text(email))
-                        ? "올바른 이메일을 입력해주세요."
-                        : text(email).equalsIgnoreCase(waitingEmail)
-                          ? "인증 링크 전송됨. 이메일에서 인증해주세요."
-                          : "",
-                validEmail(text(email))
-                        ? GREEN : RED
-        );
+        // 아이 이름 입력 안내
+        if (childEditable) {
+
+            message(
+                    childNameError,
+                    childNameValid()
+                            ? ""
+                            : "아이 이름을 1~100글자로 입력해주세요.",
+                    RED
+            );
+        }
 
         // 새 비밀번호 입력 안내
         if (!passwordVerified) {
@@ -841,6 +860,13 @@ public class EditProfileActivity extends AppCompatActivity {
         loading = true;
         loaded = false;
 
+        childEditable = false;
+        childId = "";
+        originalChildName = "";
+
+        childName.setText("");
+        message(childNameError, "", RED);
+
         resetPasswordVerification();
 
         refresh();
@@ -853,6 +879,7 @@ public class EditProfileActivity extends AppCompatActivity {
                         current();
 
                         return repository.getCurrentUserInfo();
+
                     })
                     .addOnSuccessListener(user -> {
 
@@ -869,9 +896,6 @@ public class EditProfileActivity extends AppCompatActivity {
 
                                         originalName =
                                                 value(user.name);
-
-                                        originalEmail =
-                                                value(u.getEmail());
 
                                         String authPhone =
                                                 normalizePhone(
@@ -893,69 +917,114 @@ public class EditProfileActivity extends AppCompatActivity {
 
                                         name.setText(originalName);
                                         phone.setText(originalPhone);
-                                        email.setText(originalEmail);
 
-                                        // 인증된 이메일 Firestore 동기화
-                                        if (u.isEmailVerified()
-                                                && !originalEmail.isEmpty()
-                                                && !originalEmail.equals(
-                                                value(info.email)
-                                        )) {
-
-                                            db.collection("users")
-                                                    .document(uid)
-                                                    .collection("private")
-                                                    .document("info")
-                                                    .update(
-                                                            "email",
-                                                            originalEmail
-                                                    )
-                                                    .addOnSuccessListener(v -> {
-
-                                                        if (!active()) return;
-
-                                                        waitingEmail = "";
-
-                                                        setResult(RESULT_OK);
-
-                                                        ready();
-                                                    })
-                                                    .addOnFailureListener(e -> {
-
-                                                        if (!active()) return;
-
-                                                        ready();
-
-                                                        toast(
-                                                                "이메일은 변경됐지만 "
-                                                                        + "Firestore 동기화에 실패했습니다. "
-                                                                        + "화면을 다시 열어주세요."
-                                                        );
-                                                    });
-
-                                        } else {
-
-                                            ready();
-                                        }
+                                        // 아이 이름 불러오기
+                                        loadChildProfile();
 
                                     } catch (Exception e) {
 
                                         loadFailed(e);
                                     }
+
                                 })
-                                .addOnFailureListener(
-                                        this::loadFailed
-                                );
+                                .addOnFailureListener(this::loadFailed);
 
                     })
-                    .addOnFailureListener(
-                            this::loadFailed
-                    );
+                    .addOnFailureListener(this::loadFailed);
 
         } catch (Exception e) {
 
             loadFailed(e);
         }
+    }
+
+
+    // 현재 보호자에게 등록된 아이 조회
+    private void loadChildProfile() {
+
+        childRepository.getChildrenByGuardian(uid)
+                .addOnSuccessListener(snapshot -> {
+
+                    if (!active()) return;
+
+                    try {
+
+                        current();
+
+                        // 보호자 1명당 아이 1명 정책
+                        if (snapshot.size() != 1) {
+
+                            message(
+                                    childNameError,
+                                    snapshot.isEmpty()
+                                            ? "등록된 아이가 없습니다."
+                                            : "등록된 아이 정보를 확인해주세요.",
+                                    RED
+                            );
+
+                            ready();
+                            return;
+                        }
+
+                        Child child = snapshot.getDocuments()
+                                .get(0)
+                                .toObject(Child.class);
+
+                        if (child == null) {
+
+                            message(
+                                    childNameError,
+                                    "아이 정보를 불러올 수 없습니다.",
+                                    RED
+                            );
+
+                            ready();
+                            return;
+                        }
+
+                        childId = snapshot.getDocuments()
+                                .get(0)
+                                .getId();
+
+                        originalChildName = value(child.name);
+
+                        childName.setText(originalChildName);
+
+                        // 기존 백엔드 수정 메서드에 필요한 정보 확인
+                        childEditable =
+                                !value(child.birth_date).trim().isEmpty()
+                                        && !value(child.gender).trim().isEmpty();
+
+                        if (!childEditable) {
+
+                            message(
+                                    childNameError,
+                                    "아이의 기존 생년월일 또는 성별 정보가 필요합니다.",
+                                    RED
+                            );
+                        }
+
+                        ready();
+
+                    } catch (Exception e) {
+
+                        loadFailed(e);
+                    }
+
+                })
+                .addOnFailureListener(e -> {
+
+                    if (!active()) return;
+
+                    message(
+                            childNameError,
+                            "아이 정보 조회에 실패했습니다.",
+                            RED
+                    );
+
+                    ready();
+
+                });
     }
 
     private void ready() {
@@ -1030,6 +1099,7 @@ public class EditProfileActivity extends AppCompatActivity {
         if (loading
                 || saving
                 || checkingPassword
+                || !passwordVerified
                 || sending
                 || !phoneChanged()
                 || !validPhone(text(phone))) {
@@ -1260,108 +1330,68 @@ public class EditProfileActivity extends AppCompatActivity {
         if (!canSave()) return;
 
         final String newName = text(name);
+        final String newChildName = text(childName);
         final String newPhone = text(phone);
-        final String newEmail = text(email);
         final String newPassword = raw(password);
-
-        final boolean changePhone = phoneChanged();
-        final boolean syncPhone = phoneNeedsSync;
-        final boolean changeEmail = emailChanged();
 
         final boolean changeName =
                 !newName.equals(originalName);
 
+        final boolean changeChildName =
+                childNameChanged();
+
+        final boolean changePhone =
+                phoneChanged();
+
+        final boolean syncPhone =
+                phoneNeedsSync && passwordVerified;
+
         final PhoneAuthCredential credential =
                 phoneCredential;
 
-        // 현재 비밀번호 인증을 이미 완료했거나 이름만 변경하는 경우
-        boolean needsReauthentication =
-                changePhone
-                        || syncPhone
-                        || changeEmail
-                        || !newPassword.isEmpty();
-
-        if (passwordVerified || !needsReauthentication) {
-
-            runSave(
-                    null,
-                    newName,
-                    newPhone,
-                    newEmail,
-                    newPassword,
-                    changePhone,
-                    syncPhone,
-                    changeEmail,
-                    changeName,
-                    credential
-            );
-
-            return;
-        }
-
-        // 이메일 또는 전화번호 변경 시 필요한 본인 확인
-        EditText input = new EditText(this);
-
-        input.setSingleLine(true);
-        input.setHint("현재 비밀번호");
-        input.setSaveEnabled(false);
-
-        input.setInputType(
-                InputType.TYPE_CLASS_TEXT
-                        | InputType.TYPE_TEXT_VARIATION_PASSWORD
+        runSave(
+                newName,
+                newChildName,
+                newPhone,
+                newPassword,
+                changeName,
+                changeChildName,
+                changePhone,
+                syncPhone,
+                credential
         );
-
-        new AlertDialog.Builder(this)
-                .setTitle("본인 확인")
-                .setMessage(
-                        "회원정보를 변경하려면 현재 비밀번호를 입력해주세요."
-                )
-                .setView(input)
-                .setNegativeButton("취소", null)
-                .setPositiveButton("확인", (d, w) -> {
-
-                    String enteredPassword = raw(input);
-
-                    input.setText("");
-
-                    if (enteredPassword.isEmpty()) {
-
-                        toast("현재 비밀번호를 입력해주세요.");
-
-                        return;
-                    }
-
-                    runSave(
-                            enteredPassword,
-                            newName,
-                            newPhone,
-                            newEmail,
-                            newPassword,
-                            changePhone,
-                            syncPhone,
-                            changeEmail,
-                            changeName,
-                            credential
-                    );
-                })
-                .show();
     }
+
 
     // Firebase Auth 및 Firestore 저장
     private void runSave(
-            String reauthPassword,
             String newName,
+            String newChildName,
             String newPhone,
-            String newEmail,
             String newPassword,
+            boolean changeName,
+            boolean changeChildName,
             boolean changePhone,
             boolean syncPhone,
-            boolean changeEmail,
-            boolean changeName,
             PhoneAuthCredential credential
     ) {
 
         if (saving) return;
+
+        // 휴대폰 또는 비밀번호 변경 시 본인 확인 필수
+        if ((changePhone || syncPhone || !newPassword.isEmpty())
+                && !passwordVerified) {
+
+            toast("현재 비밀번호를 먼저 확인해주세요.");
+            return;
+        }
+
+        // 휴대폰 변경 시 SMS 인증 정보 확인
+        if (changePhone && !credentialReady()) {
+
+            toast("휴대폰 인증을 먼저 완료해주세요.");
+            return;
+        }
 
         saving = true;
 
@@ -1374,29 +1404,18 @@ public class EditProfileActivity extends AppCompatActivity {
 
         try {
 
-            // 필요한 경우 현재 비밀번호 재인증
-            Task<Void> task =
-                    reauthPassword == null
+            current();
 
-                            ? Tasks.forResult(null)
+            Task<Void> task = Tasks.forResult(null);
 
-                            : current().reauthenticate(
-                            EmailAuthProvider.getCredential(
-                                    current().getEmail(),
-                                    reauthPassword
-                            )
-                    );
-
-            // 전화번호 변경
+            // 1. Firebase Authentication 전화번호 변경
             if (changePhone) {
 
                 task = task.onSuccessTask(v -> {
 
                     step[0] = "전화번호 인증 및 변경";
 
-                    return current().updatePhoneNumber(
-                            credential
-                    );
+                    return current().updatePhoneNumber(credential);
 
                 }).onSuccessTask(v -> {
 
@@ -1406,7 +1425,7 @@ public class EditProfileActivity extends AppCompatActivity {
                 });
             }
 
-            // 이름 및 전화번호 Firestore 저장
+            // 2. 이름 및 전화번호 Firestore 저장
             if (changePhone || syncPhone) {
 
                 task = task.onSuccessTask(v -> {
@@ -1442,6 +1461,7 @@ public class EditProfileActivity extends AppCompatActivity {
 
             } else if (changeName) {
 
+                // 보호자 이름만 변경할 경우 비밀번호 인증 불필요
                 task = task.onSuccessTask(v -> {
 
                     step[0] = "이름 저장";
@@ -1461,16 +1481,45 @@ public class EditProfileActivity extends AppCompatActivity {
                 });
             }
 
-            // 실제 Firebase 비밀번호 변경
+            // 3. 아이 이름 변경
+            if (changeChildName) {
+
+                task = task.onSuccessTask(v -> {
+
+                    step[0] = "아이 이름 저장";
+
+                    current();
+
+                    // 기존 생년월일과 성별은 변경하지 않음
+                    return childRepository.getChild(childId)
+                            .onSuccessTask(child -> {
+
+                                current();
+
+                                return childRepository.updateChildInfo(
+                                        childId,
+                                        newChildName,
+                                        child.birth_date,
+                                        child.gender
+                                );
+                            });
+
+                }).onSuccessTask(v -> {
+
+                    completed.append("아이 이름, ");
+
+                    return Tasks.forResult(null);
+                });
+            }
+
+            // 4. Firebase Authentication 비밀번호 변경
             if (!newPassword.isEmpty()) {
 
                 task = task.onSuccessTask(v -> {
 
                     step[0] = "비밀번호 변경";
 
-                    return current().updatePassword(
-                            newPassword
-                    );
+                    return current().updatePassword(newPassword);
 
                 }).onSuccessTask(v -> {
 
@@ -1480,19 +1529,7 @@ public class EditProfileActivity extends AppCompatActivity {
                 });
             }
 
-            // 새 이메일 인증 링크 발송
-            if (changeEmail) {
-
-                task = task.onSuccessTask(v -> {
-
-                    step[0] = "이메일 인증 링크 발송";
-
-                    return current().verifyBeforeUpdateEmail(
-                            newEmail
-                    );
-                });
-            }
-
+            // 모든 변경 사항 저장 완료
             task.addOnSuccessListener(v -> {
 
                 if (!active()) return;
@@ -1501,37 +1538,15 @@ public class EditProfileActivity extends AppCompatActivity {
 
                 setResult(RESULT_OK);
 
-                if (changeEmail) {
+                resetPasswordVerification();
 
-                    waitingEmail = newEmail;
+                toast("회원정보가 저장되었습니다.");
 
-                    originalName = newName;
-                    originalPhone = newPhone;
+                finish();
 
-                    phoneNeedsSync = false;
+            }).addOnFailureListener(e ->
 
-                    resetPhoneVerification();
-                    resetPasswordVerification();
-
-                    refresh();
-
-                    toast(
-                            "다른 변경 사항은 저장됐습니다. "
-                                    + "새 이메일로 보낸 링크를 인증한 뒤 "
-                                    + "이 화면으로 돌아와주세요."
-                    );
-
-                } else {
-
-                    resetPasswordVerification();
-
-                    toast("회원정보가 저장되었습니다.");
-
-                    finish();
-                }
-
-            }).addOnFailureListener(
-                    e -> saveFailed(
+                    saveFailed(
                             step[0],
                             completed.toString(),
                             e
@@ -1628,63 +1643,6 @@ public class EditProfileActivity extends AppCompatActivity {
                         (d, w) -> loadProfile()
                 )
                 .show();
-    }
-
-    // 이메일 인증 완료 여부 확인
-    @Override
-    protected void onResume() {
-
-        super.onResume();
-
-        if (uid == null
-                || waitingEmail.isEmpty()
-                || loading
-                || saving
-                || checkingPassword) {
-
-            return;
-        }
-
-        try {
-
-            current().reload()
-                    .addOnSuccessListener(v -> {
-
-                        if (!active()
-                                || saving
-                                || loading
-                                || checkingPassword) {
-
-                            return;
-                        }
-
-                        try {
-
-                            if (waitingEmail.equalsIgnoreCase(
-                                    value(current().getEmail())
-                            )) {
-
-                                waitingEmail = "";
-
-                                loadProfile();
-                            }
-
-                        } catch (Exception e) {
-
-                            toast("로그인 정보를 확인해주세요.");
-                        }
-                    })
-                    .addOnFailureListener(
-                            e -> toast(
-                                    "이메일 인증 확인 실패. "
-                                            + "화면을 다시 열어주세요."
-                            )
-                    );
-
-        } catch (Exception e) {
-
-            toast("로그인 정보를 확인해주세요.");
-        }
     }
 
     @Override
