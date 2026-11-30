@@ -56,7 +56,7 @@ exports.getKindergartenTeachers = onCall(
           name: teacher.name || "",
           role: "TEACHER",
           kg_id: kgId,
-          profile_img: teacher.profile_img || null
+          profile_img: null // 교사 프로필 사진은 사용하지 않는다.
         };
       });
     });

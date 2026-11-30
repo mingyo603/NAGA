@@ -180,30 +180,11 @@ public class UserRepository {
                 .update("name", name.trim());
     }
 
-    // 회원 프로필 이미지 경로 수정
-    public Task<Void> updateProfileImage(
-            String uid,
-            String profileImage) {
-
-        if (isInvalidUid(uid)) {
-            return invalidUidTask();
-        }
-
-        if (!isCurrentUser(uid)) {
-            return accessDeniedTask();
-        }
-
-        if (profileImage == null) {
-            return Tasks.forException(
-                    new IllegalArgumentException(
-                            "프로필 이미지 정보가 필요합니다."
-                    )
-            );
-        }
-
-        return db.collection(FirestorePaths.USERS)
-                .document(uid)
-                .update("profile_img", profileImage);
+    // 임의 이미지 참조값은 저장하지 않는다. 원생 사진 API를 사용한다.
+    @Deprecated
+    public Task<Void> updateProfileImage(String uid, String profileImage) {
+        return Tasks.forException(new IllegalArgumentException(
+                "원생 사진 프로필 연동 API를 사용해주세요."));
     }
 
     // 주소 목록은 users/{uid}/private/info 의 addresses Map에 저장한다.
@@ -539,11 +520,17 @@ public class UserRepository {
     }
 
     // 내 정보 수정
-    // 이름, 프로필 사진, 인증된 전화번호 일괄 수정
+    // 이름, 인증된 전화번호 일괄 수정 (사진은 원생 사진 API 전용)
+    // 기존 호출 호환: 이미지 참조값은 저장하지 않는다.
+    @Deprecated
     public Task<Void> updateMyInfo(
             String name,
             String profileImage,
             String phoneNumber) {
+        return updateMyInfo(name, phoneNumber);
+    }
+
+    public Task<Void> updateMyInfo(String name, String phoneNumber) {
 
         FirebaseUser currentUser = firebaseAuth.getCurrentUser();
 
@@ -555,14 +542,6 @@ public class UserRepository {
             return Tasks.forException(
                     new IllegalArgumentException(
                             "이름을 입력해주세요."
-                    )
-            );
-        }
-
-        if (profileImage == null) {
-            return Tasks.forException(
-                    new IllegalArgumentException(
-                            "프로필 이미지 정보가 필요합니다."
                     )
             );
         }
@@ -613,7 +592,6 @@ public class UserRepository {
 
         Map<String, Object> userUpdates = new HashMap<>();
         userUpdates.put("name", name.trim());
-        userUpdates.put("profile_img", profileImage.trim());
 
         Map<String, Object> privateUpdates = new HashMap<>();
         privateUpdates.put("phone", normalizedPhone);
@@ -704,7 +682,6 @@ public class UserRepository {
         for (String field : fields.keySet()) {
 
             if (!"name".equals(field)
-                    && !"profile_img".equals(field)
                     && !"accepts_requests".equals(field)) {
 
                 return Tasks.forException(

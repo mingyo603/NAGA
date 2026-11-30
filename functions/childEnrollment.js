@@ -253,6 +253,19 @@ function validateParent(user, kgId) {
   }
 }
 
+// 두 등록 API가 같은 보호자 잠금 문서를 사용한다. 기존 아이도 조회하여
+// 미가입·대기·승인·거절 상태 모두 한 명 제한에 포함한다.
+async function reserveChildSlot(tx, db, uid, childRef) {
+  const slot = db.doc(`child_registration_slots/${uid}`);
+  await tx.get(slot);
+  const existing = await tx.get(db.collection("children")
+    .where("guardian_ids", "array-contains", uid).limit(2));
+  if (!existing.empty) {
+    throw new HttpsError("already-exists", "아이를 한 명만 등록할 수 있습니다. 기존 아이를 이용해주세요.");
+  }
+  tx.set(slot, { child_id: childRef.id });
+}
+
 // [예전 흐름] 보호자의 원생 가입 신청 (아이 생성 + 가입 신청을 한 번에)
 // 새 흐름은 registerChild → requestEnrollment. 기존 앱·테스트 호환을 위해 남겨 둔다.
 exports.requestChildEnrollment = onCall(
@@ -353,6 +366,7 @@ exports.requestChildEnrollment = onCall(
         );
       }
 
+      await reserveChildSlot(tx, db, uid, childRef);
       tx.create(childRef, {
         kg_id: data.kg_id,
         class_id: data.class_id,
@@ -391,7 +405,7 @@ exports.requestChildEnrollment = onCall(
   }
 );
 
-// 보호자의 아이 등록 (회원가입 때 1명, 가입 후 마이페이지에서 추가)
+// 보호자의 아이 등록 (계정당 최대 1명)
 // 원 미가입(3) 상태로 만든다. 원 가입은 requestEnrollment로 아이별로 따로 신청한다.
 // 아이 문서 ID를 `{uid}_{request_id}`로 고정해서, 같은 요청을 재시도해도 아이가 중복으로 생기지 않는다.
 exports.registerChild = onCall(
@@ -424,9 +438,13 @@ exports.registerChild = onCall(
 
       // 같은 요청의 재시도: 이미 만든 아이를 그대로 돌려준다
       if (childSnapshot.exists) {
+        if (!childSnapshot.data().guardian_ids?.includes(uid)) {
+          throw new HttpsError("permission-denied", "해당 아이의 보호자가 아닙니다.");
+        }
         return childSnapshot.get("status");
       }
 
+      await reserveChildSlot(tx, db, uid, childRef);
       tx.create(childRef, {
         kg_id: null,
         class_id: null,
