@@ -1,13 +1,19 @@
 package com.example.naga.ui.center;
 
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.example.naga.R;
+import com.example.naga.data.child.ChildRepository;
+import com.example.naga.data.kindergarten.KindergartenRepository;
+import com.example.naga.data.common.FirestorePaths;
+import com.example.naga.data.common.model.ChildStatus;
+import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.ListenerRegistration;
 
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
@@ -23,103 +29,370 @@ public class JoinCenterWaitingActivity extends AppCompatActivity {
     TextView tvRetryCode;
 
     String centerId = "";
+    String centerName = "";
     String classId = "";
+    String selectedClass = "";
     String childId = "";
+
+    ChildRepository childRepository;
+    KindergartenRepository kindergartenRepository;
+
+    private FirebaseFirestore db;
+    private ListenerRegistration childStatusListener;
+
+    private boolean hasNavigated = false;
+    private Integer lastStatus = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.center_join_waiting);
 
+        childRepository = new ChildRepository();
+        kindergartenRepository = new KindergartenRepository();
+        db = FirebaseFirestore.getInstance();
+
         tvCenterName = findViewById(R.id.tv_center_name);
         tvClassName = findViewById(R.id.tv_class_name);
         tvChildInfo = findViewById(R.id.tv_child_info);
         tvRetryCode = findViewById(R.id.tv_retry_code);
 
-        // 이전 화면에서 전달받은 정보
-        String centerName =
-                getIntent().getStringExtra("centerName");
+        centerName = getIntent().getStringExtra("centerName");
+        selectedClass = getIntent().getStringExtra("selectedClass");
+        centerId = getIntent().getStringExtra("centerId");
+        classId = getIntent().getStringExtra("classId");
+        childId = getIntent().getStringExtra("childId");
 
-        String selectedClass =
-                getIntent().getStringExtra("selectedClass");
+        tvCenterName.setText("신청한 원을 불러오는 중...");
+        tvClassName.setText("신청한 반을 불러오는 중...");
 
-        centerId =
-                getIntent().getStringExtra("centerId");
+        loadChildInfo();
 
-        classId =
-                getIntent().getStringExtra("classId");
-
-        childId =
-                getIntent().getStringExtra("childId");
-
-        // ===== 테스트용 아이 정보 조회 =====
-
-        SharedPreferences preferences =
-                getSharedPreferences("child_info", MODE_PRIVATE);
-
-        String savedChildId =
-                preferences.getString("childId", "");
-
-        String childName = "";
-        String childBirth = "";
-
-        if (childId != null && childId.equals(savedChildId)) {
-
-            childName = preferences.getString("childName", "");
-            childBirth = preferences.getString("childBirth", "");
-        }
-
-        // 아이 등록 전 테스트 데이터
-        if (childName.isEmpty()) {
-            childName = "김하늘";
-            childBirth = "2021.11.21";
-        }
-
-        // ===== 테스트용 아이 정보 조회 끝 =====
-
-        // 만 나이 계산
-        int age = calculateAge(childBirth);
-
-        // 화면 표시
-        if (centerName != null && !centerName.isEmpty()) {
-            tvCenterName.setText(centerName);
-        }
-
-        if (selectedClass != null && !selectedClass.isEmpty()) {
-            tvClassName.setText(selectedClass);
-        }
-
-        tvChildInfo.setText(
-                childName + " (만 " + age + "세)"
-        );
-
-        // 다시 입력하기
         tvRetryCode.setOnClickListener(v -> retryCenterCode());
     }
 
-    // ===== 다시 입력하기 =====
+    @Override
+    protected void onStart() {
+        super.onStart();
+        listenChildApproval();
+    }
 
-    void retryCenterCode() {
+    @Override
+    protected void onStop() {
+        removeChildStatusListener();
+        super.onStop();
+    }
+
+    // 원생 승인 상태 실시간 확인
+    private void listenChildApproval() {
+
+        if (hasNavigated) return;
+
+        if (childId == null || childId.trim().isEmpty()) {
+            return;
+        }
+
+        removeChildStatusListener();
+
+        childStatusListener = db.collection(FirestorePaths.CHILDREN)
+                .document(childId)
+                .addSnapshotListener((snapshot, error) -> {
+
+                    if (isFinishing() || isDestroyed() || hasNavigated) {
+                        return;
+                    }
+
+                    if (error != null) {
+                        Toast.makeText(
+                                this,
+                                "가입 승인 상태를 확인하지 못했습니다.",
+                                Toast.LENGTH_SHORT
+                        ).show();
+                        return;
+                    }
+
+                    if (snapshot == null || !snapshot.exists()) {
+                        return;
+                    }
+
+                    Long statusValue = snapshot.getLong("status");
+
+                    if (statusValue == null) {
+                        return;
+                    }
+
+                    int status = statusValue.intValue();
+
+                    if (lastStatus != null && lastStatus == status) {
+                        return;
+                    }
+
+                    lastStatus = status;
+
+                    if (status == ChildStatus.APPROVED) {
+                        moveToSuccess();
+
+                    } else if (status == ChildStatus.REJECTED) {
+                        moveToRejected();
+                    }
+                });
+    }
+
+    private void removeChildStatusListener() {
+        if (childStatusListener != null) {
+            childStatusListener.remove();
+            childStatusListener = null;
+        }
+    }
+
+    // 승인 완료 화면으로 이동
+    private void moveToSuccess() {
+
+        if (hasNavigated) return;
+
+        hasNavigated = true;
+        removeChildStatusListener();
+
+        Intent intent = new Intent(
+                JoinCenterWaitingActivity.this,
+                CenterJoinSuccessActivity.class
+        );
+
+        intent.putExtra("centerId", centerId);
+        intent.putExtra("centerName", centerName);
+        intent.putExtra("classId", classId);
+        intent.putExtra("selectedClass", selectedClass);
+        intent.putExtra("childId", childId);
+
+        intent.addFlags(
+                Intent.FLAG_ACTIVITY_CLEAR_TOP |
+                        Intent.FLAG_ACTIVITY_NEW_TASK
+        );
+
+        startActivity(intent);
+        finish();
+    }
+
+    // 가입 거절 화면으로 이동
+    private void moveToRejected() {
+
+        if (hasNavigated) return;
+
+        hasNavigated = true;
+        removeChildStatusListener();
+
+        Intent intent = new Intent(
+                JoinCenterWaitingActivity.this,
+                CenterJoinRejectedActivity.class
+        );
+
+        intent.putExtra(
+                CenterJoinRejectedActivity.EXTRA_IS_TEACHER,
+                false
+        );
+
+        intent.putExtra(
+                CenterJoinRejectedActivity.EXTRA_CENTER_ID,
+                centerId
+        );
+
+        intent.putExtra(
+                CenterJoinRejectedActivity.EXTRA_CENTER_NAME,
+                centerName
+        );
+
+        intent.addFlags(
+                Intent.FLAG_ACTIVITY_CLEAR_TOP |
+                        Intent.FLAG_ACTIVITY_NEW_TASK
+        );
+
+        startActivity(intent);
+        finish();
+    }
+
+    // 아이 정보 및 신청한 원, 반 정보 조회
+    private void loadChildInfo() {
+
+        if (childId == null || childId.trim().isEmpty()) {
+
+            tvChildInfo.setText("아이 정보를 찾을 수 없습니다.");
+
+            Toast.makeText(
+                    this,
+                    "아이 ID가 전달되지 않았습니다.",
+                    Toast.LENGTH_SHORT
+            ).show();
+
+            return;
+        }
+
+        tvChildInfo.setText("아이 정보를 불러오는 중...");
+
+        childRepository.getChild(childId)
+                .addOnSuccessListener(child -> {
+
+                    if (isFinishing() || isDestroyed()) return;
+
+                    if (child == null) {
+                        showChildInfoError("아이 정보를 찾을 수 없습니다.");
+                        return;
+                    }
+
+                    // 원생 문서에 저장된 신청 원 ID 사용
+                    if (child.kg_id != null
+                            && !child.kg_id.trim().isEmpty()) {
+
+                        centerId = child.kg_id;
+                        loadCenterInfo(centerId);
+
+                    } else {
+                        tvCenterName.setText("원 정보를 찾을 수 없습니다.");
+                    }
+
+                    // 원생 문서에 저장된 신청 반 ID 사용
+                    if (child.class_id != null
+                            && !child.class_id.trim().isEmpty()) {
+
+                        classId = child.class_id;
+
+                        if (centerId != null
+                                && !centerId.trim().isEmpty()) {
+
+                            loadClassInfo(centerId, classId);
+
+                        } else {
+                            tvClassName.setText("반 정보를 찾을 수 없습니다.");
+                        }
+
+                    } else {
+                        tvClassName.setText("반 정보를 찾을 수 없습니다.");
+                    }
+
+                    // 아이 이름과 생년월일 확인
+                    if (child.name == null
+                            || child.name.trim().isEmpty()
+                            || child.birth_date == null
+                            || child.birth_date.trim().isEmpty()) {
+
+                        showChildInfoError("아이 정보가 올바르지 않습니다.");
+                        return;
+                    }
+
+                    String childName = child.name.trim();
+                    String childBirth = child.birth_date.trim();
+
+                    int age = calculateAge(childBirth);
+
+                    if (age < 0) {
+                        showChildInfoError("생년월일을 확인할 수 없습니다.");
+                        return;
+                    }
+
+                    tvChildInfo.setText(
+                            childName + " (만 " + age + "세)"
+                    );
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) return;
+
+                    showChildInfoError("아이 정보를 불러오지 못했습니다.");
+                });
+    }
+
+    // 신청한 원 이름 조회
+    private void loadCenterInfo(String kgId) {
+
+        if (kgId == null || kgId.trim().isEmpty()) {
+            return;
+        }
+
+        kindergartenRepository.getKindergarten(kgId)
+                .addOnSuccessListener(kindergarten -> {
+
+                    if (isFinishing() || isDestroyed()) return;
+
+                    if (kindergarten != null
+                            && kindergarten.name != null
+                            && !kindergarten.name.trim().isEmpty()) {
+
+                        centerName = kindergarten.name;
+                        tvCenterName.setText(centerName);
+
+                    } else {
+                        tvCenterName.setText("원 정보를 찾을 수 없습니다.");
+                    }
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) return;
+
+                    tvCenterName.setText("원 정보를 불러오지 못했습니다.");
+                });
+    }
+
+    // 신청한 반 이름 조회
+    private void loadClassInfo(String kgId, String classId) {
+
+        if (kgId == null || kgId.trim().isEmpty()
+                || classId == null || classId.trim().isEmpty()) {
+            return;
+        }
+
+        kindergartenRepository.getClass(kgId, classId)
+                .addOnSuccessListener(kindergartenClass -> {
+
+                    if (isFinishing() || isDestroyed()) return;
+
+                    if (kindergartenClass != null
+                            && kindergartenClass.name != null
+                            && !kindergartenClass.name.trim().isEmpty()) {
+
+                        selectedClass = kindergartenClass.name;
+                        tvClassName.setText(selectedClass);
+
+                    } else {
+                        tvClassName.setText("반 정보를 찾을 수 없습니다.");
+                    }
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) return;
+
+                    tvClassName.setText("반 정보를 불러오지 못했습니다.");
+                });
+    }
+
+    private void showChildInfoError(String message) {
+
+        tvChildInfo.setText(message);
+
+        Toast.makeText(
+                this,
+                message,
+                Toast.LENGTH_SHORT
+        ).show();
+    }
+
+    // 원 코드 다시 입력
+    private void retryCenterCode() {
 
         Intent intent = new Intent(
                 JoinCenterWaitingActivity.this,
                 JoinCenterActivity.class
         );
 
-        // 기존 대기 화면을 스택에서 제거
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
 
         startActivity(intent);
-
         finish();
     }
 
-    // ===== 생년월일로 만 나이 계산 =====
-
-    int calculateAge(String birthDate) {
+    // 만 나이 계산
+    private int calculateAge(String birthDate) {
 
         SimpleDateFormat dateFormat =
-                new SimpleDateFormat("yyyy.MM.dd", Locale.KOREA);
+                new SimpleDateFormat("yyyy-MM-dd", Locale.KOREA);
 
         dateFormat.setLenient(false);
 
@@ -127,9 +400,7 @@ public class JoinCenterWaitingActivity extends AppCompatActivity {
 
             Date birth = dateFormat.parse(birthDate);
 
-            if (birth == null) {
-                return 0;
-            }
+            if (birth == null) return -1;
 
             Calendar birthCalendar = Calendar.getInstance();
             birthCalendar.setTime(birth);
@@ -153,7 +424,7 @@ public class JoinCenterWaitingActivity extends AppCompatActivity {
             return Math.max(age, 0);
 
         } catch (ParseException e) {
-            return 0;
+            return -1;
         }
     }
 }

@@ -1,0 +1,30 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="42dp"
+    android:height="42dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- 흰색 원형 배경 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,0 A12,12 0,1 0,12,24 A12,12 0,1 0,12,0 Z"/>
+
+    <!-- 봉투 테두리 -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#7E57C2"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M6.5,8 H17.5 C18.05,8 18.5,8.45 18.5,9 V15 C18.5,15.55 18.05,16 17.5,16 H6.5 C5.95,16 5.5,15.55 5.5,15 V9 C5.5,8.45 5.95,8 6.5,8 Z"/>
+
+    <!-- 봉투 접힌 선 -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#7E57C2"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M5.8,9 L12,13.5 L18.2,9"/>
+
+</vector>

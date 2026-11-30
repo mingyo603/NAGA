@@ -2,14 +2,11 @@ package com.example.naga.ui.teacher;
 
 import android.content.Intent;
 import android.os.Bundle;
-import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.example.naga.R;
 import com.example.naga.ui.center.CreateCenterActivity;
-import com.example.naga.ui.center.JoinCenterActivity;
-import com.example.naga.ui.center.SearchCenterActivity;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 
@@ -73,7 +70,7 @@ public class SelectRoleActivity extends AppCompatActivity {
 
                 Intent intent = new Intent(
                         SelectRoleActivity.this,
-                        SearchCenterActivity.class
+                        JoinCenterTActivity.class
                 );
 
                 startActivity(intent);
