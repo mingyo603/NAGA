@@ -105,6 +105,26 @@ public class TeacherEnrollmentRepository {
                 );
     }
 
+    /** 본인의 승인 대기 중인 교사 가입 신청 취소. */
+    public Task<Void> cancelTeacherEnrollment(String kgId) {
+
+        if (auth.getCurrentUser() == null) {
+            return error("로그인이 필요합니다.");
+        }
+
+        if (isBlank(kgId)) {
+            return error("원 ID가 필요합니다.");
+        }
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("kg_id", kgId);
+
+        return functions
+                .getHttpsCallable("cancelTeacherEnrollment")
+                .call(data)
+                .onSuccessTask(result -> Tasks.<Void>forResult(null));
+    }
+
     /**
      * 특정 원에 들어온 교사 가입 신청 목록.
      *
