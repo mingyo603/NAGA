@@ -837,9 +837,14 @@ exports.removeChildEnrollment = onCall(async (request) => {
       throw new HttpsError("failed-precondition", "보호자 소속 정보를 확인해주세요.");
     }
 
-    // 완료(40)·결석(90) 이외 기록은 삭제하거나 강제로 종료하지 않는다.
+    // B 파트 정책: 오늘(KST) 이후 미완료 대리 하원만 소속 해제를 제한한다.
+    const today = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const isCurrentPickup = pickup => typeof pickup.pickup_date === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(pickup.pickup_date) && pickup.pickup_date >= today;
+    const isActiveRequest = pickup => [10, 20].includes(pickup.request_status) &&
+      ![40, 90].includes(pickup.status) && isCurrentPickup(pickup);
     const pickups = await tx.get(db.collection("daily_pickups").where("child_id", "==", childId));
-    if (pickups.docs.some(doc => ![40, 90].includes(doc.get("status")))) {
+    if (pickups.docs.some(doc => isActiveRequest(doc.data()))) {
       throw new HttpsError("failed-precondition", "미완료 하원 일정이 있어 내보낼 수 없습니다.");
     }
     const siblings = await tx.get(db.collection("children").where("guardian_ids", "array-contains", guardianUid));
@@ -849,7 +854,7 @@ exports.removeChildEnrollment = onCall(async (request) => {
     if (!hasOtherApproved) {
       // 마지막 소속 원생이면 보호자의 미완료 대리 하원 및 수락 가능 요청도 확인한다.
       const assigned = await tx.get(db.collection("daily_pickups").where("guardian_id", "==", guardianUid));
-      if (assigned.docs.some(doc => ![40, 90].includes(doc.get("status")))) {
+      if (assigned.docs.some(doc => isActiveRequest(doc.data()))) {
         throw new HttpsError("failed-precondition", "보호자의 미완료 하원 일정이 있습니다.");
       }
       const targets = await tx.get(db.collectionGroup("targets").where("user_id", "==", guardianUid));
@@ -858,9 +863,17 @@ exports.removeChildEnrollment = onCall(async (request) => {
         const pickupRef = target.ref.parent.parent;
         if (!pickupRef || pickupRef.parent.id !== "daily_pickups") continue;
         const pickup = (await tx.get(pickupRef)).data();
-        if (pickup && pickup.request_status === 10 && ![40, 90].includes(pickup.status)) {
+        if (pickup && pickup.request_status === 10 && isActiveRequest(pickup)) {
           throw new HttpsError("failed-precondition", "보호자에게 응답 대기 중인 하원 요청이 있습니다.");
         }
+      }
+    }
+
+    // 요청 없는 오늘 이후 기본 문서는 새 소속에서 다시 생성할 수 있도록 정리한다.
+    for (const pickup of pickups.docs) {
+      const record = pickup.data();
+      if (isCurrentPickup(record) && record.request_status == null && record.status === 10) {
+        tx.delete(pickup.ref);
       }
     }
 
