@@ -564,6 +564,24 @@ public class ChildRepository {
         return error("saveStoredChildPhoto를 사용해주세요.");
     }
 
+    // 교사: 조회한 승인 시각을 함께 보내 오래된 화면의 내보내기 요청을 차단한다.
+    public Task<Void> removeChildEnrollment(String childId,
+                                            com.google.firebase.Timestamp expectedDecidedAt) {
+        if (firebaseAuth.getCurrentUser() == null) {
+            return error("로그인이 필요합니다.");
+        }
+        if (isBlank(childId) || expectedDecidedAt == null) {
+            return error("아이 ID와 승인 시각을 확인해주세요.");
+        }
+        Map<String, Object> data = new HashMap<>();
+        data.put("child_id", childId);
+        data.put("expected_decided_seconds", expectedDecidedAt.getSeconds());
+        data.put("expected_decided_nanos", expectedDecidedAt.getNanoseconds());
+        return functions.getHttpsCallable("removeChildEnrollment")
+                .call(data)
+                .onSuccessTask(result -> Tasks.<Void>forResult(null));
+    }
+
     // 교사: 아이 가입 승인
     public Task<Void> approveChildEnrollment(
             String childId) {
