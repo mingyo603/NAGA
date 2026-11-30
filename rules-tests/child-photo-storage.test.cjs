@@ -43,6 +43,7 @@ before(async()=>{
   env = await initializeTestEnvironment({projectId,firestore:{host:'127.0.0.1',port:8080,rules:readFileSync(join(__dirname,'../firestore.rules'),'utf8')},storage:{host:'127.0.0.1',port:9199,rules:readFileSync(join(__dirname,'../storage.rules'),'utf8')}});
   await account('parent','PARENT','photo_kg'); await account('other','PARENT','photo_kg');
   await account('teacher','TEACHER','photo_kg'); await account('otherTeacher','TEACHER','photo_kg');
+    await account('outsider','PARENT','outside_kg'); await account('unaffiliated','PARENT','');
   await env.withSecurityRulesDisabled(async c=>{
     const db=c.firestore();
     await setDoc(doc(db,'kindergartens/photo_kg/classes/photo_class'),{teacher_id:users.teacher.uid,name:'Photo class'});
@@ -78,17 +79,25 @@ async function parentDoc(){
   });
   return result;
 }
-test('profile initially uses same child object, assigned teacher can view', async()=>{
+test('profile initially uses same child object; same kindergarten members can view profile only', async()=>{
   await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'users',users.teacher.uid),{kg_id:'photo_kg'}));
   await ok('saveChildPhoto','parent',{imageBase64:png});
   assert.equal((await parentDoc()).profile_img,objectPath);
-  assert.equal((await ok('readParentProfilePhoto','parent',profileData())).imageBase64,await normalized(png));
-  assert.equal((await ok('readParentProfilePhoto','teacher',profileData())).imageBase64,await normalized(png));
-  await denied('readParentProfilePhoto','other',profileData());
-  await denied('readParentProfilePhoto','otherTeacher',profileData());
+  const expected = await normalized(png);
+  for (const viewer of ['parent','teacher','other','otherTeacher']) {
+    assert.equal((await ok('readParentProfilePhoto',viewer,profileData())).imageBase64,expected,viewer);
+  }
+  // 다른 원·미소속은 프로필도 볼 수 없다.
+  await denied('readParentProfilePhoto','outsider',profileData());
+  await denied('readParentProfilePhoto','unaffiliated',profileData());
+  // 원생 사진 원본은 여전히 보호자·담임만
+  await denied('readChildPhoto','other');
+  await denied('readChildPhoto','otherTeacher');
 });
 test('profile can be disabled without deleting child image; replacement preserves choice',async()=>{
   await ok('setChildPhotoProfile','parent',{enabled:false});
+    assert.equal((await ok('readParentProfilePhoto','other',profileData())).imageBase64,null);
+    await denied('readParentProfilePhoto','outsider',profileData());
   assert.equal((await parentDoc()).profile_img,null);
   assert.equal((await ok('readParentProfilePhoto','parent',profileData())).imageBase64,null);
   assert.equal((await ok('readChildPhoto','parent')).imageBase64,await normalized(png));
