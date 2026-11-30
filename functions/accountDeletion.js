@@ -20,13 +20,14 @@
  * 7. Auth 계정 삭제 → 연결된 전화번호가 풀려 같은 번호로 재가입할 수 있다.
  * 중간에 실패해도 다시 호출하면 남은 것부터 지운다. (users 문서가 없어도 진행)
  *
- * cleanupDeletedAccount (Auth 삭제 트리거)
- * 콘솔 등 다른 경로로 Auth 계정만 지워진 경우에도 4~6번 정리를 한다.
+ * 계정 정리는 이 함수 안에서만 한다. Auth 삭제 트리거(auth.user().onDelete)는
+ * 1세대 전용이라 Node 24(2세대 전용)에서 배포할 수 없어 쓰지 않는다.
+ * 그래서 Firebase 콘솔에서 Auth 계정만 직접 지우면 Firestore 문서는 남는다.
+ * 테스트 계정은 콘솔에서 지우지 말고 앱에서 탈퇴하거나, users 문서도 함께 지운다.
  *
  * 지난 하원 기록(daily_pickups)은 지우지 않는다.
  */
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
-const functionsV1 = require("firebase-functions/v1");
 const logger = require("firebase-functions/logger");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const { getAuth } = require("firebase-admin/auth");
@@ -244,10 +245,3 @@ exports.deleteAccount = onCall(async (request) => {
 
   return { deleted: true };
 });
-
-exports.cleanupDeletedAccount = functionsV1
-  .region("asia-northeast3")
-  .auth.user()
-  .onDelete(async (user) => {
-    await cleanupUserData(getFirestore(), user.uid);
-  });
