@@ -14,6 +14,13 @@ const ADMIN = { "Content-Type": "application/json", Authorization: "Bearer owner
 let testEnv;
 let seq = 0;
 
+// 한국 시간 기준 날짜 (offset일 뒤), yyyy-MM-dd
+function kstDate(offset = 0) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date(Date.now() + offset * 24 * 60 * 60 * 1000));
+}
+
 async function signUp() {
   const res = await fetch(`${AUTH_URL}/accounts:signUp?key=fake-api-key`, {
     method: "POST",
@@ -111,9 +118,10 @@ test("로그인하지 않으면 탈퇴할 수 없다", async () => {
 test("도우미로 수락한 대리하원이 진행 중이면 탈퇴를 막고 아무것도 지우지 않는다", async () => {
   const user = await signUp();
   await seedUser(user.uid);
-  const pickup = `daily_pickups/child_del_1_20261130`;
+  const today = kstDate(0);
+  const pickup = `daily_pickups/child_del_1_${today.replace(/-/g, "")}`;
   await put(pickup, {
-    child_id: "child_del_1", kg_id: "kg_del", class_id: "c1", pickup_date: "2026-11-30",
+    child_id: "child_del_1", kg_id: "kg_del", class_id: "c1", pickup_date: today,
     guardian_id: user.uid, original_guardian_id: "other_parent",
     request_status: 20, status: 30,
   });
@@ -122,6 +130,40 @@ test("도우미로 수락한 대리하원이 진행 중이면 탈퇴를 막고 �
 
   assert.equal(result.body.error?.status, "FAILED_PRECONDITION", JSON.stringify(result.body));
   assert.equal(await exists(`users/${user.uid}`), true);
+  assert.equal(await authUserExists(user.uid), true);
+});
+
+test("지난 날짜에 귀가 처리를 안 한 대리하원은 탈퇴를 막지 않는다", async () => {
+  const user = await signUp();
+  await seedUser(user.uid);
+  const past = kstDate(-2);
+  const pickup = `daily_pickups/child_del_3_${past.replace(/-/g, "")}`;
+  await put(pickup, {
+    child_id: "child_del_3", kg_id: "kg_del", class_id: "c1", pickup_date: past,
+    guardian_id: user.uid, original_guardian_id: "other_parent",
+    request_status: 20, status: 30,
+  });
+
+  const result = await callDeleteAccount(user.token);
+
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(await exists(pickup), true);
+  assert.equal(await authUserExists(user.uid), false);
+});
+
+test("내일 수락한 대리하원이 있으면 탈퇴를 막는다", async () => {
+  const user = await signUp();
+  await seedUser(user.uid);
+  const tomorrow = kstDate(1);
+  await put(`daily_pickups/child_del_4_${tomorrow.replace(/-/g, "")}`, {
+    child_id: "child_del_4", kg_id: "kg_del", class_id: "c1", pickup_date: tomorrow,
+    guardian_id: user.uid, original_guardian_id: "other_parent",
+    request_status: 20, status: 10,
+  });
+
+  const result = await callDeleteAccount(user.token);
+
+  assert.equal(result.body.error?.status, "FAILED_PRECONDITION", JSON.stringify(result.body));
   assert.equal(await authUserExists(user.uid), true);
 });
 

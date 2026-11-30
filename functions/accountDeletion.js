@@ -29,15 +29,26 @@ const REQUEST_ACCEPTED = 20;
 const PICKUP_ARRIVED = 40;
 const PICKUP_ABSENT = 90;
 
-// 도우미로 수락했고 아직 귀가·결석 처리되지 않은 대리하원
+// 오늘 날짜 (한국 시간, yyyy-MM-dd)
+function todayKst() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date());
+}
+
+// 도우미로 수락했고 아직 귀가·결석 처리되지 않은 오늘 이후의 대리하원
+// 지난 날짜는 귀가 처리를 안 했어도 이미 끝난 하원으로 보고 막지 않는다.
 async function findActiveHelpPickups(db, uid) {
   const snap = await db.collection("daily_pickups")
     .where("guardian_id", "==", uid)
     .where("request_status", "==", REQUEST_ACCEPTED)
     .get();
+  const today = todayKst();
   return snap.docs.filter((doc) => {
     const status = doc.get("status");
-    return status !== PICKUP_ARRIVED && status !== PICKUP_ABSENT;
+    const date = doc.get("pickup_date");
+    return typeof date === "string" && date >= today
+      && status !== PICKUP_ARRIVED && status !== PICKUP_ABSENT;
   });
 }
 
