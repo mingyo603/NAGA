@@ -701,3 +701,23 @@ test("Teacher enrollment with invalid class name denied", async () => {
   }
   assert.equal(await teacherRequestExists(accounts.class_name_invalid.uid), false);
 });
+
+test("Teacher enrollment duplicate check ignores case and spaces (legacy auto-ID class)", async () => {
+  await createAccount("class_name_case", "TEACHER");
+  for (const class_name of ["class a", "  CLASS   A ", "Class\u3000A"]) {
+    assertError(await callFunction("requestTeacherEnrollment", {
+      invite_code: "AB12C3", class_name
+    }, "class_name_case"), "ALREADY_EXISTS");
+  }
+  assert.equal(await teacherRequestExists(accounts.class_name_case.uid), false);
+});
+
+test("Teacher enrollment collapses inner spaces in class name", async () => {
+  await createAccount("class_name_spaces", "TEACHER");
+  const result = await callFunction("requestTeacherEnrollment", {
+    invite_code: "AB12C3", class_name: " 햇살　  반 "
+  }, "class_name_spaces");
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  const saved = await readDocument(`kindergartens/kg_a/teacher_requests/${accounts.class_name_spaces.uid}`);
+  assert.equal(saved.class_name, "햇살 반");
+});

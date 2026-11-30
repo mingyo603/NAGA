@@ -24,12 +24,51 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import com.google.firebase.firestore.DocumentSnapshot;
+import com.google.firebase.firestore.QuerySnapshot;
+import java.util.regex.Pattern;
 
 public class KindergartenRepository {
 
     private final FirebaseAuth firebaseAuth;
     private final FirebaseFirestore db;
     private final FirebaseFunctions functions;
+
+    /** 반 이름 최대 길이 (서버 MAX_CLASS_NAME_LENGTH, 보안 규칙과 같음) */
+    public static final int MAX_CLASS_NAME_LENGTH = 30;
+
+    // JS 정규식 \s 와 같은 범위: ASCII 공백 + 유니코드 Z 분류(전각 공백 등) + U+FEFF
+    private static final Pattern CLASS_NAME_SPACES =
+            Pattern.compile("[\\s\\p{Z}\\uFEFF]+");
+
+    /** 반 이름 정규화: 연속 공백 → 한 칸, 앞뒤 공백 제거. 비면 null (서버 normalizeClassName과 같은 규칙) */
+    static String normalizeClassName(String value) {
+        if (value == null) {
+            return null;
+        }
+        String name = CLASS_NAME_SPACES.matcher(value).replaceAll(" ").trim();
+        return name.isEmpty() ? null : name;
+    }
+
+    /** 중복 비교용 키: 정규화 + 소문자 */
+    static String classNameKey(String value) {
+        String name = normalizeClassName(value);
+        return name == null ? null : name.toLowerCase(Locale.ROOT);
+    }
+
+    /** 반 목록에 같은 이름이 있는지 (대소문자·공백 차이 무시, 자동 ID로 만든 예전 반 포함) */
+    static boolean containsClassName(QuerySnapshot classes, String name) {
+        String key = classNameKey(name);
+        if (key == null) {
+            return false;
+        }
+        for (DocumentSnapshot c : classes.getDocuments()) {
+            if (key.equals(classNameKey(c.getString("name")))) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     public KindergartenRepository() {
         this(FirebaseAuth.getInstance(), FirebaseFirestore.getInstance(), FirebaseFunctions.getInstance("asia-northeast3"));
@@ -315,8 +354,15 @@ public class KindergartenRepository {
             return error("기관 ID가 필요합니다.");
         }
 
-        if (isBlank(className)) {
+        // 기존: if (isBlank(className)) { ... }  → 교체
+        String trimmedName = normalizeClassName(className);
+
+        if (trimmedName == null) {
             return error("반 이름을 입력해주세요.");
+        }
+
+        if (trimmedName.length() > MAX_CLASS_NAME_LENGTH) {
+            return error("반 이름은 " + MAX_CLASS_NAME_LENGTH + "자 이내로 입력해주세요.");
         }
 
         if (!isValidDocumentId(teacherUid)) {
@@ -325,7 +371,6 @@ public class KindergartenRepository {
 
         String uid = currentUser.getUid();
         String trimmedKgId = kgId.trim();
-        String trimmedName = className.trim();
         String trimmedTeacherUid = teacherUid.trim();
         boolean assignsOtherTeacher = !uid.equals(trimmedTeacherUid);
 
@@ -344,12 +389,10 @@ public class KindergartenRepository {
                 classesCollection(trimmedKgId).document(classDocumentId);
 
         return classesCollection(trimmedKgId)
-                .whereEqualTo("name", trimmedName)
-                .limit(1)
                 .get()
                 .onSuccessTask(existing -> {
 
-                    if (!existing.isEmpty()) {
+                    if (containsClassName(existing, trimmedName)) {
                         return error("같은 이름의 반이 이미 존재합니다.");
                     }
 

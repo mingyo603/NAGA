@@ -313,7 +313,7 @@ function validateClassName(value) {
     );
   }
 
-  const name = value.trim();
+    const name = normalizeClassName(value);
 
   if (name.length === 0) {
     return null;
@@ -327,6 +327,16 @@ function validateClassName(value) {
   }
 
   return name;
+}
+
+// 반 이름 정규화: 연속 공백 → 한 칸, 앞뒤 공백 제거 (앱 KindergartenRepository.normalizeClassName과 같은 규칙)
+function normalizeClassName(value) {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+// 중복 비교용 키: 정규화 + 소문자
+function classNameKey(value) {
+  return typeof value === "string" ? normalizeClassName(value).toLowerCase() : "";
 }
 
 // 반 문서 ID (앱 KindergartenRepository.classIdForName과 같은 규칙)
@@ -506,16 +516,13 @@ exports.requestTeacherEnrollment = onCall(
           .where("role", "==", "TEACHER")
       );
 
-      // 같은 이름의 반이 이미 있는지 (반 ID 규칙으로 만든 반 + 예전 자동 ID 반)
+      // 같은 이름의 반이 이미 있는지 (대소문자·공백 차이 무시, 자동 ID로 만든 예전 반 포함)
       let classNameTaken = false;
 
       if (className !== null) {
-        const [byId, byName] = await Promise.all([
-          tx.get(classesRef.doc(classIdForName(className))),
-          tx.get(classesRef.where("name", "==", className).limit(1)),
-        ]);
-
-        classNameTaken = byId.exists || !byName.empty;
+        const key = classNameKey(className);
+        const classesSnap = await tx.get(classesRef);
+        classNameTaken = classesSnap.docs.some((c) => classNameKey(c.get("name")) === key);
       }
 
       const user = userSnap.data();

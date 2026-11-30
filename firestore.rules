@@ -257,7 +257,6 @@ service cloud.firestore {
 
       allow list: if false;
 
-      // 같은 원 교사가 반을 만들고, 담임은 같은 원 교사 중 한 명 (본인 또는 다른 교사)
       allow create: if isOwner(uid)
         && validUserRegistration(request.resource.data)
         && validPrivateRegistration(getAfter(privatePath(uid)).data, request.resource.data);
@@ -309,8 +308,11 @@ service cloud.firestore {
 
         // 같은 원 교사가 반을 만들고, 담임은 같은 원 교사 중 한 명 (본인 또는 다른 교사)
         allow create: if isTeacher(kgId)
+          && request.resource.data.keys().hasOnly(['name', 'teacher_id'])
           && request.resource.data.name is string
+          && request.resource.data.name.trim() == request.resource.data.name
           && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 30
           && isKgTeacherUid(kgId, request.resource.data.get('teacher_id', null));
 
         allow update, delete: if false;
