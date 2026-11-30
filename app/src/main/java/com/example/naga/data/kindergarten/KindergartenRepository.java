@@ -437,7 +437,7 @@ public class KindergartenRepository {
     }
 
     // 반 이름을 기반으로 결정적인 문서 ID 생성
-    private static String classIdForName(String name) {
+    static String classIdForName(String name) {
 
         try {
 

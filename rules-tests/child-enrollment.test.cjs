@@ -656,3 +656,48 @@ test("Invalid cancellation identifiers denied", async () => {
   assertError(await callFunction("cancelTeacherEnrollment", { kg_id: "bad/path" }, "cancel_teacher_ok"), "INVALID_ARGUMENT");
   assertError(await callFunction("cancelChildEnrollment", { child_id: "bad/path" }, "parent_member"), "INVALID_ARGUMENT");
 });
+// 교사 가입 신청: 반 이름 저장
+async function teacherRequestExists(uid) {
+  let found = false;
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    found = (await getDoc(doc(context.firestore(), `kindergartens/kg_a/teacher_requests/${uid}`))).exists();
+  });
+  return found;
+}
+
+test("Teacher enrollment stores trimmed class name", async () => {
+  await createAccount("class_name_teacher", "TEACHER");
+  const result = await callFunction("requestTeacherEnrollment", {
+    invite_code: "AB12C3", class_name: "  새싹반  "
+  }, "class_name_teacher");
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  const saved = await readDocument(`kindergartens/kg_a/teacher_requests/${accounts.class_name_teacher.uid}`);
+  assert.equal(saved.class_name, "새싹반");
+  assert.equal(saved.status, 0);
+});
+
+test("Teacher enrollment without class name stays compatible", async () => {
+  await createAccount("class_name_none", "TEACHER");
+  const result = await callFunction("requestTeacherEnrollment", { invite_code: "AB12C3" }, "class_name_none");
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  const saved = await readDocument(`kindergartens/kg_a/teacher_requests/${accounts.class_name_none.uid}`);
+  assert.equal(saved.class_name, null);
+});
+
+test("Teacher enrollment with existing class name denied", async () => {
+  await createAccount("class_name_taken", "TEACHER");
+  assertError(await callFunction("requestTeacherEnrollment", {
+    invite_code: "AB12C3", class_name: "Class A"
+  }, "class_name_taken"), "ALREADY_EXISTS");
+  assert.equal(await teacherRequestExists(accounts.class_name_taken.uid), false);
+});
+
+test("Teacher enrollment with invalid class name denied", async () => {
+  await createAccount("class_name_invalid", "TEACHER");
+  for (const class_name of ["가".repeat(31), 123]) {
+    assertError(await callFunction("requestTeacherEnrollment", {
+      invite_code: "AB12C3", class_name
+    }, "class_name_invalid"), "INVALID_ARGUMENT");
+  }
+  assert.equal(await teacherRequestExists(accounts.class_name_invalid.uid), false);
+});
