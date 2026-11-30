@@ -16,7 +16,6 @@ import com.google.firebase.firestore.CollectionReference;
 import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.QuerySnapshot;
-import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.functions.FirebaseFunctions;
 
 import java.util.ArrayList;
@@ -46,13 +45,18 @@ public class ChildRepository {
         this.functions = functions;
     }
 
+    // 사진 Repository도 동일한 FirebaseApp/Emulator 인스턴스를 사용한다.
+    FirebaseFunctions photoFunctions() {
+        return functions;
+    }
+
     // Firestore 아이 컬렉션
     private CollectionReference childrenCollection() {
         return db.collection(FirestorePaths.CHILDREN);
     }
 
     // ── 새 흐름: 아이 등록과 원 가입 신청을 분리 (회의 결정) ─────────
-    // 1. 아이 등록: 회원가입 때 1명(AuthRepository) 또는 가입 후 addChild() → 원 미가입(3)
+    // 1. 아이 등록: 회원가입 또는 가입 후 addChild()로 계정당 최대 1명 → 원 미가입(3)
     // 2. 원 가입 신청: 초대코드로 원·반 확인 → requestEnrollment(아이별) → 승인 대기(0)
     //    반 담당 교사 알림은 서버가 신청과 같은 트랜잭션에서 만든다.
     // 3. 교사가 승인(1)·거절(2). 거절된 아이는 다시 requestEnrollment 가능
@@ -96,7 +100,7 @@ public class ChildRepository {
         }
     }
 
-    // 보호자: 아이 등록 (원 미가입 상태). 서버 registerChild
+    // 보호자: 아이 등록 (계정당 최대 1명, 원 미가입 상태). 서버 registerChild
     // child: 이름·생년월일(yyyy-MM-dd)·성별(M/F, 선택), relation: 아이와의 관계
     // requestId: 같은 값으로 다시 부르면 새로 만들지 않고 이미 만든 아이 ID를 돌려준다
     public Task<String> addChild(Child child, String relation, String requestId) {
@@ -554,69 +558,10 @@ public class ChildRepository {
         });
     }
 
-    // 실제 존재하는 사진만 대표 사진으로 지정
-    public Task<Void> updateMainPhoto(
-            String childId,
-            String photoId) {
-
-        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
-
-        if (currentUser == null) {
-            return error("로그인이 필요합니다.");
-        }
-
-        if (isBlank(childId) || isBlank(photoId)) {
-            return error("아이 ID와 사진 ID가 필요합니다.");
-        }
-
-        String uid = currentUser.getUid();
-
-        DocumentReference childRef =
-                childrenCollection().document(childId);
-
-        DocumentReference photoRef =
-                childRef.collection(FirestorePaths.PHOTOS)
-                        .document(photoId);
-
-        return db.<Void>runTransaction(tx -> {
-
-            DocumentSnapshot childSnapshot =
-                    tx.get(childRef);
-
-            DocumentSnapshot photoSnapshot =
-                    tx.get(photoRef);
-
-            Child child =
-                    childSnapshot.toObject(Child.class);
-
-            if (child == null) {
-                throw new IllegalStateException(
-                        "아이 정보가 없습니다."
-                );
-            }
-
-            if (child.guardian_ids == null
-                    || !child.guardian_ids.contains(uid)) {
-
-                throw new IllegalStateException(
-                        "해당 아이의 보호자만 대표 사진을 지정할 수 있습니다."
-                );
-            }
-
-            if (!photoSnapshot.exists()) {
-                throw new IllegalStateException(
-                        "존재하지 않는 사진을 대표 사진으로 지정할 수 없습니다."
-                );
-            }
-
-            tx.update(
-                    childRef,
-                    "main_photo_id",
-                    photoId
-            );
-
-            return null;
-        });
+    // 대표 사진은 실제 이미지 저장 서버에서만 자동 지정한다.
+    @Deprecated
+    public Task<Void> updateMainPhoto(String childId, String photoId) {
+        return error("saveStoredChildPhoto를 사용해주세요.");
     }
 
     // 교사: 조회한 승인 시각을 함께 보내 오래된 화면의 내보내기 요청을 차단한다.

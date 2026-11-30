@@ -84,7 +84,6 @@ public class EditProfileTActivity extends AppCompatActivity {
     String originalPhone = "";
     String originalEmail = "";
     String originalName = "";
-    String originalProfileImage = "";
 
     String verificationId = "";
     String verifiedPhone = "";
@@ -275,10 +274,6 @@ public class EditProfileTActivity extends AppCompatActivity {
                     originalName = user.name == null
                             ? ""
                             : user.name;
-
-                    originalProfileImage = user.profile_img == null
-                            ? ""
-                            : user.profile_img;
 
                     etName.setText(originalName);
 
@@ -1907,10 +1902,6 @@ public class EditProfileTActivity extends AppCompatActivity {
             return;
         }
 
-        String profileImage = originalProfileImage == null
-                ? ""
-                : originalProfileImage;
-
         firebaseUser.reload()
                 .addOnSuccessListener(unused -> {
 
@@ -1952,7 +1943,6 @@ public class EditProfileTActivity extends AppCompatActivity {
                         Map<String, Object> fields = new HashMap<>();
 
                         fields.put("name", name);
-                        fields.put("profile_img", profileImage);
 
                         saveTask = userRepository.updateUserFields(
                                 firebaseUser.getUid(),
@@ -1979,7 +1969,6 @@ public class EditProfileTActivity extends AppCompatActivity {
 
                         saveTask = userRepository.updateMyInfo(
                                 name,
-                                profileImage,
                                 phone
                         );
                     }
