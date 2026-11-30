@@ -7,7 +7,7 @@
  * - 만료된 토큰은 device_tokens에서 지운다.
  * - data 메시지로 보내서, 앱이 켜져 있으면 앱 안 팝업이, 꺼져 있으면 시스템 알림이 뜬다.
  */
-const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { onDocumentCreated, onDocumentUpdated } = require("firebase-functions/v2/firestore");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { setGlobalOptions } = require("firebase-functions/v2");
@@ -15,7 +15,7 @@ const logger = require("firebase-functions/logger");
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore, FieldValue, Timestamp } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
-const { randomInt } = require("node:crypto");
+const { randomInt, createHash } = require("node:crypto");
 
 // 신규 초대코드는 영문 대문자와 숫자를 모두 포함한 6자리로 생성한다.
 function generateMixedInviteCode() {
@@ -31,6 +31,7 @@ function generateMixedInviteCode() {
 const {
   createNotificationInTx,
   teacherJoinRequestNotification,
+  enrollmentResultNotification,
 } = require("./enrollmentNotifications");
 
 initializeApp();
@@ -43,6 +44,30 @@ const DEAD_TOKEN_ERRORS = new Set([
   "messaging/registration-token-not-registered",
   "messaging/invalid-registration-token",
 ]);
+
+// 기존 교사 승인·거절 트랜잭션의 커밋 이후에만 결과를 알린다.
+// 같은 이벤트가 재전달되어도 읽음 상태를 덮어쓰거나 중복 문서를 만들지 않는다.
+exports.notifyTeacherEnrollmentResult = onDocumentUpdated(
+  { document: "kindergartens/{kgId}/teacher_requests/{uid}", retry: true },
+  async (event) => {
+    const before = event.data?.before.data();
+    const after = event.data?.after.data();
+    const { kgId, uid } = event.params;
+    if (!before || !after || before.status !== 0 ||
+        ![1, 2].includes(after.status) || before.user_id !== uid ||
+        after.user_id !== uid || !after.decided_at ||
+        !after.decided_by || after.decided_by === uid) return;
+
+    const id = "join_result_" + createHash("sha256")
+      .update(`${kgId}/${uid}/${event.id}`).digest("hex");
+    const ref = getFirestore().doc(`users/${uid}/notifications/${id}`);
+    try {
+      await ref.create(enrollmentResultNotification(after.status === 1));
+    } catch (error) {
+      if (error.code !== 6 && error.code !== "already-exists") throw error;
+    }
+  }
+);
 
 exports.sendPushOnNotification = onDocumentCreated(
   "users/{uid}/notifications/{notiId}",
@@ -533,6 +558,43 @@ exports.requestTeacherEnrollment = onCall(
     };
   }
 );
+
+// 신청 교사 본인이 승인 대기 중인 원 가입 신청을 취소한다.
+exports.cancelTeacherEnrollment = onCall(async (request) => {
+  const uid = requireAuthenticated(request);
+  const kgId = request.data?.kg_id;
+
+  if (isBlank(kgId) || kgId.includes("/") ||
+      kgId === "." || kgId === ".." || kgId.length > 150) {
+    throw new HttpsError("invalid-argument", "기관 ID가 올바르지 않습니다.");
+  }
+
+  const db = getFirestore();
+  const userRef = db.doc(`users/${uid}`);
+  const requestRef = db.doc(`kindergartens/${kgId}/teacher_requests/${uid}`);
+
+  await db.runTransaction(async (tx) => {
+    const user = (await tx.get(userRef)).data();
+    const enrollment = (await tx.get(requestRef)).data();
+
+    if (!user || user.role !== "TEACHER") {
+      throw new HttpsError("permission-denied", "교사 계정만 신청을 취소할 수 있습니다.");
+    }
+    if (!enrollment) {
+      throw new HttpsError("not-found", "가입 신청 정보가 없습니다.");
+    }
+    if (enrollment.user_id !== uid) {
+      throw new HttpsError("permission-denied", "본인의 가입 신청만 취소할 수 있습니다.");
+    }
+    if (!isBlank(user.kg_id) || enrollment.status !== TEACHER_PENDING) {
+      throw new HttpsError("failed-precondition", "승인 대기 중인 미소속 교사의 신청만 취소할 수 있습니다.");
+    }
+
+    tx.delete(requestRef);
+  });
+
+  return { kg_id: kgId, canceled: true };
+});
 
 // 사용 가능한 초대코드 후보 생성
 exports.generateKindergartenInviteCode = onCall(
