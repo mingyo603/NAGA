@@ -2,6 +2,9 @@ package com.example.naga;
 
 import static org.junit.Assert.*;
 
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
@@ -82,7 +85,7 @@ public class ChildPhotoRepositoryInstrumentedTest {
         FirebaseFunctions functions = FirebaseFunctions.getInstance(app, "asia-northeast3");
         functions.useEmulator(HOST, 5001);
         childRepository = new ChildRepository(auth, db, functions);
-        repository = new ChildPhotoRepository(auth, db, childRepository);
+        repository = new ChildPhotoRepository(auth, db, childRepository, functions);
         FirebaseUser user = await(auth.createUserWithEmailAndPassword(email, PASSWORD)).getUser();
         assertNotNull(user);
         uid = user.getUid();
@@ -115,48 +118,47 @@ public class ChildPhotoRepositoryInstrumentedTest {
         DocumentReference childRef = db.collection(FirestorePaths.CHILDREN).document(childId);
         CollectionReference photosRef = childRef.collection(FirestorePaths.PHOTOS);
 
-        String firstImageRef = "test/photos/" + testId + "/photo1.jpg";
-        String firstId = await(repository.addChildPhoto(childId, firstImageRef));
-        fixturePaths.add(photosRef.document(firstId).getPath());
+        byte[] image = android.util.Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwSpkGAAH4AS3k7SvZAAAAAElFTkSuQmCC", android.util.Base64.DEFAULT);
+        await(repository.saveStoredChildPhoto(childId, image));
+        String firstId = read(childRef).getString("main_photo_id");
         assertNotNull(firstId);
-        assertFalse(firstId.isEmpty());
-
-        DocumentReference firstRef = photosRef.document(firstId);
-        assertTrue(read(firstRef).exists());
-        assertEquals(firstImageRef, read(firstRef).getString("image_ref"));
-        assertNotNull(read(firstRef).getTimestamp("registered_at"));
-        // 한 장이므로 등록 즉시 대표 사진이 되어야 한다.
-        assertEquals(firstId, read(childRef).getString("main_photo_id"));
-
-        List<ChildPhoto> photos = await(repository.getChildPhotos(childId));
-        assertEquals(1, photos.size());
-        assertEquals(firstId, photos.get(0).photo_id);
-
-        // 두 번째 사진 등록은 거부하며 기존 대표 사진을 변경하지 않는다.
-        assertTaskFails(repository.addChildPhoto(
-                childId, "test/photos/" + testId + "/photo2.jpg"));
+        fixturePaths.add(photosRef.document(firstId).getPath());
         assertEquals(1, await(repository.getChildPhotos(childId)).size());
-        assertEquals(firstId, read(childRef).getString("main_photo_id"));
-
-        // 대표 사진 삭제 시 사진 문서와 참조가 모두 정리된다.
-        await(repository.deleteChildPhoto(childId, firstId));
-        assertFalse(read(firstRef).exists());
+        assertSamePixels(image, await(repository.readParentProfilePhoto(uid)));
+        assertTaskFails(repository.addChildPhoto(childId, "test/other.jpg"));
+        await(repository.saveStoredChildPhoto(childId, image));
+        assertEquals(1, await(repository.getChildPhotos(childId)).size());
+        await(repository.setStoredChildPhotoAsProfile(childId, false));
+        assertNull(await(repository.readParentProfilePhoto(uid)));
+        assertSamePixels(image, await(repository.readStoredChildPhoto(childId)));
+        await(repository.setStoredChildPhotoAsProfile(childId, true));
+        assertSamePixels(image, await(repository.readParentProfilePhoto(uid)));
+        await(repository.deleteStoredChildPhoto(childId));
         assertNull(read(childRef).getString("main_photo_id"));
         assertTrue(await(repository.getChildPhotos(childId)).isEmpty());
+        assertNull(await(repository.readParentProfilePhoto(uid)));
+        assertTaskFails(repository.saveStoredChildPhoto("missing_child_" + testId, image));
 
-        // 삭제 후에는 새 사진 1장을 다시 등록할 수 있다.
-        String replacementRef = "test/photos/" + testId + "/replacement.jpg";
-        String replacementId = await(repository.addChildPhoto(childId, replacementRef));
-        fixturePaths.add(photosRef.document(replacementId).getPath());
-        assertEquals(replacementId, read(childRef).getString("main_photo_id"));
-        assertEquals(1, await(repository.getChildPhotos(childId)).size());
-        assertEquals(replacementRef,
-                read(photosRef.document(replacementId)).getString("image_ref"));
+    }
 
-        // 존재하지 않는 아이에게 사진을 등록할 수 없다.
-        assertTaskFails(repository.addChildPhoto(
-                "missing_child_" + testId, "test/missing.jpg"));
-
+    private static void assertSamePixels(byte[] expected, byte[] actual) {
+        assertNotNull(actual);
+        Bitmap a = BitmapFactory.decodeByteArray(expected, 0, expected.length);
+        Bitmap b = BitmapFactory.decodeByteArray(actual, 0, actual.length);
+        assertNotNull(a);
+        assertNotNull(b);
+        try {
+            assertEquals(a.getWidth(), b.getWidth());
+            assertEquals(a.getHeight(), b.getHeight());
+            for (int y = 0; y < a.getHeight(); y++) {
+                for (int x = 0; x < a.getWidth(); x++) {
+                    assertEquals(a.getPixel(x, y), b.getPixel(x, y));
+                }
+            }
+        } finally {
+            a.recycle();
+            b.recycle();
+        }
     }
 
     private static <T> T await(Task<T> task) throws Exception {
