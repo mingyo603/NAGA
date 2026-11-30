@@ -49,6 +49,12 @@ android {
             "FUNCTIONS_EMULATOR_HOST",
             "\"${localProps.getProperty("FUNCTIONS_EMULATOR_HOST", "")}\""
         )
+
+        buildConfigField(
+            "String",
+            "KAKAO_NATIVE_APP_KEY",
+            "\"${localProps.getProperty("KAKAO_NATIVE_APP_KEY", "")}\""
+        )
     }
 
     buildTypes {
@@ -72,6 +78,7 @@ dependencies {
     implementation(libs.appcompat)
     implementation(libs.constraintlayout)
     implementation(libs.material)
+    implementation("com.kakao.maps.open:android:2.15.2")
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.espresso.core)
