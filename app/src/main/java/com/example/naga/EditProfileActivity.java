@@ -2,6 +2,16 @@ package com.example.naga;
 
 import android.content.res.ColorStateList;
 import android.os.Bundle;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.net.Uri;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import com.example.naga.data.child.ChildPhotoRepository;
+import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import android.os.CountDownTimer;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -49,6 +59,15 @@ public class EditProfileActivity extends AppCompatActivity {
     private final FirebaseAuth auth = FirebaseAuth.getInstance();
     private final UserRepository repository = new UserRepository();
     private final ChildRepository childRepository = new ChildRepository();
+
+    private final ChildPhotoRepository photoRepository = new ChildPhotoRepository();
+    private final ExecutorService photoExecutor = Executors.newSingleThreadExecutor();
+    private ActivityResultLauncher<String> childPhotoPicker;
+    private ImageView childPhotoView;
+    private View childPhotoChange, childPhotoDelete;
+    private TextView childPhotoStatus;
+    private boolean photoBusy;
+    private int photoVersion;
 
     private String childId = "";
     private boolean childEditable = false;
@@ -137,6 +156,25 @@ public class EditProfileActivity extends AppCompatActivity {
         phone = findViewById(R.id.et_phone);
         code = findViewById(R.id.et_code);
         childName = findViewById(R.id.et_child_name);
+        childPhotoView = findViewById(R.id.iv_edit_child_photo);
+        childPhotoChange = findViewById(R.id.btn_edit_child_photo);
+        childPhotoDelete = findViewById(R.id.btn_delete_child_photo);
+        childPhotoStatus = findViewById(R.id.tv_edit_child_photo_status);
+        childPhotoView.setClipToOutline(true);
+        childPhotoPicker = registerForActivityResult(
+                new ActivityResultContracts.GetContent(), this::onChildPhotoPicked);
+        childPhotoChange.setOnClickListener(v -> {
+            if (canManagePhoto()) childPhotoPicker.launch("image/*");
+        });
+        childPhotoDelete.setOnClickListener(v -> {
+            if (!canManagePhoto()) return;
+            new AlertDialog.Builder(this)
+                    .setTitle("아이 사진 삭제")
+                    .setMessage("아이 사진과 연동된 프로필 사진이 삭제됩니다. 계속할까요?")
+                    .setNegativeButton("취소", null)
+                    .setPositiveButton("삭제", (dialog, which) -> deleteChildPhoto())
+                    .show();
+        });
 
         currentPassword =
                 findViewById(R.id.et_current_password);
@@ -217,7 +255,7 @@ public class EditProfileActivity extends AppCompatActivity {
 
         back.setOnClickListener(v -> {
 
-            if (!saving && !checkingPassword) {
+            if (!saving && !checkingPassword && !photoBusy) {
                 finish();
             }
         });
@@ -229,7 +267,7 @@ public class EditProfileActivity extends AppCompatActivity {
                     @Override
                     public void handleOnBackPressed() {
 
-                        if (!saving && !checkingPassword) {
+                        if (!saving && !checkingPassword && !photoBusy) {
                             finish();
                         }
                     }
@@ -498,6 +536,7 @@ public class EditProfileActivity extends AppCompatActivity {
         return loaded
                 && !loading
                 && !saving
+                && !photoBusy
                 && !checkingPassword
                 && nameValid()
                 && childNameValid()
@@ -518,6 +557,7 @@ public class EditProfileActivity extends AppCompatActivity {
                 loaded
                         && !loading
                         && !saving
+                        && !photoBusy
                         && !checkingPassword;
 
         for (EditText e : new EditText[]{
@@ -528,6 +568,10 @@ public class EditProfileActivity extends AppCompatActivity {
         }
 
         childName.setEnabled(enabled && childEditable);
+        if (childPhotoChange != null) {
+            childPhotoChange.setEnabled(canManagePhoto());
+            childPhotoDelete.setEnabled(canManagePhoto());
+        }
 
         // 현재 비밀번호 인증 전에는 새 비밀번호 입력 금지
         currentPassword.setEnabled(
@@ -557,7 +601,7 @@ public class EditProfileActivity extends AppCompatActivity {
         );
 
         back.setEnabled(
-                !saving && !checkingPassword
+                !saving && !checkingPassword && !photoBusy
         );
 
         // 현재 비밀번호 확인 버튼
@@ -863,6 +907,10 @@ public class EditProfileActivity extends AppCompatActivity {
         childEditable = false;
         childId = "";
         originalChildName = "";
+        photoVersion++;
+        photoBusy = false;
+        childPhotoView.setImageResource(R.drawable.ic_profile);
+        childPhotoStatus.setText("아이 사진 확인 중");
 
         childName.setText("");
         message(childNameError, "", RED);
@@ -987,6 +1035,7 @@ public class EditProfileActivity extends AppCompatActivity {
                                 .getId();
 
                         originalChildName = value(child.name);
+                        loadChildPhoto();
 
                         childName.setText(originalChildName);
 
@@ -1027,10 +1076,98 @@ public class EditProfileActivity extends AppCompatActivity {
                 });
     }
 
+    private boolean photoSessionActive(int version, String id) {
+        return active() && version == photoVersion && id.equals(childId)
+                && uid != null && uid.equals(auth.getUid());
+    }
+
+    private boolean canManagePhoto() {
+        return active() && loaded && !loading && !saving && !checkingPassword
+                && !photoBusy && !childId.isEmpty() && uid != null && uid.equals(auth.getUid());
+    }
+
+    private void loadChildPhoto() {
+        final String id = childId;
+        final int version = ++photoVersion;
+        photoBusy = true;
+        childPhotoStatus.setText("사진 확인 중");
+        refresh();
+        photoRepository.readStoredChildPhoto(id).addOnCompleteListener(task -> {
+            if (!photoSessionActive(version, id)) return;
+            photoBusy = false;
+            byte[] bytes = task.isSuccessful() ? task.getResult() : null;
+            Bitmap bitmap = bytes == null ? null : BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            if (bitmap != null) childPhotoView.setImageBitmap(bitmap);
+            else childPhotoView.setImageResource(R.drawable.ic_profile);
+            childPhotoStatus.setText(!task.isSuccessful() || (bytes != null && bitmap == null)
+                    ? "사진 조회 실패" : bitmap == null ? "등록된 사진 없음" : "등록된 아이 사진");
+            refresh();
+        });
+    }
+
+    private void onChildPhotoPicked(Uri uri) {
+        if (uri == null || !canManagePhoto()) return;
+        final String id = childId;
+        final int version = ++photoVersion;
+        photoBusy = true;
+        childPhotoStatus.setText("사진 저장 중");
+        refresh();
+        Tasks.call(photoExecutor, () -> {
+            try (InputStream input = getContentResolver().openInputStream(uri);
+                 ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                if (input == null) throw new java.io.IOException("사진을 열 수 없습니다.");
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (output.size() + count > 2 * 1024 * 1024)
+                        throw new java.io.IOException("2MB 이하 사진을 선택해주세요.");
+                    output.write(buffer, 0, count);
+                }
+                byte[] bytes = output.toByteArray();
+                boolean jpeg = bytes.length >= 3 && (bytes[0] & 255) == 255
+                        && (bytes[1] & 255) == 216 && (bytes[2] & 255) == 255;
+                boolean png = bytes.length >= 8 && (bytes[0] & 255) == 137
+                        && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71
+                        && bytes[4] == 13 && bytes[5] == 10 && bytes[6] == 26 && bytes[7] == 10;
+                if (!jpeg && !png) throw new java.io.IOException("JPEG 또는 PNG 사진을 선택해주세요.");
+                return bytes;
+            }
+        }).addOnCompleteListener(task -> {
+            if (!photoSessionActive(version, id)) return;
+            if (!task.isSuccessful()) {
+                photoBusy = false;
+                childPhotoStatus.setText("사진 선택 실패");
+                toast(task.getException() == null ? "사진을 선택할 수 없습니다." : task.getException().getMessage());
+                refresh();
+                return;
+            }
+            photoRepository.saveStoredChildPhoto(id, task.getResult(), true)
+                    .addOnCompleteListener(result -> finishPhotoMutation(version, id, result, "사진을 저장했습니다."));
+        });
+    }
+
+    private void deleteChildPhoto() {
+        if (!canManagePhoto()) return;
+        final String id = childId;
+        final int version = ++photoVersion;
+        photoBusy = true;
+        childPhotoStatus.setText("사진 삭제 중");
+        refresh();
+        photoRepository.deleteStoredChildPhoto(id)
+                .addOnCompleteListener(task -> finishPhotoMutation(version, id, task, "사진을 삭제했습니다."));
+    }
+
+    private void finishPhotoMutation(int version, String id, Task<Void> task, String success) {
+        if (!photoSessionActive(version, id)) return;
+        toast(task.isSuccessful() ? success : "사진 처리에 실패했습니다. 다시 시도해주세요.");
+        loadChildPhoto();
+    }
+
     private void ready() {
 
         loading = false;
         loaded = true;
+        if (childId.isEmpty()) childPhotoStatus.setText("등록된 아이 정보 없음");
 
         refresh();
     }
@@ -1653,6 +1790,7 @@ public class EditProfileActivity extends AppCompatActivity {
             timer.cancel();
         }
 
+        photoExecutor.shutdown();
         super.onDestroy();
     }
 }
