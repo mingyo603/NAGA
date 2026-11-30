@@ -1140,3 +1140,66 @@ test("Client cannot write child registration slot", async () => {
   await assertFails(createAs("parent_a", "child_registration_slots/parent_a", {child_id: "other"}));
   await assertFails(readAs("parent_a", "child_registration_slots/parent_a"));
 });
+
+// 반 대리 생성: 같은 원 교사를 담임으로 지정할 수 있다.
+test("Same kindergarten teacher can create class for another teacher", async () => {
+  await assertSucceeds(
+    createAs("teacher_a", "kindergartens/kg_a/classes/class_proxy_ok", {
+      name: "Proxy Class",
+      teacher_id: "teacher_same_kg"
+    })
+  );
+});
+
+test("Class creation with other kindergarten teacher denied", async () => {
+  await assertFails(
+    createAs("teacher_a", "kindergartens/kg_a/classes/class_proxy_other_kg", {
+      name: "Proxy Class",
+      teacher_id: "teacher_b"
+    })
+  );
+});
+
+test("Class creation with unaffiliated teacher denied", async () => {
+  await assertFails(
+    createAs("teacher_a", "kindergartens/kg_a/classes/class_proxy_pending", {
+      name: "Proxy Class",
+      teacher_id: "teacher_pending"
+    })
+  );
+});
+
+test("Class creation with parent as teacher denied", async () => {
+  await assertFails(
+    createAs("teacher_a", "kindergartens/kg_a/classes/class_proxy_parent", {
+      name: "Proxy Class",
+      teacher_id: "parent_a"
+    })
+  );
+});
+
+test("Class creation with nonexistent teacher denied", async () => {
+  await assertFails(
+    createAs("teacher_a", "kindergartens/kg_a/classes/class_proxy_missing", {
+      name: "Proxy Class",
+      teacher_id: "missing_teacher"
+    })
+  );
+});
+
+test("Other kindergarten teacher cannot create class for this kindergarten", async () => {
+  await assertFails(
+    createAs("teacher_b", "kindergartens/kg_a/classes/class_proxy_outsider", {
+      name: "Proxy Class",
+      teacher_id: "teacher_a"
+    })
+  );
+});
+
+test("Proxy-created class cannot be reassigned afterwards", async () => {
+  await assertFails(
+    updateAs("teacher_a", "kindergartens/kg_a/classes/class_proxy_ok", {
+      teacher_id: "teacher_a"
+    })
+  );
+});
