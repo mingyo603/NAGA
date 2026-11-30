@@ -1376,8 +1376,8 @@ public class JoinRequestActivity extends AppCompatActivity {
 
             card.addView(buttonRow, buttonRowParams);
 
-        } else if (!item.isTeacherRequest()
-                && "APPROVED".equals(item.status)) {
+        } else if ("APPROVED".equals(item.status)
+                || item.isTeacherRequest()) {
 
             TextView removeButton = makeText(
                     "원에서 내보내기",
@@ -1404,7 +1404,22 @@ public class JoinRequestActivity extends AppCompatActivity {
             removeParams.topMargin = dp(10);
 
             removeButton.setOnClickListener(v -> {
-                showRemoveChildDialog(item);
+
+                if (item.isTeacherRequest()) {
+
+                    showMessageDialog(
+                            "선생님 내보내기",
+                            item.name + " 선생님을 원에서 내보내시겠어요?",
+                            "내보내기",
+                            "취소",
+                            true,
+                            null
+                    );
+
+                } else {
+
+                    showRemoveChildDialog(item);
+                }
             });
 
             card.addView(removeButton, removeParams);
