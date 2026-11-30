@@ -862,3 +862,104 @@ exports.decideChildEnrollment = onCall(
     };
   }
 );
+
+// 담당 교사의 원생 소속 해제. 아이와 보호자 관계 및 과거 하원 기록은 보존한다.
+exports.removeChildEnrollment = onCall(async (request) => {
+  const uid = requireAuth(request);
+  const data = request.data || {};
+  const childId = data.child_id;
+  const seconds = data.expected_decided_seconds;
+  const nanos = data.expected_decided_nanos;
+
+  if (!validId(childId) || !Number.isSafeInteger(seconds) ||
+      seconds < 0 || seconds > 253402300799 ||
+      !Number.isInteger(nanos) || nanos < 0 || nanos >= 1000000000) {
+    throw new HttpsError("invalid-argument", "아이 ID와 승인 시각을 확인해주세요.");
+  }
+
+  const db = getFirestore();
+  const childRef = db.doc(`children/${childId}`);
+  await db.runTransaction(async (tx) => {
+    const teacher = (await tx.get(db.doc(`users/${uid}`))).data();
+    const child = (await tx.get(childRef)).data();
+    if (!teacher || teacher.role !== "TEACHER" || !validId(teacher.kg_id)) {
+      throw new HttpsError("permission-denied", "소속 교사만 처리할 수 있습니다.");
+    }
+    if (!child || child.kg_id !== teacher.kg_id || !validId(child.class_id)) {
+      throw new HttpsError("permission-denied", "해당 원의 원생만 처리할 수 있습니다.");
+    }
+    const classSnapshot = await tx.get(db.doc(
+      `kindergartens/${child.kg_id}/classes/${child.class_id}`
+    ));
+    if (!classSnapshot.exists || classSnapshot.get("teacher_id") !== uid) {
+      throw new HttpsError("permission-denied", "담당 반 교사만 내보낼 수 있습니다.");
+    }
+    if (child.status !== APPROVED || !(child.decided_at instanceof Timestamp) ||
+        child.decided_at.seconds !== seconds || child.decided_at.nanoseconds !== nanos) {
+      throw new HttpsError("failed-precondition", "가입 상태가 변경되었습니다. 목록을 새로고침해주세요.");
+    }
+
+    // 현재 승인 로직과 동일하게 주 보호자 1명인 데이터만 처리한다.
+    if (!Array.isArray(child.guardian_ids) || child.guardian_ids.length !== 1 ||
+        !validId(child.guardian_ids[0]) ||
+        child.guardians?.[child.guardian_ids[0]]?.is_primary !== true) {
+      throw new HttpsError("failed-precondition", "보호자 정보를 확인해주세요.");
+    }
+    const guardianUid = child.guardian_ids[0];
+    const guardianRef = db.doc(`users/${guardianUid}`);
+    const guardian = (await tx.get(guardianRef)).data();
+    if (!guardian || guardian.role !== "PARENT" || guardian.kg_id !== child.kg_id) {
+      throw new HttpsError("failed-precondition", "보호자 소속 정보를 확인해주세요.");
+    }
+
+    // B 파트 정책: 오늘(KST) 이후 미완료 대리 하원만 소속 해제를 제한한다.
+    const today = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const isCurrentPickup = pickup => typeof pickup.pickup_date === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(pickup.pickup_date) && pickup.pickup_date >= today;
+    const isActiveRequest = pickup => [10, 20].includes(pickup.request_status) &&
+      ![40, 90].includes(pickup.status) && isCurrentPickup(pickup);
+    const pickups = await tx.get(db.collection("daily_pickups").where("child_id", "==", childId));
+    if (pickups.docs.some(doc => isActiveRequest(doc.data()))) {
+      throw new HttpsError("failed-precondition", "미완료 하원 일정이 있어 내보낼 수 없습니다.");
+    }
+    const siblings = await tx.get(db.collection("children").where("guardian_ids", "array-contains", guardianUid));
+    const hasOtherApproved = siblings.docs.some(doc => doc.id !== childId &&
+      doc.get("kg_id") === child.kg_id && doc.get("status") === APPROVED);
+
+    if (!hasOtherApproved) {
+      // 마지막 소속 원생이면 보호자의 미완료 대리 하원 및 수락 가능 요청도 확인한다.
+      const assigned = await tx.get(db.collection("daily_pickups").where("guardian_id", "==", guardianUid));
+      if (assigned.docs.some(doc => isActiveRequest(doc.data()))) {
+        throw new HttpsError("failed-precondition", "보호자의 미완료 하원 일정이 있습니다.");
+      }
+      const targets = await tx.get(db.collectionGroup("targets").where("user_id", "==", guardianUid));
+      for (const target of targets.docs) {
+        if (target.get("response") !== 0) continue;
+        const pickupRef = target.ref.parent.parent;
+        if (!pickupRef || pickupRef.parent.id !== "daily_pickups") continue;
+        const pickup = (await tx.get(pickupRef)).data();
+        if (pickup && pickup.request_status === 10 && isActiveRequest(pickup)) {
+          throw new HttpsError("failed-precondition", "보호자에게 응답 대기 중인 하원 요청이 있습니다.");
+        }
+      }
+    }
+
+    // 요청 없는 오늘 이후 기본 문서는 새 소속에서 다시 생성할 수 있도록 정리한다.
+    for (const pickup of pickups.docs) {
+      const record = pickup.data();
+      if (isCurrentPickup(record) && record.request_status == null && record.status === 10) {
+        tx.delete(pickup.ref);
+      }
+    }
+
+    tx.update(childRef, {
+      kg_id: null,
+      class_id: null,
+      status: NOT_ENROLLED,
+      decided_at: null,
+      decided_by: null
+    });
+    if (!hasOtherApproved) tx.update(guardianRef, { kg_id: null });
+  });
+  return { child_id: childId, status: NOT_ENROLLED };
+});
