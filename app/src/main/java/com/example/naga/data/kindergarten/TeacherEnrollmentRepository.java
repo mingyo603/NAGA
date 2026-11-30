@@ -51,8 +51,8 @@ public class TeacherEnrollmentRepository {
     public static final int APPROVED = 1;
     public static final int REJECTED = 2;
 
-    /** 반 이름 최대 길이 (서버 requestTeacherEnrollment와 같음) */
-    public static final int MAX_CLASS_NAME_LENGTH = 30;
+    /** 반 이름 최대 길이 */
+    public static final int MAX_CLASS_NAME_LENGTH = KindergartenRepository.MAX_CLASS_NAME_LENGTH;
 
     // 교사 가입 결과 알림 문구 (firestore.rules의 validTeacherResultNoti와 정확히 같아야 함)
     static final String RESULT_TITLE_APPROVED = "원 가입 승인";
@@ -63,6 +63,7 @@ public class TeacherEnrollmentRepository {
     private final FirebaseAuth auth;
     private final FirebaseFirestore db;
     private final FirebaseFunctions functions;
+
 
     public TeacherEnrollmentRepository() {
         this(FirebaseAuth.getInstance(), FirebaseFirestore.getInstance(), FirebaseFunctions.getInstance("asia-northeast3"));
@@ -328,12 +329,10 @@ public class TeacherEnrollmentRepository {
             }
 
             return classesRef(kgId)
-                    .whereEqualTo("name", className)
-                    .limit(1)
                     .get()
                     .onSuccessTask(existing -> {
 
-                        if (!existing.isEmpty()) {
+                        if (KindergartenRepository.containsClassName(existing, className)) {
                             return TeacherEnrollmentRepository.<Void>error(
                                     "같은 이름의 반이 이미 있어 승인할 수 없습니다. "
                                             + "거절 후 다른 반 이름으로 다시 신청하도록 안내해주세요.");
@@ -498,14 +497,9 @@ public class TeacherEnrollmentRepository {
         return decideTeacherRequest(kgId, teacherUid, false);
     }
 
-    // 반 이름: 공백 제거, 비어 있으면 null
+    // 반 이름: KindergartenRepository와 같은 규칙
     private static String normalizeClassName(String value) {
-        if (value == null) {
-            return null;
-        }
-
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
+        return KindergartenRepository.normalizeClassName(value);
     }
 
     private static boolean isBlank(String value) {

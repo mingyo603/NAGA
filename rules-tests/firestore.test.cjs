@@ -1,6 +1,7 @@
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
 
 const {
   initializeTestEnvironment,
@@ -1261,3 +1262,34 @@ test("Class for rejected applicant denied", async () => {
   await seedClassApplicant("teacher_class_rejected");
   await assertFails(decideWithClassBatch("teacher_a", "teacher_class_rejected", "class_applicant_rejected", false));
 });
+
+// 롤백: 같은 이름 반이 이미 있으면 (반 쓰기가 덮어쓰기라 거부) 승인·소속·알림 모두 취소
+test("Approval rolls back entirely when the applicant's class already exists", async () => {
+  await seedClassApplicant("teacher_class_taken");
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "kindergartens/kg_a/classes/class_applicant_taken"), {
+      name: "Applicant Class", teacher_id: "teacher_a"
+    });
+  });
+
+  await assertFails(decideWithClassBatch("teacher_a", "teacher_class_taken", "class_applicant_taken", true));
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    assert.equal((await getDoc(doc(db, "kindergartens/kg_a/teacher_requests/teacher_class_taken"))).data().status, 0);
+    assert.equal((await getDoc(doc(db, "users/teacher_class_taken"))).data().kg_id, "");
+    assert.equal((await getDoc(doc(db,
+      `users/teacher_class_taken/notifications/join_result_kg_a_${APPLICANT_REQUESTED_MS}`))).exists(), false);
+  });
+});
+
+for (const [label, data] of [
+  ["31 char name", { name: "가".repeat(31), teacher_id: "teacher_a" }],
+  ["untrimmed name", { name: " Spaced ", teacher_id: "teacher_a" }],
+  ["extra field", { name: "Extra Field", teacher_id: "teacher_a", admin: true }]
+]) {
+  test(`Class creation with ${label} denied`, async () => {
+    await assertFails(createAs("teacher_a",
+      `kindergartens/kg_a/classes/class_bad_${label.replace(/\W/g, "_")}`, data));
+  });
+}
