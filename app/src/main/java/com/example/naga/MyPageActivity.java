@@ -6,6 +6,10 @@ import android.os.Bundle;
 import android.text.InputFilter;
 import android.widget.EditText;
 import android.widget.TextView;
+import android.widget.ImageView;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import com.example.naga.data.child.ChildPhotoRepository;
 import android.widget.Toast;
 import android.widget.LinearLayout;
 import android.view.View;
@@ -252,6 +256,11 @@ public class MyPageActivity extends AppCompatActivity {
 
         TextView nameView = findViewById(R.id.my_profile_name);
         TextView avatarView = findViewById(R.id.my_profile_avatar);
+        ImageView photoView = findViewById(R.id.my_profile_photo);
+        photoView.setClipToOutline(true);
+        photoView.setImageDrawable(null);
+        photoView.setVisibility(View.GONE);
+        avatarView.setVisibility(View.VISIBLE);
         TextView emailView = findViewById(R.id.my_profile_email);
         TextView detailView = findViewById(R.id.my_profile_detail);
 
@@ -319,6 +328,15 @@ public class MyPageActivity extends AppCompatActivity {
                     }
 
                     editButton.setEnabled(true);
+                    new ChildPhotoRepository().readParentProfilePhoto(uid)
+                            .addOnSuccessListener(bytes -> {
+                                if (!profileLoadActive(version, uid) || bytes == null) return;
+                                Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                                if (bitmap == null) return;
+                                photoView.setImageBitmap(bitmap);
+                                photoView.setVisibility(View.VISIBLE);
+                                avatarView.setVisibility(View.INVISIBLE);
+                            });
 
                     // 이번 달 도움 횟수 조회
                     loadMonthlyHelpCount(
