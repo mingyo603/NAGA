@@ -72,20 +72,32 @@ function teacherJoinRequestNotification(teacherName, applicantUid) {
   );
 }
 
-/** 가입 결과는 신청 알림과 구분한다. 교사 결과에는 가입 요청 화면 링크를 넣지 않는다. */
-function enrollmentResultNotification(approved, childId = null) {
-  return notificationData(
-    "JOIN_RESULT",
-    approved ? "원 가입 승인" : "원 가입 거절",
-    approved ? "원 가입 신청이 승인되었습니다." : "원 가입 신청이 거절되었습니다.",
-    childId ? "CHILD" : null,
-    childId
-  );
+/** 보호자에게: 원생 가입 결과 (승인·거절, 누르면 아이 문서로 이동) */
+function childJoinResultNotification(childName, childId, approved) {
+  const name = typeof childName === "string" && childName.trim()
+    ? childName.trim()
+    : "아이";
+
+  return approved
+    ? notificationData(
+      "JOIN_RESULT",
+      "원 가입 승인",
+      `${name}의 원 가입이 승인됐어요`,
+      "CHILD",
+      childId
+    )
+    : notificationData(
+      "JOIN_RESULT",
+      "원 가입 거절",
+      `${name}의 원 가입 신청이 거절됐어요. 다시 신청할 수 있어요`,
+      "CHILD",
+      childId
+    );
 }
 
 module.exports = {
-  enrollmentResultNotification,
   createNotificationInTx,
   childJoinRequestNotification,
   teacherJoinRequestNotification,
+  childJoinResultNotification,
 };
