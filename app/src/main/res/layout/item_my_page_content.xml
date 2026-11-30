@@ -9,7 +9,8 @@
     <!-- 사용자 프로필 -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="82dp"
+        android:layout_height="wrap_content"
+        android:minHeight="82dp"
         android:padding="12dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
@@ -21,7 +22,7 @@
             android:layout_height="44dp"
             android:gravity="center"
             android:background="@drawable/bg_mypage_avatar"
-            android:text="민"
+            android:text="?"
             android:textStyle="bold"
             android:textSize="16sp"
             android:textColor="#93674F" />
@@ -37,7 +38,7 @@
                 android:id="@+id/my_profile_name"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="김민지"
+                android:text="불러오는 중..."
                 android:textSize="14sp"
                 android:textStyle="bold"
                 android:textColor="#252525" />
@@ -47,17 +48,19 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
-                android:text="서연 엄마 · 하늘유치원 햇살반"
+                android:text="전화번호 확인 중"
                 android:textSize="10sp"
                 android:textColor="#888888" />
 
             <TextView
+                android:id="@+id/my_profile_email"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
-                android:text="● 하원 도우미 인증"
-                android:textColor="#E85B65"
-                android:textSize="10sp" />
+                android:text="이메일 확인 중"
+                android:textColor="#888888"
+                android:textSize="10sp"
+                android:breakStrategy="simple" />
 
         </LinearLayout>
 
@@ -116,7 +119,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
-                android:text="도움 6회 · 받은 3회"
+                android:text="이번 달 도움 횟수 확인 중"
                 android:textColor="#999999"
                 android:textSize="10sp" />
 
@@ -137,48 +140,40 @@
     <!-- 자녀 정보 카드 : 클릭 동작 없음 -->
     <LinearLayout
         android:id="@+id/my_child_card"
-        android:layout_width="wrap_content"
-        android:layout_height="62dp"
-        android:paddingHorizontal="12dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="62dp"
+        android:padding="12dp"
+        android:orientation="vertical"
         android:background="@drawable/bg_mypage_card">
 
         <TextView
-            android:id="@+id/my_child_avatar"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:background="@drawable/bg_mypage_avatar"
-            android:gravity="center"
-            android:text="서"
-            android:textSize="14sp"
-            android:textColor="#93674F" />
-
-        <LinearLayout
+            android:id="@+id/my_child_name"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:orientation="vertical">
+            android:text="아이 정보 확인 중"
+            android:textStyle="bold"
+            android:textSize="12sp"
+            android:textColor="#252525" />
 
-            <TextView
-                android:id="@+id/my_child_name"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="김서연"
-                android:textStyle="bold"
-                android:textSize="12sp"
-                android:textColor="#252525" />
+        <TextView
+            android:id="@+id/my_child_detail"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text=""
+            android:textSize="10sp"
+            android:textColor="#999999" />
 
-            <TextView
-                android:id="@+id/my_child_detail"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:text="만 5세 · 햇살반"
-                android:textSize="10sp"
-                android:textColor="#999999" />
+        <TextView
+            android:id="@+id/my_child_birth"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text=""
+            android:textSize="10sp"
+            android:textColor="#999999" />
 
-        </LinearLayout>
     </LinearLayout>
 
     <!-- 알림 -->
@@ -340,8 +335,13 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:checked="true"
+                android:enabled="false"
+                android:clickable="false"
+                android:focusable="false"
+                android:saveEnabled="false"
+                android:contentDescription="실시간 위치 공유 필수, 변경 불가"
                 app:thumbTint="#FFFFFF"
-                app:trackTint="@color/mypage_switch_track" />
+                app:trackTint="#DDC58F" />
 
         </LinearLayout>
 
