@@ -30,6 +30,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
+import android.widget.ImageView;
 
 public class ChatListActivity extends AppCompatActivity {
 
@@ -211,7 +212,8 @@ public class ChatListActivity extends AppCompatActivity {
             ChatRoom room = rooms.get(position);
             String name = names.get(room.otherUid(uid));
             if (name == null) name = "보호자";
-            holder.avatar.setText(name.substring(0, name.offsetByCodePoints(0, 1)));
+            ProfileAvatar.bind(holder.avatarPhoto, holder.avatar,
+                    room.otherUid(uid), ProfileAvatar.initialOf(name));
             holder.name.setText(name);
             holder.preview.setText(room.last_msg == null ? "" : room.last_msg);
             holder.time.setText(formatTime(room));
@@ -256,6 +258,8 @@ public class ChatListActivity extends AppCompatActivity {
             View card;
             View divider;
 
+            ImageView avatarPhoto;
+
             TextView avatar;
             TextView name;
             TextView preview;
@@ -276,6 +280,10 @@ public class ChatListActivity extends AppCompatActivity {
 
                 avatar = itemView.findViewById(
                         R.id.chat_item_avatar
+                );
+
+                avatarPhoto = itemView.findViewById(
+                        R.id.chat_item_avatar_photo
                 );
 
                 name = itemView.findViewById(
