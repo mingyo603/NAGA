@@ -20,11 +20,12 @@ import androidx.appcompat.widget.SwitchCompat;
 import com.example.naga.R;
 import com.example.naga.data.auth.AuthRepository;
 import com.example.naga.data.common.model.NotiType;
-import com.example.naga.data.common.model.UserPrivate;
 import com.example.naga.data.user.UserRepository;
 import com.example.naga.ui.auth.LoginActivity;
 
-import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
+import com.google.firebase.firestore.DocumentSnapshot;
+import com.google.firebase.firestore.FirebaseFirestore;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -40,6 +41,9 @@ public class TeacherMypageActivity extends AppCompatActivity {
     TextView profileName;
     TextView profileInitial;
 
+    // 유치원명 및 반 정보
+    TextView profileKindergartenClass;
+
     final int ORANGE = Color.parseColor("#FFB21E");
     final int DARK = Color.parseColor("#333333");
     final int GRAY = Color.parseColor("#D0D0D0");
@@ -53,13 +57,12 @@ public class TeacherMypageActivity extends AppCompatActivity {
 
     AuthRepository authRepository;
     UserRepository userRepository;
+    FirebaseFirestore db;
 
     String userId;
 
-    // private/info의 기존 알림 설정을 유지하기 위한 Map
     Map<String, Boolean> notificationSettings = new HashMap<>();
 
-    // 교사 알림 종류
     final String PICKUP_ALARM_TYPE =
             NotiType.PICKUP_GUARDIAN_CHANGED.name();
 
@@ -78,11 +81,12 @@ public class TeacherMypageActivity extends AppCompatActivity {
 
         authRepository = new AuthRepository();
         userRepository = new UserRepository();
+        db = FirebaseFirestore.getInstance();
 
-        if (FirebaseAuth.getInstance().getCurrentUser() != null) {
-            userId = FirebaseAuth.getInstance()
-                    .getCurrentUser()
-                    .getUid();
+        FirebaseUser currentUser = authRepository.getCurrentUser();
+
+        if (currentUser != null) {
+            userId = currentUser.getUid();
         }
 
         switchPickupAlarm = findViewById(R.id.switch_pickup_alarm);
@@ -95,15 +99,16 @@ public class TeacherMypageActivity extends AppCompatActivity {
         profileName = findViewById(R.id.tv_profile_name);
         profileInitial = findViewById(R.id.tv_profile_initial);
 
+        profileKindergartenClass =
+                findViewById(R.id.tv_profile_kindergarten_class);
+
         setupProfileStyle();
 
         setupSwitch(switchPickupAlarm);
         setupSwitch(switchJoinAlarm);
 
-        // 기존 private/info 알림 설정 불러오기
         loadAlarmSettings();
 
-        // 하원 알림 변경
         switchPickupAlarm.setOnCheckedChangeListener(
                 (buttonView, isChecked) -> {
 
@@ -119,7 +124,6 @@ public class TeacherMypageActivity extends AppCompatActivity {
                 }
         );
 
-        // 가입 요청 알림 변경
         switchJoinAlarm.setOnCheckedChangeListener(
                 (buttonView, isChecked) -> {
 
@@ -165,23 +169,251 @@ public class TeacherMypageActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+
         loadProfile();
     }
 
-    // 프로필 정보 불러오기
+    // Firestore에서 실제 교사 프로필 정보 불러오기
     void loadProfile() {
 
-        String name = getSharedPreferences(
-                "teacher_profile",
-                MODE_PRIVATE
-        ).getString("name", "김민지");
+        if (userId == null) {
+            profileName.setText("이름 없음");
+            profileInitial.setText("?");
 
-        if (name == null || name.trim().isEmpty()) {
-            name = "김민지";
+            profileKindergartenClass.setText(
+                    "유치원 · 반 정보 없음"
+            );
+            return;
         }
 
-        profileName.setText(name);
-        profileInitial.setText(name.substring(0, 1));
+        userRepository.getUser(userId)
+                .addOnSuccessListener(user -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    String name = "";
+
+                    if (user != null && user.name != null) {
+                        name = user.name.trim();
+                    }
+
+                    if (name.isEmpty()) {
+                        name = "이름 없음";
+                    }
+
+                    profileName.setText(name);
+
+                    profileInitial.setText(
+                            name.equals("이름 없음")
+                                    ? "?"
+                                    : name.substring(0, 1)
+                    );
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    profileName.setText("정보를 불러올 수 없습니다.");
+                    profileInitial.setText("?");
+                });
+
+        // 유치원 및 반 정보 불러오기
+        loadKindergartenClassInfo();
+    }
+
+    // 유치원명과 교사가 담당하는 반 정보 불러오기
+    void loadKindergartenClassInfo() {
+
+        if (userId == null) {
+            profileKindergartenClass.setText(
+                    "유치원 · 반 정보 없음"
+            );
+            return;
+        }
+
+        profileKindergartenClass.setText(
+                "유치원 · 반 정보 불러오는 중"
+        );
+
+        // 1. users 문서에서 kg_id 조회
+        db.collection("users")
+                .document(userId)
+                .get()
+                .addOnSuccessListener(userDocument -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    if (!userDocument.exists()) {
+                        showKindergartenInfoUnavailable();
+                        return;
+                    }
+
+                    String kindergartenId =
+                            userDocument.getString("kg_id");
+
+                    if (kindergartenId == null ||
+                            kindergartenId.trim().isEmpty()) {
+
+                        showKindergartenInfoUnavailable();
+                        return;
+                    }
+
+                    // 2. 유치원 문서 조회
+                    loadKindergartenName(kindergartenId);
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    showKindergartenInfoUnavailable();
+                });
+    }
+
+    // 유치원 이름 조회
+    void loadKindergartenName(String kindergartenId) {
+
+        // 수정: 실제 Firestore 컬렉션 경로는 소문자 kindergartens
+        db.collection("kindergartens")
+                .document(kindergartenId)
+                .get()
+                .addOnSuccessListener(kindergartenDocument -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    String kindergartenName = "";
+
+                    if (kindergartenDocument.exists()) {
+
+                        kindergartenName = getFirstAvailableString(
+                                kindergartenDocument,
+                                "name",
+                                "kindergarten_name",
+                                "kg_name"
+                        );
+                    }
+
+                    if (kindergartenName.isEmpty()) {
+                        kindergartenName = "유치원";
+                    }
+
+                    // 3. 해당 교사의 담당 반 조회
+                    loadTeacherClass(
+                            kindergartenId,
+                            kindergartenName
+                    );
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    // 유치원 이름 조회에 실패해도 반 조회는 진행
+                    loadTeacherClass(
+                            kindergartenId,
+                            "유치원"
+                    );
+                });
+    }
+
+    // 현재 교사가 담당하는 반 조회
+    void loadTeacherClass(
+            String kindergartenId,
+            String kindergartenName
+    ) {
+
+        // 수정: 실제 Firestore 하위 컬렉션 경로는 소문자 classes
+        db.collection("kindergartens")
+                .document(kindergartenId)
+                .collection("classes")
+                .whereEqualTo("teacher_id", userId)
+                .limit(1)
+                .get()
+                .addOnSuccessListener(querySnapshot -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    if (querySnapshot.isEmpty()) {
+
+                        profileKindergartenClass.setText(
+                                kindergartenName + " · 담당 반 없음"
+                        );
+
+                        return;
+                    }
+
+                    DocumentSnapshot classDocument =
+                            querySnapshot.getDocuments().get(0);
+
+                    String className = getFirstAvailableString(
+                            classDocument,
+                            "name",
+                            "class_name",
+                            "className"
+                    );
+
+                    if (className.isEmpty()) {
+                        className = "반 정보 없음";
+                    }
+
+                    profileKindergartenClass.setText(
+                            kindergartenName + " · " + className
+                    );
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    profileKindergartenClass.setText(
+                            kindergartenName + " · 반 정보를 불러올 수 없습니다."
+                    );
+                });
+    }
+
+    // 문서에서 사용 가능한 문자열 필드 찾기
+    String getFirstAvailableString(
+            DocumentSnapshot document,
+            String... fieldNames
+    ) {
+
+        if (document == null) {
+            return "";
+        }
+
+        for (String fieldName : fieldNames) {
+
+            String value = document.getString(fieldName);
+
+            if (value != null && !value.trim().isEmpty()) {
+                return value.trim();
+            }
+        }
+
+        return "";
+    }
+
+    // 유치원 정보가 없는 경우
+    void showKindergartenInfoUnavailable() {
+
+        if (profileKindergartenClass != null) {
+            profileKindergartenClass.setText(
+                    "유치원 · 반 정보 없음"
+            );
+        }
     }
 
     // 프로필 스타일
@@ -204,17 +436,17 @@ public class TeacherMypageActivity extends AppCompatActivity {
     // 스위치 색상 설정
     void setupSwitch(SwitchCompat switchView) {
 
-        int[][] states = new int[][] {
-                new int[] { android.R.attr.state_checked },
-                new int[] {}
+        int[][] states = new int[][]{
+                new int[]{android.R.attr.state_checked},
+                new int[]{}
         };
 
-        int[] thumbColors = new int[] {
+        int[] thumbColors = new int[]{
                 Color.WHITE,
                 Color.WHITE
         };
 
-        int[] trackColors = new int[] {
+        int[] trackColors = new int[]{
                 ORANGE,
                 GRAY
         };
@@ -228,7 +460,7 @@ public class TeacherMypageActivity extends AppCompatActivity {
         );
     }
 
-    // private/info에서 알림 설정 불러오기
+    // 알림 설정 불러오기
     void loadAlarmSettings() {
 
         if (userId == null) {
@@ -261,16 +493,28 @@ public class TeacherMypageActivity extends AppCompatActivity {
                         return;
                     }
 
-                    // 기존 알림 설정 전체를 복사한다.
                     notificationSettings = new HashMap<>();
 
-                    if (userPrivate.notification_settings != null) {
-                        notificationSettings.putAll(
-                                userPrivate.notification_settings
-                        );
+                    for (NotiType type : NotiType.values()) {
+                        notificationSettings.put(type.name(), true);
                     }
 
-                    // 설정이 없는 경우 기본값은 true
+                    if (userPrivate.notification_settings != null) {
+
+                        for (NotiType type : NotiType.values()) {
+
+                            Boolean savedValue =
+                                    userPrivate.notification_settings.get(type.name());
+
+                            if (savedValue != null) {
+                                notificationSettings.put(
+                                        type.name(),
+                                        savedValue
+                                );
+                            }
+                        }
+                    }
+
                     boolean pickupEnabled = getAlarmSetting(
                             PICKUP_ALARM_TYPE
                     );
@@ -279,7 +523,6 @@ public class TeacherMypageActivity extends AppCompatActivity {
                             JOIN_ALARM_TYPE
                     );
 
-                    // 리스너가 실행되지 않도록 로딩 상태 유지
                     switchPickupAlarm.setChecked(pickupEnabled);
                     switchJoinAlarm.setChecked(joinEnabled);
 
@@ -303,7 +546,6 @@ public class TeacherMypageActivity extends AppCompatActivity {
 
         Boolean enabled = notificationSettings.get(notiType);
 
-        // 기존 설정이 없으면 기본값 true
         return enabled == null || enabled;
     }
 
@@ -334,11 +576,9 @@ public class TeacherMypageActivity extends AppCompatActivity {
             return;
         }
 
-        // 기존 값 백업
         Map<String, Boolean> previousSettings =
                 new HashMap<>(notificationSettings);
 
-        // 기존 설정 Map에서 해당 알림 종류만 변경
         notificationSettings.put(notiType, isEnabled);
 
         isSavingAlarmSettings = true;
@@ -346,7 +586,6 @@ public class TeacherMypageActivity extends AppCompatActivity {
         switchPickupAlarm.setEnabled(false);
         switchJoinAlarm.setEnabled(false);
 
-        // UserRepository의 기존 알림 설정 API 사용
         userRepository.updateNotificationSettings(
                 userId,
                 new HashMap<>(notificationSettings)
@@ -361,18 +600,12 @@ public class TeacherMypageActivity extends AppCompatActivity {
             switchPickupAlarm.setEnabled(true);
             switchJoinAlarm.setEnabled(true);
 
-            Toast.makeText(
-                    this,
-                    "알림 설정이 저장되었습니다.",
-                    Toast.LENGTH_SHORT
-            ).show();
         }).addOnFailureListener(e -> {
 
             if (isFinishing() || isDestroyed()) {
                 return;
             }
 
-            // 저장 실패 시 기존 설정 복구
             notificationSettings = previousSettings;
 
             restoreAlarmSwitch(
@@ -422,15 +655,14 @@ public class TeacherMypageActivity extends AppCompatActivity {
     // 로그아웃 확인창
     void showLogoutConfirmDialog() {
 
-        new AlertDialog.Builder(this)
-                .setTitle("로그아웃")
-                .setMessage("로그아웃 하시겠어요?")
-                .setNegativeButton("취소", null)
-                .setPositiveButton(
-                        "로그아웃",
-                        (dialog, which) -> logout()
-                )
-                .show();
+        showMessageDialog(
+                "로그아웃",
+                "로그아웃 하시겠어요?",
+                "로그아웃",
+                "취소",
+                false,
+                () -> logout()
+        );
     }
 
     // AuthRepository를 통한 로그아웃
@@ -548,7 +780,7 @@ public class TeacherMypageActivity extends AppCompatActivity {
                 return;
             }
 
-            if (FirebaseAuth.getInstance().getCurrentUser() == null) {
+            if (authRepository.getCurrentUser() == null) {
                 Toast.makeText(
                         this,
                         "로그인 정보를 확인할 수 없습니다.",
@@ -559,7 +791,6 @@ public class TeacherMypageActivity extends AppCompatActivity {
 
             dialog.dismiss();
 
-            // 비밀번호는 최종 확인 후 UserRepository로 전달
             showWithdrawConfirmDialog(password);
         });
 
@@ -570,8 +801,8 @@ public class TeacherMypageActivity extends AppCompatActivity {
     void showWithdrawConfirmDialog(String password) {
 
         showMessageDialog(
-                "정말 탈퇴하시겠어요?",
-                "회원탈퇴를 진행하면 사용자 정보와 알림 정보, 로그인 계정이 삭제됩니다. 이 작업은 되돌릴 수 없습니다.",
+                "회원탈퇴",
+                "정말 탈퇴하시겠어요?\n\n회원탈퇴를 진행하면 사용자 정보와 알림 정보, 로그인 계정이 삭제됩니다. 이 작업은 되돌릴 수 없습니다.",
                 "탈퇴하기",
                 "취소",
                 true,
@@ -586,7 +817,7 @@ public class TeacherMypageActivity extends AppCompatActivity {
             return;
         }
 
-        if (FirebaseAuth.getInstance().getCurrentUser() == null) {
+        if (authRepository.getCurrentUser() == null) {
             Toast.makeText(
                     this,
                     "로그인 정보를 확인할 수 없습니다.",
@@ -608,7 +839,6 @@ public class TeacherMypageActivity extends AppCompatActivity {
                         return;
                     }
 
-                    // 로컬 프로필 정보 정리
                     getSharedPreferences(
                             "teacher_profile",
                             MODE_PRIVATE

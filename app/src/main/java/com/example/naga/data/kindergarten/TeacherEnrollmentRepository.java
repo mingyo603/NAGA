@@ -4,7 +4,10 @@ import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.TeacherRequest;
 import com.example.naga.data.common.model.User;
 import com.example.naga.data.common.model.UserRole;
+import com.example.naga.data.common.model.NotiType;
+import com.example.naga.data.common.model.RefType;
 
+import com.google.firebase.Timestamp;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
 import com.google.firebase.auth.FirebaseAuth;
@@ -20,6 +23,7 @@ import com.google.firebase.functions.FirebaseFunctions;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.HashMap;
 
 /**
  * 교사의 원 가입 신청 및 승인 관리.
@@ -41,6 +45,12 @@ public class TeacherEnrollmentRepository {
     public static final int PENDING = 0;
     public static final int APPROVED = 1;
     public static final int REJECTED = 2;
+
+    // 교사 가입 결과 알림 문구 (firestore.rules의 validTeacherResultNoti와 정확히 같아야 함)
+    static final String RESULT_TITLE_APPROVED = "원 가입 승인";
+    static final String RESULT_TITLE_REJECTED = "원 가입 거절";
+    static final String RESULT_BODY_APPROVED = "원 가입 신청이 승인됐어요. 이제 우리 원 기능을 쓸 수 있어요";
+    static final String RESULT_BODY_REJECTED = "원 가입 신청이 거절됐어요. 초대코드로 다시 신청할 수 있어요";
 
     private final FirebaseAuth auth;
     private final FirebaseFirestore db;
@@ -103,6 +113,26 @@ public class TeacherEnrollmentRepository {
                 .onSuccessTask(result ->
                         Tasks.<Void>forResult(null)
                 );
+    }
+
+    /** 본인의 승인 대기 중인 교사 가입 신청 취소. */
+    public Task<Void> cancelTeacherEnrollment(String kgId) {
+
+        if (auth.getCurrentUser() == null) {
+            return error("로그인이 필요합니다.");
+        }
+
+        if (isBlank(kgId)) {
+            return error("원 ID가 필요합니다.");
+        }
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("kg_id", kgId);
+
+        return functions
+                .getHttpsCallable("cancelTeacherEnrollment")
+                .call(data)
+                .onSuccessTask(result -> Tasks.<Void>forResult(null));
     }
 
     /**
@@ -302,6 +332,33 @@ public class TeacherEnrollmentRepository {
                         "kg_id", kgId
                 );
             }
+
+            // 신청한 교사에게 가입 결과 알림 (결정과 같은 트랜잭션)
+            // 알림 ID를 신청 1건당 하나로 고정한다: join_result_{kgId}_{신청 시각 ms}
+            // (보안 규칙이 같은 ID·실제 결정과 맞는 제목일 때만 허용)
+            Timestamp requestedAt = requestSnapshot.getTimestamp("requested_at");
+
+            if (requestedAt == null) {
+                throw failure("가입 신청 시각 정보가 없습니다.");
+            }
+
+            long requestedMillis = requestedAt.getSeconds() * 1000L
+                    + requestedAt.getNanoseconds() / 1_000_000;
+
+            Map<String, Object> noti = new HashMap<>();
+            noti.put("noti_type", NotiType.JOIN_RESULT.name());
+            noti.put("title", approve ? RESULT_TITLE_APPROVED : RESULT_TITLE_REJECTED);
+            noti.put("body", approve ? RESULT_BODY_APPROVED : RESULT_BODY_REJECTED);
+            noti.put("ref_type", RefType.KINDERGARTEN.name());
+            noti.put("ref_id", kgId);
+            noti.put("is_read", false);
+            noti.put("created_at", FieldValue.serverTimestamp());
+
+            tx.set(
+                    FirestorePaths.notifications(db, teacherUid)
+                            .document("join_result_" + kgId + "_" + requestedMillis),
+                    noti
+            );
 
             return null;
         });
