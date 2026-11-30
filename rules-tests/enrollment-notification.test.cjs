@@ -587,11 +587,24 @@ async function resultNotis(accountName) {
   return result;
 }
 
+const RESULT_TEXT = {
+  approved: {
+    title: "원 가입 승인",
+    body: "원 가입 신청이 승인됐어요. 이제 우리 원 기능을 쓸 수 있어요"
+  },
+  rejected: {
+    title: "원 가입 거절",
+    body: "원 가입 신청이 거절됐어요. 초대코드로 다시 신청할 수 있어요"
+  }
+};
+
 function teacherResultNoti(approved, overrides = {}) {
+  const text = approved ? RESULT_TEXT.approved : RESULT_TEXT.rejected;
+
   return {
     noti_type: "JOIN_RESULT",
-    title: approved ? "원 가입 승인" : "원 가입 거절",
-    body: approved ? "승인됐어요" : "거절됐어요",
+    title: text.title,
+    body: text.body,
     ref_type: "KINDERGARTEN",
     ref_id: KG_ID,
     is_read: false,
@@ -755,7 +768,7 @@ test("N24. Teacher result notification without a decision is denied", async () =
   );
 });
 
-test("N24-1. Two result notifications in one batch are denied", async () => {
+test("N24-1. Two different result notifications in one batch are denied", async () => {
   const applicant = accounts.noti_applicant.uid;
   const approver = accounts.noti_class_teacher.uid;
   const db = testEnv.authenticatedContext(approver).firestore();
@@ -767,11 +780,19 @@ test("N24-1. Two result notifications in one batch are denied", async () => {
     doc(db, `kindergartens/${KG_ID}/teacher_requests/${applicant}`),
     { status: 2, decided_at: serverTimestamp(), decided_by: approver }
   );
+  // 정해진 ID의 알림 + ID가 다른 두 번째 알림
   batch.set(doc(db, `users/${applicant}/notifications/${id}`), teacherResultNoti(false));
-  batch.set(doc(db, `users/${applicant}/notifications/${await teacherResultId("noti_applicant")}`), teacherResultNoti(false));
+  batch.set(doc(db, `users/${applicant}/notifications/${id}_duplicate`), teacherResultNoti(false));
 
   await assertFails(batch.commit());
+
+  // Batch 전체가 거부되어 알림도, 신청 상태 변경도 남지 않는다
   assert.equal((await resultNotis("noti_applicant")).length, 0);
+
+  const request = await readDocument(
+    `kindergartens/${KG_ID}/teacher_requests/${applicant}`
+  );
+  assert.equal(request.status, 0);
 });
 
 test("N24-2. Result title must match the actual decision", async () => {
@@ -788,6 +809,28 @@ test("N24-2. Result title must match the actual decision", async () => {
     { status: 2, decided_at: serverTimestamp(), decided_by: approver }
   );
   batch.set(doc(db, `users/${applicant}/notifications/${id}`), teacherResultNoti(true));
+
+  await assertFails(batch.commit());
+  assert.equal((await resultNotis("noti_applicant")).length, 0);
+});
+
+test("N24-3. Result body must match the actual decision", async () => {
+  const applicant = accounts.noti_applicant.uid;
+  const approver = accounts.noti_class_teacher.uid;
+  const db = testEnv.authenticatedContext(approver).firestore();
+  const id = await teacherResultId("noti_applicant");
+
+  const batch = writeBatch(db);
+
+  // 거절(2) + 거절 제목인데 본문은 승인 문구
+  batch.update(
+    doc(db, `kindergartens/${KG_ID}/teacher_requests/${applicant}`),
+    { status: 2, decided_at: serverTimestamp(), decided_by: approver }
+  );
+  batch.set(
+    doc(db, `users/${applicant}/notifications/${id}`),
+    teacherResultNoti(false, { body: RESULT_TEXT.approved.body })
+  );
 
   await assertFails(batch.commit());
   assert.equal((await resultNotis("noti_applicant")).length, 0);
