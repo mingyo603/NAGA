@@ -47,6 +47,15 @@
                     android:background="@drawable/bg_notification_card">
 
                     <TextView
+                        android:id="@+id/btn_location_select"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:gravity="center_vertical"
+                        android:textColor="#9866D3"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
+
+                    <TextView
                         android:id="@+id/text_location_child"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -80,6 +89,55 @@
                         android:layout_marginTop="16dp"
                         android:textSize="13sp"
                         android:textColor="#666666" />
+
+
+                    <FrameLayout
+                        android:id="@+id/location_map_host"
+                        android:layout_width="match_parent"
+                        android:layout_height="240dp"
+                        android:layout_marginTop="16dp"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/text_location_map_message"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:textSize="12sp"
+                        android:textColor="#666666"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/text_location_details"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="16dp"
+                        android:lineSpacingExtra="4dp"
+                        android:textSize="14sp"
+                        android:textColor="#252525"
+                        android:visibility="gone" />
+
+                    <Button
+                        android:id="@+id/btn_location_depart"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:layout_marginTop="8dp"
+                        android:text="출발 / 위치 공유 시작"
+                        android:textColor="#252525"
+                        android:backgroundTint="#FFC43C"
+                        android:visibility="gone" />
+
+                    <Button
+                        android:id="@+id/btn_location_arrive"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:layout_marginTop="8dp"
+                        android:text="귀가 완료"
+                        android:textColor="#252525"
+                        android:backgroundTint="#FFC43C"
+                        android:visibility="gone" />
 
                 </LinearLayout>
 

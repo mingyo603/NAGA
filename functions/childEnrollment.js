@@ -640,6 +640,48 @@ exports.requestEnrollment = onCall(
   }
 );
 
+// 보호자가 승인 대기 중인 아이의 가입 신청만 취소한다.
+exports.cancelChildEnrollment = onCall(async (request) => {
+  const uid = requireAuth(request);
+  const childId = request.data?.child_id;
+
+  if (!validId(childId)) {
+    throw new HttpsError("invalid-argument", "아이 ID가 올바르지 않습니다.");
+  }
+
+  const db = getFirestore();
+  const childRef = db.doc(`children/${childId}`);
+  const userRef = db.doc(`users/${uid}`);
+
+  await db.runTransaction(async (tx) => {
+    const user = (await tx.get(userRef)).data();
+    const child = (await tx.get(childRef)).data();
+
+    if (!user || user.role !== "PARENT") {
+      throw new HttpsError("permission-denied", "보호자 계정만 신청을 취소할 수 있습니다.");
+    }
+    if (!child) {
+      throw new HttpsError("not-found", "아이 정보를 찾을 수 없습니다.");
+    }
+    if (!Array.isArray(child.guardian_ids) || !child.guardian_ids.includes(uid)) {
+      throw new HttpsError("permission-denied", "해당 아이의 보호자만 신청을 취소할 수 있습니다.");
+    }
+    if (child.status !== PENDING) {
+      throw new HttpsError("failed-precondition", "승인 대기 중인 신청만 취소할 수 있습니다.");
+    }
+
+    tx.update(childRef, {
+      kg_id: null,
+      class_id: null,
+      status: NOT_ENROLLED,
+      decided_at: null,
+      decided_by: null
+    });
+  });
+
+  return { child_id: childId, status: NOT_ENROLLED };
+});
+
 // 담당 교사의 원생 가입 승인 및 거절
 exports.decideChildEnrollment = onCall(
   async (request) => {
