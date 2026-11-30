@@ -271,6 +271,7 @@ public class JoinCenterTActivity extends AppCompatActivity {
 
                     // 사용자가 조회 도중 코드를 변경한 경우
                     if (!code.equals(enteredInviteCode)) {
+                        refreshCenterCode();
                         return;
                     }
 
@@ -292,6 +293,7 @@ public class JoinCenterTActivity extends AppCompatActivity {
                     isLookingUp = false;
 
                     if (!code.equals(enteredInviteCode)) {
+                        refreshCenterCode();
                         return;
                     }
 
@@ -413,6 +415,12 @@ public class JoinCenterTActivity extends AppCompatActivity {
                     Intent intent = new Intent(
                             JoinCenterTActivity.this,
                             JoinCenterWaitingTActivity.class
+                    );
+
+                    // 기존 화면 스택을 제거하고 대기 화면을 새 루트로 설정
+                    intent.addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK
+                                    | Intent.FLAG_ACTIVITY_CLEAR_TASK
                     );
 
                     startActivity(intent);
