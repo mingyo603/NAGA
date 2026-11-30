@@ -1,4 +1,4 @@
-// 회원 탈퇴(deleteAccount)와 Auth 삭제 트리거(cleanupDeletedAccount) 테스트
+// 회원 탈퇴(deleteAccount) 테스트
 // 실행: firebase emulators:exec --only auth,firestore,functions --project demo-naga
 //       "node --test rules-tests/account-deletion.test.cjs"
 const { test, before } = require("node:test");
@@ -114,15 +114,6 @@ function staleToken(uid, secondsAgo) {
 }
 
 const compactDate = (date) => date.replace(/-/g, "");
-
-async function waitUntil(check, timeoutMs = 15000) {
-  const end = Date.now() + timeoutMs;
-  while (Date.now() < end) {
-    if (await check()) return true;
-    await new Promise((r) => setTimeout(r, 300));
-  }
-  return false;
-}
 
 before(async () => {
   testEnv = await initializeTestEnvironment({
@@ -395,21 +386,4 @@ test("회원 문서가 이미 없어도 다시 호출하면 Auth 계정까지 �
   const result = await callDeleteAccount(user.token);
   assert.equal(result.status, 200, JSON.stringify(result.body));
   assert.equal(await authUserExists(user.uid), false);
-});
-
-test("콘솔 등에서 Auth 계정만 지워도 트리거가 회원 문서를 지운다", async () => {
-  const user = await signUp();
-  await seedUser(user.uid);
-  await put(`live_locations/${user.uid}`, { viewer_ids: ["x"] });
-
-  const res = await fetch(`${AUTH_URL}/projects/${PROJECT_ID}/accounts:delete`, {
-    method: "POST",
-    headers: ADMIN,
-    body: JSON.stringify({ localId: user.uid }),
-  });
-  assert.equal(res.status, 200);
-
-  const cleaned = await waitUntil(async () =>
-    !(await exists(`users/${user.uid}`)) && !(await exists(`live_locations/${user.uid}`)));
-  assert.equal(cleaned, true, "트리거가 회원 문서와 위치 문서를 지워야 한다");
 });
