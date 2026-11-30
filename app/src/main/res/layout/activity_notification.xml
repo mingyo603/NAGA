@@ -51,7 +51,7 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
 
-    <!-- 알림 표시 영역 : 스크롤 없음 -->
+    <!-- 알림 표시 영역 -->
     <FrameLayout
         android:id="@+id/notification_body"
         android:layout_width="0dp"
@@ -61,16 +61,23 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
 
-        <!-- Java에서 알림 카드를 추가할 공간 -->
-        <LinearLayout
-            android:id="@+id/notification_cards_container"
+        <!-- 최근 알림을 스크롤하여 모두 확인 -->
+        <ScrollView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:orientation="vertical"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp" />
+            android:fillViewport="true">
+
+            <LinearLayout
+                android:id="@+id/notification_cards_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp" />
+
+        </ScrollView>
 
         <!-- 알림이 0개일 때 -->
         <TextView

@@ -159,14 +159,14 @@ public class SignupInputActivity extends AppCompatActivity {
         tvAddressError = findViewById(R.id.tv_address_error);
         tvTimer = findViewById(R.id.tv_timer);
 
+        // 이름은 최대 5글자
         etName.setFilters(new InputFilter[]{
                 new InputFilter.LengthFilter(5)
         });
 
-        etPhone.setFilters(new InputFilter[]{
-                new InputFilter.LengthFilter(11)
-        });
+        // 전화번호는 국가번호와 구분 기호를 입력할 수 있도록 길이 제한을 두지 않음
 
+        // 인증번호는 6자리
         etCode.setFilters(new InputFilter[]{
                 new InputFilter.LengthFilter(6)
         });
@@ -234,6 +234,7 @@ public class SignupInputActivity extends AppCompatActivity {
         });
     }
 
+
     void setupPhoneInput() {
         etPhone.addTextChangedListener(new TextWatcher() {
             @Override
@@ -249,38 +250,12 @@ public class SignupInputActivity extends AppCompatActivity {
 
                 resetVerification();
 
-                if (phone.isEmpty()) {
-                    hideMessage(tvPhoneError);
-                    setButtonEnabled(btnResend, false);
-                } else if (!phone.startsWith("010")) {
-                    showMessage(
-                            tvPhoneError,
-                            "010으로 시작하는 전화번호를 입력해주세요.",
-                            RED
-                    );
-                    setButtonEnabled(btnResend, false);
-                } else if (phone.length() < 11) {
-                    showMessage(
-                            tvPhoneError,
-                            "전화번호 11자리를 입력해주세요.",
-                            RED
-                    );
-                    setButtonEnabled(btnResend, false);
-                } else if (isValidPhone(phone)) {
-                    showMessage(
-                            tvPhoneError,
-                            "전화번호 형식이 올바릅니다.",
-                            GREEN
-                    );
-                    setButtonEnabled(btnResend, true);
-                } else {
-                    showMessage(
-                            tvPhoneError,
-                            "올바른 전화번호를 입력해주세요.",
-                            RED
-                    );
-                    setButtonEnabled(btnResend, false);
-                }
+                hideMessage(tvPhoneError);
+
+                setButtonEnabled(
+                        btnResend,
+                        !phone.isEmpty() && isValidPhone(phone)
+                );
 
                 updateNextButton();
             }
@@ -289,9 +264,14 @@ public class SignupInputActivity extends AppCompatActivity {
             public void afterTextChanged(Editable s) {}
         });
     }
-
     boolean isValidPhone(String phone) {
-        return phone != null && phone.matches("^010[0-9]{8}$");
+        try {
+            return phone != null
+                    && !phone.trim().isEmpty()
+                    && AuthRepository.normalizePhoneForStorage(phone) != null;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     void setupCodeInput() {
@@ -316,6 +296,7 @@ public class SignupInputActivity extends AppCompatActivity {
                 if (code.isEmpty()) {
                     hideMessage(tvCodeError);
                     setButtonEnabled(btnVerify, false);
+
                 } else if (code.length() < 6) {
                     showMessage(
                             tvCodeError,
@@ -323,6 +304,7 @@ public class SignupInputActivity extends AppCompatActivity {
                             RED
                     );
                     setButtonEnabled(btnVerify, false);
+
                 } else {
                     showMessage(
                             tvCodeError,
@@ -344,7 +326,7 @@ public class SignupInputActivity extends AppCompatActivity {
         if (!isValidPhone(phone)) {
             showMessage(
                     tvPhoneError,
-                    "010으로 시작하는 전화번호 11자리를 입력해주세요.",
+                    "올바른 전화번호를 입력해주세요. 국가번호를 포함해 입력할 수 있습니다.",
                     RED
             );
             return;
@@ -454,12 +436,6 @@ public class SignupInputActivity extends AppCompatActivity {
 
                         tvTimer.setVisibility(View.VISIBLE);
                         startTimer();
-
-                        Toast.makeText(
-                                SignupInputActivity.this,
-                                "인증번호가 문자로 전송되었습니다.",
-                                Toast.LENGTH_SHORT
-                        ).show();
 
                         updateNextButton();
                     }

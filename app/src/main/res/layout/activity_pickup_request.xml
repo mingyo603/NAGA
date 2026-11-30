@@ -98,6 +98,7 @@
 
             <!-- 아동 프로필 -->
             <TextView
+                android:id="@+id/tvPickupChildInitial"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
                 android:gravity="center"
@@ -121,6 +122,7 @@
 
             <!-- 나이 -->
             <TextView
+                android:id="@+id/tvPickupChildAge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:paddingHorizontal="10dp"

@@ -1,6 +1,5 @@
 package com.example.naga;
 
-
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -14,131 +13,330 @@ import java.util.List;
 import java.util.Set;
 
 public class ReceivedRequestAdapter
-        extends RecyclerView.Adapter<ReceivedRequestAdapter.RequestViewHolder> {
+        extends RecyclerView.Adapter<
+        ReceivedRequestAdapter.RequestViewHolder> {
 
-    // 받은 요청 목록
     private final List<ReceivedRequest> requestList;
 
-    // 펼쳐진 요청의 ID를 각각 저장
-    private final Set<String> expandedRequestIds = new HashSet<>();
+    // 펼쳐진 카드 ID
+    private final Set<String> expandedRequestIds =
+            new HashSet<>();
 
-    // 수락 버튼 클릭 이벤트
+    private boolean responding;
+
     public interface OnAcceptClickListener {
+
         void onAccept(ReceivedRequest request);
     }
 
-    private final OnAcceptClickListener acceptClickListener;
+    public interface OnRejectClickListener {
 
-    public ReceivedRequestAdapter(
-            List<ReceivedRequest> requestList,
-            OnAcceptClickListener acceptClickListener
-    ) {
-        this.requestList = requestList;
-        this.acceptClickListener = acceptClickListener;
+        void onReject(ReceivedRequest request);
     }
 
-    // 카드 XML을 불러오기
+    private final OnAcceptClickListener
+            acceptClickListener;
+
+    private final OnRejectClickListener
+            rejectClickListener;
+
+    public ReceivedRequestAdapter(
+
+            List<ReceivedRequest> requestList,
+
+            OnAcceptClickListener acceptClickListener,
+
+            OnRejectClickListener rejectClickListener
+
+    ) {
+
+        this.requestList = requestList;
+
+        this.acceptClickListener =
+                acceptClickListener;
+
+        this.rejectClickListener =
+                rejectClickListener;
+    }
+
+    // 기존 생성자 호환성 유지
+    public ReceivedRequestAdapter(
+
+            List<ReceivedRequest> requestList,
+
+            OnAcceptClickListener acceptClickListener
+
+    ) {
+
+        this(
+                requestList,
+                acceptClickListener,
+                null
+        );
+    }
+
+    public void setResponding(boolean responding) {
+
+        this.responding = responding;
+    }
+
     @NonNull
     @Override
     public RequestViewHolder onCreateViewHolder(
             @NonNull ViewGroup parent,
             int viewType
     ) {
-        View view = LayoutInflater.from(parent.getContext())
-                .inflate(R.layout.item_received_request, parent, false);
+
+        View view =
+                LayoutInflater.from(
+                        parent.getContext()
+                ).inflate(
+                        R.layout.item_received_request,
+                        parent,
+                        false
+                );
 
         return new RequestViewHolder(view);
     }
 
-    // 각 카드에 해당 요청 데이터 넣기
     @Override
     public void onBindViewHolder(
             @NonNull RequestViewHolder holder,
             int position
     ) {
-        ReceivedRequest request = requestList.get(position);
 
-        // 접힌 카드 정보
-        holder.avatarCompact.setText(request.guardianInitial);
-        holder.nameCompact.setText(request.guardianName);
-        holder.dateCompact.setText(request.pickupDateTime);
+        ReceivedRequest request =
+                requestList.get(position);
 
-        // 펼친 카드 정보
-        holder.avatarExpanded.setText(request.guardianInitial);
-        holder.nameExpanded.setText(request.guardianName);
-        holder.distance.setText(request.distanceText);
-
-        holder.childAvatar.setText(request.childInitial);
-        holder.childName.setText(request.childName);
-
-        holder.pickupDateTime.setText(request.pickupDateTime);
-        holder.pickupLocation.setText(request.pickupLocation);
-        holder.requestMessage.setText(request.requestMessage);
-        holder.expiry.setText(request.expiryText);
-
-        // 새 요청 표시
-        holder.newBadge.setVisibility(
-                request.isNew ? View.VISIBLE : View.GONE
+        // 접힌 카드
+        holder.avatarCompact.setText(
+                request.guardianInitial
         );
 
-        // 이 카드의 펼침 상태 확인
-        boolean isExpanded = expandedRequestIds.contains(request.id);
+        holder.nameCompact.setText(
+                request.guardianName
+        );
+
+        holder.dateCompact.setText(
+                request.pickupDateTime
+        );
+
+        // 펼친 카드
+        holder.avatarExpanded.setText(
+                request.guardianInitial
+        );
+
+        holder.nameExpanded.setText(
+                request.guardianName
+        );
+
+        holder.distance.setText(
+                request.distanceText
+        );
+
+        holder.childAvatar.setText(
+                request.childInitial
+        );
+
+        holder.childName.setText(
+                request.childName
+        );
+
+        holder.pickupDateTime.setText(
+                request.pickupDateTime
+        );
+
+        holder.pickupLocation.setText(
+                request.pickupLocation
+        );
+
+        holder.requestMessage.setText(
+                request.requestMessage
+        );
+
+        holder.expiry.setText(
+                request.expiryText
+        );
+
+        holder.newBadge.setVisibility(
+                request.isNew
+
+                        ? View.VISIBLE
+
+                        : View.GONE
+        );
+
+        // 카드 펼침 상태
+        boolean isExpanded =
+                expandedRequestIds.contains(
+                        request.id
+                );
 
         holder.compactLayout.setVisibility(
-                isExpanded ? View.GONE : View.VISIBLE
+                isExpanded
+
+                        ? View.GONE
+
+                        : View.VISIBLE
         );
 
         holder.expandedLayout.setVisibility(
-                isExpanded ? View.VISIBLE : View.GONE
+                isExpanded
+
+                        ? View.VISIBLE
+
+                        : View.GONE
         );
 
-        // 카드를 누르면 이 카드만 펼치거나 접기
+        // 카드 클릭 시 펼치기 또는 접기
         holder.card.setOnClickListener(v -> {
 
-            int currentPosition = holder.getBindingAdapterPosition();
+            int currentPosition =
+                    holder.getBindingAdapterPosition();
 
-            if (currentPosition == RecyclerView.NO_POSITION) {
+            if (currentPosition
+                    == RecyclerView.NO_POSITION) {
+
                 return;
             }
 
-            String requestId = requestList.get(currentPosition).id;
+            String requestId =
+                    requestList.get(
+                            currentPosition
+                    ).id;
 
-            if (expandedRequestIds.contains(requestId)) {
-                expandedRequestIds.remove(requestId);
+            if (expandedRequestIds.contains(
+                    requestId
+            )) {
+
+                expandedRequestIds.remove(
+                        requestId
+                );
+
             } else {
-                expandedRequestIds.add(requestId);
+
+                expandedRequestIds.add(
+                        requestId
+                );
             }
 
-            notifyItemChanged(currentPosition);
+            notifyItemChanged(
+                    currentPosition
+            );
         });
 
-        // 수락 버튼 클릭 (접힌 상태 / 펼친 상태 공통)
+        // 수락 버튼
         View.OnClickListener acceptListener = v -> {
 
-            int currentPosition = holder.getBindingAdapterPosition();
+            if (responding) return;
 
-            if (currentPosition == RecyclerView.NO_POSITION) {
+            int currentPosition =
+                    holder.getBindingAdapterPosition();
+
+            if (currentPosition
+                    == RecyclerView.NO_POSITION) {
+
                 return;
             }
 
             if (acceptClickListener != null) {
+
                 acceptClickListener.onAccept(
-                        requestList.get(currentPosition)
+                        requestList.get(
+                                currentPosition
+                        )
                 );
             }
         };
 
-        holder.acceptCompact.setOnClickListener(acceptListener);
-        holder.acceptExpanded.setOnClickListener(acceptListener);
+        holder.acceptCompact.setOnClickListener(
+                acceptListener
+        );
+
+        holder.acceptExpanded.setOnClickListener(
+                acceptListener
+        );
+
+        // 거절 버튼
+        holder.rejectExpanded.setVisibility(
+                rejectClickListener == null
+
+                        ? View.GONE
+
+                        : View.VISIBLE
+        );
+
+        holder.rejectExpanded.setOnClickListener(v -> {
+
+            if (responding) return;
+
+            int currentPosition =
+                    holder.getBindingAdapterPosition();
+
+            if (currentPosition
+                    == RecyclerView.NO_POSITION) {
+
+                return;
+            }
+
+            if (rejectClickListener != null) {
+
+                rejectClickListener.onReject(
+                        requestList.get(
+                                currentPosition
+                        )
+                );
+            }
+        });
+
+        // 서버 처리 중 중복 클릭 방지
+        for (TextView button : new TextView[]{
+
+                holder.acceptCompact,
+
+                holder.acceptExpanded,
+
+                holder.rejectExpanded
+        }) {
+
+            button.setEnabled(!responding);
+
+            button.setAlpha(
+                    responding ? 0.5f : 1f
+            );
+        }
+
+        holder.acceptCompact.setText(
+                responding
+
+                        ? "처리 중"
+
+                        : "수락"
+        );
+
+        holder.acceptExpanded.setText(
+                responding
+
+                        ? "처리 중"
+
+                        : "수락하기"
+        );
+
+        holder.rejectExpanded.setText(
+                responding
+
+                        ? "처리 중"
+
+                        : "거절하기"
+        );
     }
 
-    // 요청 개수만큼 카드 표시
     @Override
     public int getItemCount() {
+
         return requestList.size();
     }
 
-    // XML 요소들을 Java 변수와 연결
     public static class RequestViewHolder
             extends RecyclerView.ViewHolder {
 
@@ -165,79 +363,107 @@ public class ReceivedRequestAdapter
 
         TextView acceptCompact;
         TextView acceptExpanded;
+        TextView rejectExpanded;
 
-        public RequestViewHolder(@NonNull View itemView) {
+        public RequestViewHolder(
+                @NonNull View itemView
+        ) {
+
             super(itemView);
 
-            card = itemView.findViewById(R.id.card_received);
-
-            compactLayout = itemView.findViewById(
-                    R.id.received_compact
+            card = itemView.findViewById(
+                    R.id.card_received
             );
 
-            expandedLayout = itemView.findViewById(
-                    R.id.received_expanded
-            );
+            compactLayout =
+                    itemView.findViewById(
+                            R.id.received_compact
+                    );
 
-            avatarCompact = itemView.findViewById(
-                    R.id.received_avatar_compact
-            );
+            expandedLayout =
+                    itemView.findViewById(
+                            R.id.received_expanded
+                    );
 
-            nameCompact = itemView.findViewById(
-                    R.id.received_name_compact
-            );
+            avatarCompact =
+                    itemView.findViewById(
+                            R.id.received_avatar_compact
+                    );
 
-            dateCompact = itemView.findViewById(
-                    R.id.received_date_compact
-            );
+            nameCompact =
+                    itemView.findViewById(
+                            R.id.received_name_compact
+                    );
 
-            avatarExpanded = itemView.findViewById(
-                    R.id.received_avatar_expanded
-            );
+            dateCompact =
+                    itemView.findViewById(
+                            R.id.received_date_compact
+                    );
 
-            nameExpanded = itemView.findViewById(
-                    R.id.received_name_expanded
-            );
+            avatarExpanded =
+                    itemView.findViewById(
+                            R.id.received_avatar_expanded
+                    );
 
-            distance = itemView.findViewById(
-                    R.id.received_distance
-            );
+            nameExpanded =
+                    itemView.findViewById(
+                            R.id.received_name_expanded
+                    );
 
-            childAvatar = itemView.findViewById(
-                    R.id.received_child_avatar
-            );
+            distance =
+                    itemView.findViewById(
+                            R.id.received_distance
+                    );
 
-            childName = itemView.findViewById(
-                    R.id.received_child_name
-            );
+            childAvatar =
+                    itemView.findViewById(
+                            R.id.received_child_avatar
+                    );
 
-            pickupDateTime = itemView.findViewById(
-                    R.id.received_pickup_datetime
-            );
+            childName =
+                    itemView.findViewById(
+                            R.id.received_child_name
+                    );
 
-            pickupLocation = itemView.findViewById(
-                    R.id.received_pickup_location
-            );
+            pickupDateTime =
+                    itemView.findViewById(
+                            R.id.received_pickup_datetime
+                    );
 
-            requestMessage = itemView.findViewById(
-                    R.id.received_request_message
-            );
+            pickupLocation =
+                    itemView.findViewById(
+                            R.id.received_pickup_location
+                    );
 
-            expiry = itemView.findViewById(
-                    R.id.received_expiry
-            );
+            requestMessage =
+                    itemView.findViewById(
+                            R.id.received_request_message
+                    );
 
-            newBadge = itemView.findViewById(
-                    R.id.received_new_badge
-            );
+            expiry =
+                    itemView.findViewById(
+                            R.id.received_expiry
+                    );
 
-            acceptCompact = itemView.findViewById(
-                    R.id.btn_received_accept_compact
-            );
+            newBadge =
+                    itemView.findViewById(
+                            R.id.received_new_badge
+                    );
 
-            acceptExpanded = itemView.findViewById(
-                    R.id.btn_received_accept_expanded
-            );
+            acceptCompact =
+                    itemView.findViewById(
+                            R.id.btn_received_accept_compact
+                    );
+
+            acceptExpanded =
+                    itemView.findViewById(
+                            R.id.btn_received_accept_expanded
+                    );
+
+            rejectExpanded =
+                    itemView.findViewById(
+                            R.id.btn_received_reject_expanded
+                    );
         }
     }
 }

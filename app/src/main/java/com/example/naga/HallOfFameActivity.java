@@ -3,248 +3,225 @@ package com.example.naga;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.View;
 import android.widget.TextView;
 
 import androidx.activity.EdgeToEdge;
 import androidx.appcompat.app.AppCompatActivity;
 
+import com.example.naga.data.common.repository.DataListener;
+import com.example.naga.data.hof.HallOfFameRepository;
+import com.example.naga.data.hof.HofDates;
+import com.example.naga.data.kindergarten.KindergartenRepository;
+import com.example.naga.data.user.UserRepository;
+import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.ListenerRegistration;
+
 import java.util.Calendar;
+import java.util.List;
 import java.util.Locale;
+import java.util.TimeZone;
 
 public class HallOfFameActivity extends AppCompatActivity {
-
-    // 기간 선택 버튼
-    private TextView btnCurrent;
-    private TextView btnPrevious;
-    private TextView btnAll;
-
-    // 상단 배너
-    private TextView bannerMonth;
-    private TextView bannerSchool;
-    private String originalSchoolText;
-
-    // 순위 표시 영역
+    private static final String TAG = "ParentHof";
+    private static final int DEFAULT_TEXT_COLOR = Color.parseColor("#555555");
+    private TextView btnCurrent, btnPrevious, btnAll;
+    private TextView bannerMonth, bannerSchool, status;
     private View parentRanking;
-    private View centerRankingPlaceholder;
+    private int selectedPeriod = 0;
+    private int generation = 0;
+    private boolean started = false;
+    private ListenerRegistration rankingListener;
+    private UserRepository userRepository;
+    private KindergartenRepository kindergartenRepository;
+    private HallOfFameRepository hallRepository;
 
-    private static final int SELECTED_COLOR =
-            Color.parseColor("#FFAD00");
+    private final int[] initials = {R.id.text_hof_first_initial,
+            R.id.text_hof_second_initial, R.id.text_hof_third_initial};
+    private final int[] names = {R.id.text_hof_first_name,
+            R.id.text_hof_second_name, R.id.text_hof_third_name};
+    private final int[] counts = {R.id.text_hof_first_count,
+            R.id.text_hof_second_count, R.id.text_hof_third_count};
 
-    private static final int DEFAULT_TEXT_COLOR =
-            Color.parseColor("#555555");
+    private final int[] ranks = {R.id.text_hof_first_rank,
+            R.id.text_hof_second_rank, R.id.text_hof_third_rank};
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-
         EdgeToEdge.enable(this);
         setContentView(R.layout.activity_hall_of_fame);
-
-        // 상태바 및 하단 시스템 내비게이션 바 여백
-        BottomTabNavigator.applySystemBars(
-                findViewById(R.id.hof_root)
-        );
-
-        // 공통 TabBar 연결
-        // 홈의 하위 화면이므로 홈 탭 선택 색상 유지
-        BottomTabNavigator.setup(
-                this,
-                BottomTabNavigator.HOME
-        );
-
-        // 상단 뒤로가기
-        findViewById(R.id.btn_hof_back)
-                .setOnClickListener(v -> finish());
-
-        // 하단 홈 탭 클릭 시 실제 홈으로 이동
-        findViewById(R.id.tab_home)
-                .setOnClickListener(v -> goHome());
-
-        // 기간 선택 버튼 연결
+        BottomTabNavigator.applySystemBars(findViewById(R.id.hof_root));
+        BottomTabNavigator.setup(this, BottomTabNavigator.HOME);
+        findViewById(R.id.btn_hof_back).setOnClickListener(v -> finish());
+        findViewById(R.id.tab_home).setOnClickListener(v -> goHome());
         btnCurrent = findViewById(R.id.btn_hof_current);
         btnPrevious = findViewById(R.id.btn_hof_previous);
         btnAll = findViewById(R.id.btn_hof_all);
-
-        // 배너 연결
         bannerMonth = findViewById(R.id.text_hof_banner_month);
         bannerSchool = findViewById(R.id.text_hof_banner_school);
-
-        originalSchoolText = bannerSchool.getText().toString();
-
-        // 개인 순위 / 어린이집 순위 영역 연결
         parentRanking = findViewById(R.id.hof_parent_ranking);
-
-        centerRankingPlaceholder = findViewById(
-                R.id.hof_center_ranking_placeholder
-        );
-
+        status = findViewById(R.id.hof_status);
+        userRepository = new UserRepository();
+        kindergartenRepository = new KindergartenRepository();
+        hallRepository = new HallOfFameRepository(FirebaseFirestore.getInstance());
+        if (savedInstanceState != null) selectedPeriod = savedInstanceState.getInt("period", 0);
         btnCurrent.setOnClickListener(v -> showPeriod(0));
         btnPrevious.setOnClickListener(v -> showPeriod(1));
         btnAll.setOnClickListener(v -> showPeriod(2));
-
-        // 처음에는 이번 달 선택
-        showPeriod(0);
     }
 
-    // 명예의 전당에서 하단 홈 탭을 눌렀을 때
+    @Override
+    protected void onStart() {
+        super.onStart();
+        started = true;
+        showPeriod(selectedPeriod);
+    }
+
+    @Override
+    protected void onStop() {
+        started = false;
+        stopRanking();
+        super.onStop();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putInt("period", selectedPeriod);
+        super.onSaveInstanceState(outState);
+    }
+
+    private void stopRanking() {
+        generation++;
+        if (rankingListener != null) {
+            rankingListener.remove();
+            rankingListener = null;
+        }
+    }
+
+    private boolean active(int token) {
+        return started && token == generation && !isFinishing() && !isDestroyed();
+    }
+
     private void goHome() {
-
-        Intent intent = new Intent(
-                this,
-                MainActivity.class
-        );
-
-        intent.addFlags(
-                Intent.FLAG_ACTIVITY_CLEAR_TOP
-                        | Intent.FLAG_ACTIVITY_SINGLE_TOP
-        );
-
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         startActivity(intent);
         finish();
     }
 
-    // 0: 이번 달, 1: 지난 달, 2: 전체
     private void showPeriod(int period) {
-
-        // 선택 버튼 디자인 변경
+        stopRanking();
+        selectedPeriod = period;
         updateFilterButton(btnCurrent, period == 0);
         updateFilterButton(btnPrevious, period == 1);
         updateFilterButton(btnAll, period == 2);
-
-        // 전체는 어린이집 단위 순위
+        parentRanking.setVisibility(View.GONE);
         if (period == 2) {
-
-            parentRanking.setVisibility(View.GONE);
-
-            centerRankingPlaceholder.setVisibility(
-                    View.VISIBLE
-            );
-
             bannerMonth.setText("전체 어린이집 순위");
-
-            bannerSchool.setText(
-                    "순위 기준 확정 후 적용 예정"
-            );
-
+            bannerSchool.setText("순위 기준 확정 후 적용 예정");
+            showStatus("어린이집 순위는 기준 확정 후 표시됩니다.");
             return;
         }
+        Calendar month = Calendar.getInstance(TimeZone.getTimeZone("Asia/Seoul"));
+        if (period == 1) month.add(Calendar.MONTH, -1);
+        String yearMonth = HofDates.yearMonth(month.getTime());
+        bannerMonth.setText(String.format(Locale.KOREA, "%d월 %s",
+                month.get(Calendar.MONTH) + 1,
+                period == 0 ? "이달의 하원 천사" : "지난달의 하원 천사"));
+        bannerSchool.setText("우리 어린이집 가족들");
+        showStatus("순위를 불러오는 중입니다.");
+        if (!started) return;
+        final int token = generation;
+        userRepository.getCurrentUserInfo()
+                .addOnSuccessListener(user -> {
+                    if (!active(token)) return;
+                    if (user == null || user.kg_id == null || user.kg_id.trim().isEmpty()) {
+                        showStatus("소속 어린이집 정보가 없습니다.");
+                        return;
+                    }
+                    String kgId = user.kg_id;
+                    kindergartenRepository.getKindergarten(kgId)
+                            .addOnSuccessListener(kg -> {
+                                if (active(token) && kg != null && kg.name != null && !kg.name.trim().isEmpty()) {
+                                    bannerSchool.setText("서로 돕는 " + kg.name + " 가족들");
+                                }
+                            })
+                            .addOnFailureListener(e -> Log.w(TAG, "어린이집 이름 조회 실패", e));
+                    rankingListener = hallRepository.listenRanking(kgId, yearMonth, 3,
+                            new DataListener<List<HallOfFameRepository.RankEntry>>() {
+                                @Override
+                                public void onChanged(List<HallOfFameRepository.RankEntry> value) {
+                                    if (active(token)) renderRanking(value);
+                                }
+                                @Override
+                                public void onError(Exception e) {
+                                    if (active(token)) showError("순위를 불러오지 못했습니다.", e);
+                                }
+                            });
+                })
+                .addOnFailureListener(e -> {
+                    if (active(token)) showError("회원 정보를 불러오지 못했습니다.", e);
+                });
+    }
 
-        // 이번 달 또는 지난 달 개인 순위
+    private void renderRanking(List<HallOfFameRepository.RankEntry> entries) {
+        if (entries == null || entries.isEmpty()) {
+            parentRanking.setVisibility(View.GONE);
+            showStatus("해당 월의 하원 도움 기록이 없습니다.");
+            return;
+        }
+        for (int i = 0; i < 3; i++) setRankingItem(i, "—", "기록 없음", "", "—");
+        int slot = 0;
+        StringBuilder extra = new StringBuilder();
+        // Repository가 반환한 순서와 실제 순위를 그대로 사용한다.
+        for (HallOfFameRepository.RankEntry entry : entries) {
+            if (entry == null || entry.rank < 1 || entry.stat == null || entry.user == null) continue;
+            String name = entry.user.name;
+            if (name == null || name.trim().isEmpty()) name = "보호자";
+            name = name.trim();
+            String count = "하원 도움 " + entry.stat.help_count + "회";
+            if (slot < 3) {
+                String initial = name.substring(0, name.offsetByCodePoints(0, 1));
+                setRankingItem(slot, initial, name, count, String.valueOf(entry.rank));
+            } else {
+                if (extra.length() > 0) extra.append('\n');
+                extra.append("공동 ").append(entry.rank).append("위 · ")
+                        .append(name).append(" · ").append(count);
+            }
+            slot++;
+        }
+        if (slot == 0) {
+            parentRanking.setVisibility(View.GONE);
+            showStatus("해당 월의 하원 도움 기록이 없습니다.");
+            return;
+        }
         parentRanking.setVisibility(View.VISIBLE);
-
-        centerRankingPlaceholder.setVisibility(
-                View.GONE
-        );
-
-        Calendar targetMonth = Calendar.getInstance();
-
-        if (period == 1) {
-            targetMonth.add(Calendar.MONTH, -1);
-        }
-
-        int month = targetMonth.get(Calendar.MONTH) + 1;
-
-        String monthTitle = String.format(
-                Locale.KOREAN,
-                "%d월 %s",
-                month,
-                period == 0
-                        ? "이달의 하원 천사"
-                        : "지난달의 하원 천사"
-        );
-
-        bannerMonth.setText(monthTitle);
-        bannerSchool.setText(originalSchoolText);
-
-        if (period == 0) {
-
-            // 이번 달: Figma 기준 임시 데이터
-            setRankingItem(
-                    R.id.text_hof_first_initial,
-                    R.id.text_hof_first_name,
-                    R.id.text_hof_first_count,
-                    "이", "이지은", 14
-            );
-
-            setRankingItem(
-                    R.id.text_hof_second_initial,
-                    R.id.text_hof_second_name,
-                    R.id.text_hof_second_count,
-                    "박", "박소연", 11
-            );
-
-            setRankingItem(
-                    R.id.text_hof_third_initial,
-                    R.id.text_hof_third_name,
-                    R.id.text_hof_third_count,
-                    "최", "최은지", 9
-            );
-
-        } else {
-
-            // 지난 달: 화면 전환 테스트용 임시 데이터
-            setRankingItem(
-                    R.id.text_hof_first_initial,
-                    R.id.text_hof_first_name,
-                    R.id.text_hof_first_count,
-                    "박", "박소연", 12
-            );
-
-            setRankingItem(
-                    R.id.text_hof_second_initial,
-                    R.id.text_hof_second_name,
-                    R.id.text_hof_second_count,
-                    "최", "최은지", 10
-            );
-
-            setRankingItem(
-                    R.id.text_hof_third_initial,
-                    R.id.text_hof_third_name,
-                    R.id.text_hof_third_count,
-                    "이", "이지은", 8
-            );
-        }
+        if (extra.length() == 0) status.setVisibility(View.GONE);
+        else showStatus(extra.toString());
     }
 
-    // 기간 선택 버튼 색상 변경
-    private void updateFilterButton(
-            TextView button,
-            boolean selected
-    ) {
-
-        button.setBackgroundResource(
-                selected
-                        ? R.drawable.bg_hof_filter_selected
-                        : R.drawable.bg_hof_filter_default
-        );
-
-        button.setTextColor(
-                selected
-                        ? Color.WHITE
-                        : DEFAULT_TEXT_COLOR
-        );
+    private void setRankingItem(int index, String initial, String name, String count, String rank) {
+        ((TextView) findViewById(initials[index])).setText(initial);
+        ((TextView) findViewById(names[index])).setText(name);
+        ((TextView) findViewById(counts[index])).setText(count);
+        ((TextView) findViewById(ranks[index])).setText(rank);
     }
 
-    // 순위 한 명의 정보 표시
-    private void setRankingItem(
-            int initialId,
-            int nameId,
-            int countId,
-            String initial,
-            String name,
-            int count
-    ) {
+    private void updateFilterButton(TextView button, boolean selected) {
+        button.setBackgroundResource(selected ? R.drawable.bg_hof_filter_selected : R.drawable.bg_hof_filter_default);
+        button.setTextColor(selected ? Color.WHITE : DEFAULT_TEXT_COLOR);
+    }
 
-        TextView initialView = findViewById(initialId);
-        TextView nameView = findViewById(nameId);
-        TextView countView = findViewById(countId);
+    private void showStatus(String message) {
+        status.setText(message);
+        status.setVisibility(View.VISIBLE);
+    }
 
-        initialView.setText(initial);
-        nameView.setText(name);
-
-        countView.setText(
-                "하원 도움 " + count + "회"
-        );
+    private void showError(String message, Exception e) {
+        Log.e(TAG, message, e);
+        parentRanking.setVisibility(View.GONE);
+        showStatus(message);
     }
 }

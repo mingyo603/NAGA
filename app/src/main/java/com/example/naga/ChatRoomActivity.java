@@ -3,6 +3,23 @@ package com.example.naga;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.util.Log;
+import android.widget.Toast;
+import com.example.naga.data.chat.ChatRepository;
+import com.example.naga.data.common.FirestorePaths;
+import com.example.naga.data.common.model.ChatMessage;
+import com.example.naga.data.common.model.ChatRoom;
+import com.example.naga.data.common.repository.DataListener;
+import com.example.naga.data.noti.FirestoreNotificationSender;
+import com.example.naga.data.user.UserRepository;
+import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.ListenerRegistration;
+import com.google.firebase.Timestamp;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.TimeZone;
 import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
@@ -27,7 +44,16 @@ public class ChatRoomActivity extends AppCompatActivity {
     private EditText messageInput;
 
     private String roomId;
-    private ChatDemoStore.Room room;
+    private ChatRoom room;
+    private final UserRepository users = new UserRepository();
+    private final FirebaseFirestore db = FirebaseFirestore.getInstance();
+    private ChatRepository repository;
+    private ListenerRegistration roomRegistration, messageRegistration;
+    private final List<ChatMessage> messages = new ArrayList<>();
+    private String uid, myName, otherUid, otherName = "보호자", marking;
+    private boolean started, sending, messagesLoaded;
+    private int generation;
+    private View sendButton;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -62,13 +88,12 @@ public class ChatRoomActivity extends AppCompatActivity {
         // 채팅 목록에서 전달한 채팅방 ID
         roomId = getIntent().getStringExtra(EXTRA_ROOM_ID);
 
-        // 임시 데이터에서 해당 채팅방 찾기
-        room = ChatDemoStore.getRoom(roomId);
-
-        if (room == null) {
+        if (roomId == null || roomId.trim().isEmpty() || roomId.contains("/")) {
+            Toast.makeText(this, "채팅방 정보가 없습니다.", Toast.LENGTH_SHORT).show();
             finish();
             return;
         }
+        repository = new ChatRepository(db, new FirestoreNotificationSender(db));
 
         messageContainer = findViewById(
                 R.id.chat_messages_container
@@ -95,9 +120,11 @@ public class ChatRoomActivity extends AppCompatActivity {
                 R.id.text_chat_room_subtitle
         );
 
-        avatar.setText(room.initial);
-        name.setText(room.name);
-        subtitle.setText(room.subtitle);
+        avatar.setText("?");
+        name.setText("채팅");
+        subtitle.setText("채팅방 정보를 불러오는 중입니다.");
+        sendButton = findViewById(R.id.btn_chat_send);
+        updateComposer();
 
         // 뒤로가기
         findViewById(R.id.btn_chat_room_back)
@@ -120,81 +147,201 @@ public class ChatRoomActivity extends AppCompatActivity {
                 }
         );
 
-        // 채팅방 진입 시 읽지 않은 메시지 초기화
-        ChatDemoStore.markRead(roomId);
-
-        // 채팅 메시지 표시
-        renderMessages();
     }
 
-    // 입력한 메시지 전송
-    private void sendCurrentMessage() {
-
-        String text = messageInput
-                .getText()
-                .toString()
-                .trim();
-
-        // 빈 메시지는 전송하지 않음
-        if (text.isEmpty()) {
-            return;
-        }
-
-        // 테스트 저장소에 메시지 추가
-        ChatDemoStore.sendMessage(roomId, text);
-
-        // 입력창 비우기
-        messageInput.setText("");
-
-        // 화면에 새 메시지 표시
-        renderMessages();
-    }
-
-    // 채팅 메시지 전체 표시
-    private void renderMessages() {
-
+    @Override protected void onStart() {
+        super.onStart();
+        if (repository == null) return;
+        started = true;
+        int current = ++generation;
+        uid = users.getCurrentUserId();
+        room = null;
+        myName = null;
+        otherUid = null;
+        otherName = "보호자";
+        marking = null;
+        messagesLoaded = false;
+        messages.clear();
         messageContainer.removeAllViews();
+        updateComposer();
+        if (uid == null) { fail("로그인이 필요합니다.", null); return; }
+        final String owner = uid;
+        users.getUser(owner).addOnSuccessListener(user -> {
+            if (!isCurrent(current, owner)) return;
+            myName = user == null || user.name == null || user.name.trim().isEmpty() ? "보호자" : user.name;
+            updateComposer();
+        }).addOnFailureListener(e -> { if (isCurrent(current, owner)) fail("내 정보를 불러오지 못했습니다.", e); });
+        roomRegistration = FirestorePaths.chatRoom(db, roomId).addSnapshotListener((snap, e) -> {
+            if (!isCurrent(current, owner)) return;
+            if (e != null || snap == null || !snap.exists()) {
+                room = null;
+                if (messageRegistration != null) messageRegistration.remove();
+                messageRegistration = null;
+                messages.clear();
+                messagesLoaded = false;
+                messageContainer.removeAllViews();
+                fail("채팅방을 불러올 수 없습니다.", e);
+                return;
+            }
+            ChatRoom value = snap.toObject(ChatRoom.class);
+            if (value == null || value.otherUid(owner) == null) {
+                room = null;
+                fail("참여 중인 채팅방이 아닙니다.", null);
+                finish();
+                return;
+            }
+            room = value;
+            room.room_id = snap.getId();
+            if (otherUid == null) {
+                otherUid = room.otherUid(owner);
+                updateHeader();
+                users.getUser(otherUid).addOnSuccessListener(user -> {
+                    if (!isCurrent(current, owner)) return;
+                    otherName = user == null || user.name == null || user.name.trim().isEmpty() ? "보호자" : user.name;
+                    updateHeader();
+                    renderMessages(false);
+                }).addOnFailureListener(err -> {
+                    if (isCurrent(current, owner)) Log.w("ParentChatRoom", "상대 이름 조회 실패", err);
+                });
+            }
+            if (messageRegistration == null) {
+                messageRegistration = repository.listenMessages(roomId, new DataListener<List<ChatMessage>>() {
+                    @Override public void onChanged(List<ChatMessage> value) {
+                        if (!isCurrent(current, owner)) return;
+                        boolean initial = !messagesLoaded;
+                        messagesLoaded = true;
+                        messages.clear();
+                        messages.addAll(value);
+                        renderMessages(initial || nearBottom());
+                        updateComposer();
+                    }
+                    @Override public void onError(Exception err) {
+                        if (!isCurrent(current, owner)) return;
+                        messagesLoaded = false;
+                        fail("메시지를 불러오지 못했습니다.", err);
+                    }
+                });
+            }
+            updateComposer();
+            maybeMarkRead();
+        });
+        messageScroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> maybeMarkRead());
+    }
 
-        for (ChatDemoStore.Message message
-                : ChatDemoStore.getMessages(roomId)) {
+    private boolean isCurrent(int current, String owner) {
+        return started && generation == current && owner.equals(users.getCurrentUserId());
+    }
 
-            switch (message.type) {
+    @Override protected void onStop() {
+        started = false;
+        generation++;
+        if (roomRegistration != null) roomRegistration.remove();
+        if (messageRegistration != null) messageRegistration.remove();
+        roomRegistration = null;
+        messageRegistration = null;
+        super.onStop();
+    }
 
-                case ChatDemoStore.DATE:
-                    addCenterMessage(
-                            message.text,
-                            "#F3EAD5",
-                            "#988C70"
-                    );
-                    break;
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) maybeMarkRead();
+    }
 
-                case ChatDemoStore.SYSTEM_ACCEPT:
-                    addCenterMessage(
-                            message.text,
-                            "#E8DFFF",
-                            "#8069CB"
-                    );
-                    break;
+    private void updateHeader() {
+        ((TextView)findViewById(R.id.text_chat_room_avatar)).setText(initial());
+        ((TextView)findViewById(R.id.text_chat_room_name)).setText(otherName);
+        ((TextView)findViewById(R.id.text_chat_room_subtitle)).setText("보호자 채팅");
+    }
 
-                case ChatDemoStore.SYSTEM_DEPARTURE:
-                    addCenterMessage(
-                            message.text,
-                            "#DDF1D7",
-                            "#438A4D"
-                    );
-                    break;
+    private String initial() { return otherName.substring(0, otherName.offsetByCodePoints(0, 1)); }
 
-                case ChatDemoStore.RECEIVED:
-                case ChatDemoStore.SENT:
-                    addChatBubble(message);
-                    break;
+    private void updateComposer() {
+        if (sendButton == null) return;
+        boolean enabled = started && room != null && myName != null && messagesLoaded && !sending;
+        sendButton.setEnabled(enabled);
+        sendButton.setAlpha(enabled ? 1f : 0.5f);
+        messageInput.setEnabled(enabled);
+    }
+
+    private void fail(String message, Exception e) {
+        if (e != null) Log.e("ParentChatRoom", message, e);
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        updateComposer();
+    }
+
+    private void sendCurrentMessage() {
+        if (!started || room == null || myName == null || !messagesLoaded || sending
+                || !uid.equals(users.getCurrentUserId())) return;
+        String text = messageInput.getText().toString().trim();
+        if (text.isEmpty()) return;
+        sending = true;
+        updateComposer();
+        String owner = uid;
+        repository.sendText(room, owner, myName, text).addOnCompleteListener(task -> {
+            sending = false;
+            if (isFinishing() || isDestroyed() || !owner.equals(users.getCurrentUserId())) return;
+            if (task.isSuccessful()) {
+                if (messageInput.getText().toString().trim().equals(text)) messageInput.setText("");
+                if (started) messageScroll.post(() -> messageScroll.fullScroll(View.FOCUS_DOWN));
+            } else {
+                fail("메시지 전송에 실패했습니다. 다시 시도해 주세요.", task.getException());
+            }
+            updateComposer();
+        });
+    }
+
+    private boolean nearBottom() {
+        return messageScroll != null && !messageScroll.canScrollVertically(1);
+    }
+
+    private void maybeMarkRead() {
+        if (!started || !hasWindowFocus() || room == null || !messagesLoaded || messages.isEmpty()
+                || !nearBottom() || marking != null || !uid.equals(users.getCurrentUserId())) return;
+        String last = messages.get(messages.size() - 1).msg_id;
+        if (last == null || !last.equals(room.last_msg_id) || !room.hasUnreadFor(uid)) return;
+        final int current = generation;
+        final String owner = uid;
+        marking = last;
+        repository.markRead(roomId, owner, last).addOnCompleteListener(task -> {
+            if (!isCurrent(current, owner)) return;
+            marking = null;
+            if (task.isSuccessful()) {
+                if (room != null && room.last_read != null) room.last_read.put(owner, last);
+                maybeMarkRead();
+            } else Log.e("ParentChatRoom", "읽음 처리 실패", task.getException());
+        });
+    }
+
+    private static String format(Timestamp timestamp, String pattern) {
+        if (timestamp == null) return "";
+        SimpleDateFormat formatter = new SimpleDateFormat(pattern, Locale.KOREA);
+        formatter.setTimeZone(TimeZone.getTimeZone("Asia/Seoul"));
+        return formatter.format(timestamp.toDate());
+    }
+
+    private void renderMessages(boolean scrollBottom) {
+        int oldScroll = messageScroll.getScrollY();
+        messageContainer.removeAllViews();
+        String previousDate = "";
+        if (messagesLoaded && messages.isEmpty()) addCenterMessage("아직 메시지가 없습니다.", "#F3EAD5", "#988C70");
+        for (ChatMessage message : messages) {
+            String date = format(message.created_at, "yyyy년 M월 d일");
+            if (!date.isEmpty() && !date.equals(previousDate)) {
+                addCenterMessage(date, "#F3EAD5", "#988C70");
+                previousDate = date;
+            }
+            if ("SYSTEM".equals(message.msg_type)) {
+                addCenterMessage(message.content == null ? "" : message.content, "#E8DFFF", "#8069CB");
+            } else {
+                addChatBubble(message);
             }
         }
-
-        // 마지막 메시지가 보이도록 아래로 이동
-        messageScroll.post(() ->
-                messageScroll.fullScroll(View.FOCUS_DOWN)
-        );
+        messageScroll.post(() -> {
+            if (!started) return;
+            if (scrollBottom) messageScroll.fullScroll(View.FOCUS_DOWN);
+            else messageScroll.scrollTo(0, oldScroll);
+            maybeMarkRead();
+        });
     }
 
     // 날짜 및 시스템 메시지 표시
@@ -239,10 +386,10 @@ public class ChatRoomActivity extends AppCompatActivity {
     }
 
     // 일반 메시지 말풍선
-    private void addChatBubble(ChatDemoStore.Message message) {
+    private void addChatBubble(ChatMessage message) {
 
         boolean isMine =
-                message.type == ChatDemoStore.SENT;
+                uid.equals(message.sender_id);
 
         LinearLayout row = new LinearLayout(this);
 
@@ -267,7 +414,7 @@ public class ChatRoomActivity extends AppCompatActivity {
 
             TextView avatar = new TextView(this);
 
-            avatar.setText(room.initial);
+            avatar.setText(initial());
             avatar.setTextSize(12);
             avatar.setTextColor(Color.parseColor("#93674F"));
             avatar.setGravity(Gravity.CENTER);
@@ -290,7 +437,7 @@ public class ChatRoomActivity extends AppCompatActivity {
         // 메시지 말풍선
         TextView bubble = new TextView(this);
 
-        bubble.setText(message.text);
+        bubble.setText("IMAGE".equals(message.msg_type) ? "[이미지 메시지]" : message.content);
         bubble.setTextSize(13);
         bubble.setTextColor(Color.parseColor("#252525"));
 
@@ -331,7 +478,7 @@ public class ChatRoomActivity extends AppCompatActivity {
         // 메시지 시간
         TextView time = new TextView(this);
 
-        time.setText(message.time);
+        time.setText(format(message.created_at, "a h:mm"));
         time.setTextSize(9);
         time.setTextColor(Color.parseColor("#AAAAAA"));
         time.setGravity(Gravity.BOTTOM);

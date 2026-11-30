@@ -285,11 +285,18 @@ service cloud.firestore {
         && (!changed.hasAny(['accepts_requests']) || data.accepts_requests is bool);
     }
 
+    function validVerifiedEmail(email) {
+      return email is string && email != ''
+        && request.auth.token.get('email_verified', false) == true
+        && email == request.auth.token.get('email', '');
+    }
+
     function validPrivateUpdate() {
       let changed = request.resource.data.diff(resource.data).affectedKeys();
       let data = request.resource.data;
-      return changed.hasOnly(['phone', 'addresses', 'address', 'notification_settings', 'device_tokens'])
+      return changed.hasOnly(['phone', 'email', 'addresses', 'address', 'notification_settings', 'device_tokens'])
         && (!changed.hasAny(['phone']) || validPhone(data.phone))
+        && (!changed.hasAny(['email']) || validVerifiedEmail(data.get('email', null)))
         && (!changed.hasAny(['addresses']) || (data.addresses is map && data.addresses.size() > 0))
         && (!changed.hasAny(['address']) || !data.keys().hasAny(['address']))
         && (!changed.hasAny(['notification_settings']) || data.notification_settings is map)
@@ -998,8 +1005,32 @@ service cloud.firestore {
             );
         }
 
+        // 교사 원 가입 결과: 같은 쓰기에서 신청을 승인·거절한 그 원 교사가 → 신청한 교사에게
+        // - 알림 ID = join_result_{kgId}_{신청 시각 ms} → 신청 1건에 결과 알림 1개 (같은 Batch에서 여러 개 생성 불가)
+        // - 제목·본문은 실제 결정(승인 1 / 거절 2)에 맞는 고정 문구여야
+        function validTeacherResultNoti(kgId, toUid, notiId) {
+          let before = get(teacherRequestPath(kgId, toUid)).data;
+          let after = getAfter(teacherRequestPath(kgId, toUid)).data;
+          let d = request.resource.data;
+
+          return isTeacher(kgId)
+            && toUid != request.auth.uid
+            && exists(teacherRequestPath(kgId, toUid))
+            && before.status == 0
+            && before.user_id == toUid
+            && before.get('requested_at', null) is timestamp
+            && after.status in [1, 2]
+            && after.decided_by == request.auth.uid
+            && notiId == 'join_result_' + kgId + '_' + string(before.requested_at.toMillis())
+            && d.title == (after.status == 1 ? '원 가입 승인' : '원 가입 거절')
+            && d.get('body', null) == (after.status == 1
+              ? '원 가입 신청이 승인됐어요. 이제 우리 원 기능을 쓸 수 있어요'
+              : '원 가입 신청이 거절됐어요. 초대코드로 다시 신청할 수 있어요');
+        }
+
         // 알림 종류와 가리키는 대상이 맞고, 실제 이벤트·권한이 맞는지
-        function validNotiRef(toUid) {
+        // (원생 가입 결과 JOIN_RESULT + CHILD 는 서버 전용이라 여기서 허용하지 않음)
+        function validNotiRef(toUid, notiId) {
           let d = request.resource.data;
 
           return (
@@ -1017,6 +1048,12 @@ service cloud.firestore {
               && d.get('ref_id', null) is string
               && exists(pickupPath(d.ref_id))
               && validPickupNoti(d.noti_type, d.ref_id, toUid)
+            )
+            || (
+              d.noti_type == 'JOIN_RESULT'
+              && d.get('ref_type', null) == 'KINDERGARTEN'
+              && d.get('ref_id', null) is string
+              && validTeacherResultNoti(d.ref_id, toUid, notiId)
             );
         }
 
@@ -1113,7 +1150,7 @@ service cloud.firestore {
               'noti_id', 'noti_type', 'title', 'body',
               'ref_type', 'ref_id', 'is_read', 'created_at'
             ])
-            && validNotiRef(uid)
+            && validNotiRef(uid, notiId)
             && request.resource.data.title is string
             && request.resource.data.title.size() > 0
             && request.resource.data.title.size() <= 128
