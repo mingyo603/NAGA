@@ -2,7 +2,8 @@ const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { getFirestore, FieldValue, Timestamp } = require("firebase-admin/firestore");
 const {
   createNotificationInTx,
-  childJoinRequestNotification
+  childJoinRequestNotification,
+  childJoinResultNotification
 } = require("./enrollmentNotifications");
 
 const PENDING = 0;
@@ -639,6 +640,48 @@ exports.requestEnrollment = onCall(
   }
 );
 
+// 보호자가 승인 대기 중인 아이의 가입 신청만 취소한다.
+exports.cancelChildEnrollment = onCall(async (request) => {
+  const uid = requireAuth(request);
+  const childId = request.data?.child_id;
+
+  if (!validId(childId)) {
+    throw new HttpsError("invalid-argument", "아이 ID가 올바르지 않습니다.");
+  }
+
+  const db = getFirestore();
+  const childRef = db.doc(`children/${childId}`);
+  const userRef = db.doc(`users/${uid}`);
+
+  await db.runTransaction(async (tx) => {
+    const user = (await tx.get(userRef)).data();
+    const child = (await tx.get(childRef)).data();
+
+    if (!user || user.role !== "PARENT") {
+      throw new HttpsError("permission-denied", "보호자 계정만 신청을 취소할 수 있습니다.");
+    }
+    if (!child) {
+      throw new HttpsError("not-found", "아이 정보를 찾을 수 없습니다.");
+    }
+    if (!Array.isArray(child.guardian_ids) || !child.guardian_ids.includes(uid)) {
+      throw new HttpsError("permission-denied", "해당 아이의 보호자만 신청을 취소할 수 있습니다.");
+    }
+    if (child.status !== PENDING) {
+      throw new HttpsError("failed-precondition", "승인 대기 중인 신청만 취소할 수 있습니다.");
+    }
+
+    tx.update(childRef, {
+      kg_id: null,
+      class_id: null,
+      status: NOT_ENROLLED,
+      decided_at: null,
+      decided_by: null
+    });
+  });
+
+  return { child_id: childId, status: NOT_ENROLLED };
+});
+
 // 담당 교사의 원생 가입 승인 및 거절
 exports.decideChildEnrollment = onCall(
   async (request) => {
@@ -768,6 +811,23 @@ exports.decideChildEnrollment = onCall(
         guardianRefs.push(guardianRef);
       }
 
+      // 결과 알림 받을 보호자: guardian_ids 중 사용자 문서가 실제로 있고 역할이 PARENT인 계정만
+      // (알림에 아이 이름이 들어가므로 수신 자격을 확인한다. 트랜잭션은 읽기를 쓰기보다 먼저 끝내야 한다)
+      const guardianIds = Array.isArray(child.guardian_ids)
+        ? [...new Set(child.guardian_ids.filter(validId))]
+        : [];
+
+      const guardianSnapshots = guardianIds.length > 0
+        ? await tx.getAll(
+          ...guardianIds.map((id) => db.doc(`users/${id}`))
+        )
+        : [];
+
+      const recipients = guardianSnapshots
+        .filter((snapshot) =>
+          snapshot.exists && snapshot.get("role") === "PARENT")
+        .map((snapshot) => snapshot.id);
+
       tx.update(childRef, {
         status: status,
         decided_at: FieldValue.serverTimestamp(),
@@ -778,6 +838,21 @@ exports.decideChildEnrollment = onCall(
         tx.update(guardianRef, {
           kg_id: child.kg_id
         });
+      }
+
+      // 보호자에게 가입 결과 알림 (결정과 같은 트랜잭션)
+      // → 결정이 저장될 때만 정확히 한 번 생기고, 이미 처리된 신청은 위에서 거부되어 다시 가지 않는다.
+      for (const guardianUid of recipients) {
+        createNotificationInTx(
+          tx,
+          db,
+          guardianUid,
+          childJoinResultNotification(
+            child.name,
+            childId,
+            status === APPROVED
+          )
+        );
       }
     });
 

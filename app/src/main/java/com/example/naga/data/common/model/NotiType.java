@@ -14,6 +14,8 @@ public enum NotiType {
 
     // 교사
     JOIN_REQUEST,             // 가입 요청 (원생 가입 요청 / 교사 원 가입 신청)
-    PICKUP_GUARDIAN_CHANGED   // 당일 하원 담당자 변경
+    PICKUP_GUARDIAN_CHANGED, // 당일 하원 담당자 변경
 
+    // 보호자·교사 공통
+    JOIN_RESULT               // 가입 결과 (보호자: 원생 가입 승인·거절 / 교사: 원 가입 승인·거절)
 }

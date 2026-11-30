@@ -131,12 +131,6 @@ public class AddressSearchActivity extends Activity {
 
                 String roadAddress = address.trim();
 
-                Toast.makeText(
-                        AddressSearchActivity.this,
-                        "주소 위치를 확인하고 있습니다.",
-                        Toast.LENGTH_SHORT
-                ).show();
-
                 searchAddressCoordinate(zipcode, roadAddress);
             });
         }
