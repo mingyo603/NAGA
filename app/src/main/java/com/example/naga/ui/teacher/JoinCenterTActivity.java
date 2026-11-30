@@ -8,6 +8,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 import android.content.Context;
+import android.content.Intent;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -18,6 +19,7 @@ import com.example.naga.R;
 import com.example.naga.data.common.model.Kindergarten;
 import com.example.naga.data.kindergarten.KindergartenRepository;
 import com.example.naga.data.kindergarten.TeacherEnrollmentRepository;
+import com.example.naga.ui.center.JoinCenterWaitingTActivity;
 import com.google.android.material.button.MaterialButton;
 
 public class JoinCenterTActivity extends AppCompatActivity {
@@ -253,9 +255,6 @@ public class JoinCenterTActivity extends AppCompatActivity {
 
     /**
      * 백엔드에 초대 코드 검증 요청
-     *
-     * KindergartenRepository
-     * -> verifyKindergartenInviteCode
      */
     private void checkCenterCode(String code) {
 
@@ -376,9 +375,6 @@ public class JoinCenterTActivity extends AppCompatActivity {
 
     /**
      * 백엔드에 선생님 가입 요청
-     *
-     * TeacherEnrollmentRepository
-     * -> requestTeacherEnrollment
      */
     private void submitEnrollment() {
 
@@ -412,16 +408,15 @@ public class JoinCenterTActivity extends AppCompatActivity {
 
                     isSubmitting = false;
 
-                    btnRequestJoin.setText("요청 완료");
-                    btnRequestJoin.setEnabled(false);
-
-                    Toast.makeText(
-                            this,
-                            "가입 요청을 보냈습니다.\n기존 선생님의 승인을 기다려주세요.",
-                            Toast.LENGTH_LONG
-                    ).show();
-
                     hideKeyboard();
+
+                    Intent intent = new Intent(
+                            JoinCenterTActivity.this,
+                            JoinCenterWaitingTActivity.class
+                    );
+
+                    startActivity(intent);
+                    finish();
                 })
                 .addOnFailureListener(e -> {
 
