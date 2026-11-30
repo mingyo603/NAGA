@@ -218,6 +218,30 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- 선생님 원 가입 화면 -->
+        <activity
+            android:name="com.example.naga.ui.teacher.JoinCenterTActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 가입 완료 화면 -->
+        <activity
+            android:name="com.example.naga.ui.center.CenterJoinSuccessActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 가입 거절 화면 -->
+        <activity
+            android:name="com.example.naga.ui.center.CenterJoinRejectedActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 교사 알림 화면 -->
+        <activity
+            android:name="com.example.naga.ui.teacher.TeacherNotificationActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
     </application>
 
 </manifest>
