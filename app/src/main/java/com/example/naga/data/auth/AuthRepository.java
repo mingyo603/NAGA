@@ -691,6 +691,12 @@ public class AuthRepository {
 
     // 회원정보는 저장됐는데 아이 등록만 실패했을 때(SignupChildException) 아이 등록만 재시도
     public Task<Void> retrySignupChild(Child child, String relation) {
+        return retrySignupChildWithId(child, relation)
+                .onSuccessTask(id -> Tasks.<Void>forResult(null));
+    }
+
+    // 사진 저장 등 후속 처리에 필요한 서버 발급 아이 ID를 반환한다.
+    public Task<String> retrySignupChildWithId(Child child, String relation) {
         if (firebaseAuth.getCurrentUser() == null) {
             return error("로그인이 필요합니다.");
         }
@@ -701,12 +707,17 @@ public class AuthRepository {
             return Tasks.forException(e);
         }
 
-        return registerSignupChild(child, relation);
+        return registerSignupChildWithId(child, relation);
     }
 
-    // 회원가입 아이 등록 (서버 registerChild)
-    // 요청 ID가 "signup"으로 고정이라 여러 번 불러도 아이는 1명만 생긴다
+    // 기존 회원가입 호출의 반환 타입은 유지한다.
     private Task<Void> registerSignupChild(Child child, String relation) {
+        return registerSignupChildWithId(child, relation)
+                .onSuccessTask(id -> Tasks.<Void>forResult(null));
+    }
+
+    // 같은 signup 요청 ID를 재사용하므로 아이가 중복 생성되지 않는다.
+    private Task<String> registerSignupChildWithId(Child child, String relation) {
         return new ChildRepository()
                 .addChild(child, relation, ChildRepository.SIGNUP_REQUEST_ID)
                 .continueWithTask(task -> {
@@ -716,7 +727,7 @@ public class AuthRepository {
                         );
                     }
 
-                    return Tasks.<Void>forResult(null);
+                    return Tasks.forResult(task.getResult());
                 });
     }
 
