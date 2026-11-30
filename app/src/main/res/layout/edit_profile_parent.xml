@@ -78,7 +78,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="24dp"
-                android:text="이름"
+                android:text="보호자 이름"
                 android:textSize="13sp"
                 android:textColor="#757575" />
 
@@ -104,159 +104,40 @@
                 android:textSize="11sp"
                 android:visibility="gone" />
 
-            <!-- 휴대폰 번호 -->
+            <!-- 아이 이름 -->
             <TextView
-                android:id="@+id/tv_phone_label"
+                android:id="@+id/tv_child_name_label"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
-                android:text="휴대폰 번호"
-                android:textSize="13sp"
-                android:textColor="#757575" />
-
-            <LinearLayout
-                android:id="@+id/layout_phone"
-                android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:layout_marginTop="6dp"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:paddingHorizontal="16dp"
-                android:background="@drawable/edittext_bg">
-
-                <EditText
-                    android:id="@+id/et_phone"
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_weight="1"
-                    android:background="@null"
-                    android:hint="01012345678"
-                    android:inputType="phone"
-                    android:maxLength="11"
-                    android:textSize="14sp"
-                    android:textColor="#212121"
-                    android:saveEnabled="false" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btn_resend"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:text="전송"
-                    android:textSize="12sp"
-                    android:textColor="#FFFFFF"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    app:backgroundTint="#D6D6D6"
-                    app:cornerRadius="8dp" />
-
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/tv_phone_error"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:textSize="11sp"
-                android:visibility="gone" />
-
-            <!-- 휴대폰 인증번호 -->
-            <TextView
-                android:id="@+id/tv_code_label"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:text="인증번호"
-                android:textSize="13sp"
-                android:textColor="#757575" />
-
-            <LinearLayout
-                android:id="@+id/layout_code"
-                android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:layout_marginTop="6dp"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:paddingHorizontal="16dp"
-                android:background="@drawable/edittext_bg">
-
-                <EditText
-                    android:id="@+id/et_code"
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_weight="1"
-                    android:background="@null"
-                    android:hint="인증번호 6자리"
-                    android:inputType="number"
-                    android:maxLength="6"
-                    android:textSize="14sp"
-                    android:textColor="#212121"
-                    android:saveEnabled="false" />
-
-                <TextView
-                    android:id="@+id/tv_timer"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="05:00"
-                    android:textSize="14sp"
-                    android:textStyle="bold"
-                    android:textColor="#FFB300"
-                    android:visibility="gone" />
-
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/tv_code_error"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:textSize="11sp"
-                android:visibility="gone" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btn_verify"
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:layout_marginTop="8dp"
-                android:text="인증 완료"
-                android:textSize="14sp"
-                android:textStyle="bold"
-                android:textColor="#FFFFFF"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                app:backgroundTint="#D6D6D6"
-                app:cornerRadius="10dp" />
-
-            <!-- 아이디 -->
-            <TextView
-                android:id="@+id/tv_email_label"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:text="아이디 (이메일)"
+                android:text="아이 이름"
                 android:textSize="13sp"
                 android:textColor="#757575" />
 
             <EditText
-                android:id="@+id/et_email"
+                android:id="@+id/et_child_name"
                 android:layout_width="match_parent"
                 android:layout_height="52dp"
                 android:layout_marginTop="6dp"
-                android:paddingHorizontal="16dp"
                 android:background="@drawable/edittext_bg"
-                android:hint="이메일을 입력해주세요"
-                android:inputType="textEmailAddress"
+                android:paddingHorizontal="16dp"
+                android:hint="아이 이름을 입력해주세요"
                 android:textSize="14sp"
                 android:textColor="#212121"
+                android:inputType="textPersonName"
                 android:singleLine="true"
+                android:maxLength="100"
                 android:saveEnabled="false" />
 
             <TextView
-                android:id="@+id/tv_email_error"
+                android:id="@+id/tv_child_name_error"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
                 android:textSize="11sp"
                 android:visibility="gone" />
+
+
 
             <!-- 현재 비밀번호 -->
             <TextView
@@ -416,6 +297,127 @@
                 android:layout_marginTop="4dp"
                 android:textSize="11sp"
                 android:visibility="gone" />
+            <!-- 휴대폰 번호 -->
+            <TextView
+                android:id="@+id/tv_phone_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="휴대폰 번호"
+                android:textSize="13sp"
+                android:textColor="#757575" />
+
+            <LinearLayout
+                android:id="@+id/layout_phone"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingHorizontal="16dp"
+                android:background="@drawable/edittext_bg">
+
+                <EditText
+                    android:id="@+id/et_phone"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@null"
+                    android:hint="01012345678"
+                    android:inputType="phone"
+                    android:maxLength="11"
+                    android:textSize="14sp"
+                    android:textColor="#212121"
+                    android:saveEnabled="false" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_resend"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:text="전송"
+                    android:textSize="12sp"
+                    android:textColor="#FFFFFF"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    app:backgroundTint="#D6D6D6"
+                    app:cornerRadius="8dp" />
+
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tv_phone_error"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textSize="11sp"
+                android:visibility="gone" />
+
+            <!-- 휴대폰 인증번호 -->
+            <TextView
+                android:id="@+id/tv_code_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="인증번호"
+                android:textSize="13sp"
+                android:textColor="#757575" />
+
+            <LinearLayout
+                android:id="@+id/layout_code"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingHorizontal="16dp"
+                android:background="@drawable/edittext_bg">
+
+                <EditText
+                    android:id="@+id/et_code"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@null"
+                    android:hint="인증번호 6자리"
+                    android:inputType="number"
+                    android:maxLength="6"
+                    android:textSize="14sp"
+                    android:textColor="#212121"
+                    android:saveEnabled="false" />
+
+                <TextView
+                    android:id="@+id/tv_timer"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="05:00"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    android:textColor="#FFB300"
+                    android:visibility="gone" />
+
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tv_code_error"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textSize="11sp"
+                android:visibility="gone" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_verify"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="8dp"
+                android:text="인증 완료"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:textColor="#FFFFFF"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                app:backgroundTint="#D6D6D6"
+                app:cornerRadius="10dp" />
 
         </LinearLayout>
 
