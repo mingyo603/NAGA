@@ -8,12 +8,9 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
-import android.text.InputFilter;
-import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -24,6 +21,7 @@ import com.example.naga.R;
 import com.example.naga.data.child.ChildRepository;
 import com.example.naga.data.common.model.Child;
 import com.example.naga.data.common.model.Kindergarten;
+import com.example.naga.data.common.model.User;
 import com.example.naga.data.kindergarten.KindergartenRepository;
 import com.example.naga.data.kindergarten.KindergartenManagementRepository;
 import com.example.naga.data.kindergarten.TeacherEnrollmentRepository;
@@ -36,9 +34,8 @@ import com.google.firebase.firestore.QuerySnapshot;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class JoinRequestActivity extends AppCompatActivity {
@@ -93,6 +90,9 @@ public class JoinRequestActivity extends AppCompatActivity {
         String detail;
         String status;
         String type;
+
+        // 가입 신청 당시 입력한 반 이름
+        String className = "";
 
         boolean processing;
 
@@ -799,16 +799,24 @@ public class JoinRequestActivity extends AppCompatActivity {
                     for (com.example.naga.data.common.model.TeacherRequest request : requests) {
 
                         if (request == null) {
-                            finishOneItem(remaining, this::loadCompletedTeacherRequests);
+                            finishOneItem(
+                                    remaining,
+                                    this::loadCompletedTeacherRequests
+                            );
                             continue;
                         }
 
                         String uid = request.user_id;
 
                         if (uid == null || uid.trim().isEmpty()) {
-                            finishOneItem(remaining, this::loadCompletedTeacherRequests);
+                            finishOneItem(
+                                    remaining,
+                                    this::loadCompletedTeacherRequests
+                            );
                             continue;
                         }
+
+                        uid = uid.trim();
 
                         RequestItem item = new RequestItem(
                                 uid,
@@ -819,6 +827,11 @@ public class JoinRequestActivity extends AppCompatActivity {
 
                         pendingRequests.add(item);
 
+                        // 사용자 정보와 가입 신청 문서를 동시에 조회
+                        AtomicInteger itemReadsRemaining =
+                                new AtomicInteger(2);
+
+                        // 사용자 이름 조회
                         db.collection("users")
                                 .document(uid)
                                 .get()
@@ -841,9 +854,9 @@ public class JoinRequestActivity extends AppCompatActivity {
 
                                     item.updateInitial();
 
-                                    finishOneItem(
-                                            remaining,
-                                            this::loadCompletedTeacherRequests
+                                    finishTeacherRequestRead(
+                                            itemReadsRemaining,
+                                            remaining
                                     );
                                 })
                                 .addOnFailureListener(e -> {
@@ -851,9 +864,43 @@ public class JoinRequestActivity extends AppCompatActivity {
                                     item.name = "이름 확인 불가";
                                     item.updateInitial();
 
-                                    finishOneItem(
-                                            remaining,
-                                            this::loadCompletedTeacherRequests
+                                    finishTeacherRequestRead(
+                                            itemReadsRemaining,
+                                            remaining
+                                    );
+                                });
+
+                        // 신청 당시 입력한 반 이름 조회
+                        db.collection("kindergartens")
+                                .document(currentKgId)
+                                .collection("teacher_requests")
+                                .document(uid)
+                                .get()
+                                .addOnSuccessListener(requestDocument -> {
+
+                                    if (requestDocument.exists()) {
+
+                                        String requestedClassName =
+                                                requestDocument.getString("class_name");
+
+                                        item.className =
+                                                requestedClassName == null
+                                                        ? ""
+                                                        : requestedClassName.trim();
+                                    }
+
+                                    finishTeacherRequestRead(
+                                            itemReadsRemaining,
+                                            remaining
+                                    );
+                                })
+                                .addOnFailureListener(e -> {
+
+                                    item.className = "";
+
+                                    finishTeacherRequestRead(
+                                            itemReadsRemaining,
+                                            remaining
                                     );
                                 });
                     }
@@ -867,6 +914,21 @@ public class JoinRequestActivity extends AppCompatActivity {
                             e
                     );
                 });
+    }
+
+    // 선생님 가입 요청의 비동기 조회 2개가 모두 끝났는지 확인
+    void finishTeacherRequestRead(
+            AtomicInteger itemReadsRemaining,
+            AtomicInteger requestRemaining
+    ) {
+
+        if (itemReadsRemaining.decrementAndGet() == 0) {
+
+            finishOneItem(
+                    requestRemaining,
+                    this::loadCompletedTeacherRequests
+            );
+        }
     }
 
     void loadCompletedTeacherRequests() {
@@ -930,6 +992,14 @@ public class JoinRequestActivity extends AppCompatActivity {
                     "",
                     TYPE_TEACHER
             );
+
+            // 처리 완료된 신청 문서에서도 반 이름 가져오기
+            String requestedClassName =
+                    document.getString("class_name");
+
+            item.className = requestedClassName == null
+                    ? ""
+                    : requestedClassName.trim();
 
             target.add(item);
 
@@ -1563,7 +1633,7 @@ public class JoinRequestActivity extends AppCompatActivity {
                         Toast.LENGTH_SHORT
                 ).show();
 
-                // 승인된 선생님의 담당 반 생성
+                // 신청 당시 입력한 반 이름으로 담임 교사 선택창 표시
                 showCreateTeacherClassDialog(item);
 
             } else {
@@ -1594,7 +1664,7 @@ public class JoinRequestActivity extends AppCompatActivity {
         });
     }
 
-    // 승인된 선생님의 담당 반 이름 입력창
+    // 신청자가 입력한 반 이름을 사용해 담임 교사 선택창 표시
     void showCreateTeacherClassDialog(RequestItem item) {
 
         if (item == null
@@ -1611,70 +1681,165 @@ public class JoinRequestActivity extends AppCompatActivity {
             return;
         }
 
-        EditText editText = new EditText(this);
-
-        editText.setHint("예: 햇살반");
-        editText.setSingleLine(true);
-        editText.setInputType(InputType.TYPE_CLASS_TEXT);
-
-        editText.setFilters(new InputFilter[]{
-                new InputFilter.LengthFilter(20)
-        });
-
-        editText.setPadding(
-                dp(16),
-                dp(12),
-                dp(16),
-                dp(12)
-        );
-
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("담당 반 만들기")
-                .setMessage(
-                        item.name + " 선생님이 담당할 반 이름을 입력해 주세요."
-                )
-                .setView(editText)
-                .setCancelable(false)
-                .setPositiveButton("반 만들기", null)
-                .create();
-
-        dialog.show();
-
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                .setOnClickListener(v -> {
-
-                    String className = editText.getText()
-                            .toString()
-                            .trim();
-
-                    if (className.isEmpty()) {
-
-                        editText.setError("반 이름을 입력해 주세요.");
-                        return;
-                    }
-
-                    createTeacherClass(
-                            item,
-                            className,
-                            dialog
-                    );
-                });
-    }
-
-    // 승인된 선생님의 담당 반 생성
-    void createTeacherClass(
-            RequestItem item,
-            String className,
-            AlertDialog dialog
-    ) {
-
-        if (item == null
-                || item.childId == null
-                || item.childId.trim().isEmpty()) {
+        if (item.className == null || item.className.trim().isEmpty()) {
 
             Toast.makeText(
                     this,
-                    "선생님 정보를 확인할 수 없습니다.",
+                    "신청자가 입력한 반 이름을 확인할 수 없습니다.",
+                    Toast.LENGTH_LONG
+            ).show();
+
+            reloadRequests();
+            return;
+        }
+
+        if (currentKgId == null || currentKgId.trim().isEmpty()) {
+
+            Toast.makeText(
+                    this,
+                    "소속 원 정보를 확인할 수 없습니다.",
+                    Toast.LENGTH_SHORT
+            ).show();
+
+            reloadRequests();
+            return;
+        }
+
+        String className = item.className.trim();
+
+        Toast.makeText(
+                this,
+                className + " 담임 교사 목록을 불러옵니다.",
+                Toast.LENGTH_SHORT
+        ).show();
+
+        kindergartenRepository.getTeachers(currentKgId)
+                .addOnSuccessListener(teachers -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    if (teachers == null || teachers.isEmpty()) {
+
+                        Toast.makeText(
+                                this,
+                                "선택할 수 있는 교사가 없습니다.",
+                                Toast.LENGTH_LONG
+                        ).show();
+
+                        reloadRequests();
+                        return;
+                    }
+
+                    // 이름과 UID가 유효한 교사만 선택 목록에 추가
+                    ArrayList<User> availableTeachers = new ArrayList<>();
+
+                    for (User teacher : teachers) {
+
+                        if (teacher == null
+                                || teacher.user_id == null
+                                || teacher.user_id.trim().isEmpty()) {
+                            continue;
+                        }
+
+                        if (teacher.name == null
+                                || teacher.name.trim().isEmpty()) {
+                            continue;
+                        }
+
+                        availableTeachers.add(teacher);
+                    }
+
+                    if (availableTeachers.isEmpty()) {
+
+                        Toast.makeText(
+                                this,
+                                "선택할 수 있는 교사 정보가 없습니다.",
+                                Toast.LENGTH_LONG
+                        ).show();
+
+                        reloadRequests();
+                        return;
+                    }
+
+                    String[] teacherNames =
+                            new String[availableTeachers.size()];
+
+                    for (int i = 0; i < availableTeachers.size(); i++) {
+
+                        teacherNames[i] =
+                                availableTeachers.get(i).name.trim();
+                    }
+
+                    AlertDialog dialog = new AlertDialog.Builder(this)
+                            .setTitle(className + " 담임 교사 선택")
+                            .setMessage(
+                                    "반을 담당할 교사를 선택해 주세요."
+                            )
+                            .setItems(teacherNames, (dialogInterface, which) -> {
+
+                                User selectedTeacher =
+                                        availableTeachers.get(which);
+
+                                createTeacherClass(
+                                        item,
+                                        selectedTeacher
+                                );
+                            })
+                            .setNegativeButton("취소", (dialogInterface, which) -> {
+                                reloadRequests();
+                            })
+                            .create();
+
+                    showStyledDialog(
+                            dialog,
+                            className + " 담임 교사 선택",
+                            0xFFFFB21E
+                    );
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    showError(
+                            "담임 교사 목록을 불러오지 못했습니다.",
+                            e
+                    );
+
+                    reloadRequests();
+                });
+    }
+
+    // 선택한 교사를 담임으로 반 생성
+    void createTeacherClass(
+            RequestItem item,
+            User selectedTeacher
+    ) {
+
+        if (item == null
+                || item.className == null
+                || item.className.trim().isEmpty()) {
+
+            Toast.makeText(
+                    this,
+                    "반 이름을 확인할 수 없습니다.",
+                    Toast.LENGTH_SHORT
+            ).show();
+
+            reloadRequests();
+            return;
+        }
+
+        if (selectedTeacher == null
+                || selectedTeacher.user_id == null
+                || selectedTeacher.user_id.trim().isEmpty()) {
+
+            Toast.makeText(
+                    this,
+                    "선택한 교사 정보를 확인할 수 없습니다.",
                     Toast.LENGTH_SHORT
             ).show();
 
@@ -1692,85 +1857,29 @@ public class JoinRequestActivity extends AppCompatActivity {
             return;
         }
 
-        String requestedKgId = currentKgId;
-        String applicantUid = item.childId;
+        String className = item.className.trim();
+        String selectedTeacherUid = selectedTeacher.user_id.trim();
 
-        TextView positiveButton = dialog.getButton(
-                AlertDialog.BUTTON_POSITIVE
-        );
-
-        positiveButton.setEnabled(false);
-        positiveButton.setText("생성 중...");
-
-        // 해당 선생님에게 이미 담당 반이 있는지 확인
-        db.collection("kindergartens")
-                .document(requestedKgId)
-                .collection("classes")
-                .whereEqualTo("teacher_id", applicantUid)
-                .limit(1)
-                .get()
-                .addOnSuccessListener(snapshot -> {
+        // 선택한 교사의 UID를 담임으로 지정
+        kindergartenRepository.createClass(
+                        currentKgId,
+                        className,
+                        selectedTeacherUid
+                )
+                .addOnSuccessListener(createdClassId -> {
 
                     if (isFinishing() || isDestroyed()) {
                         return;
                     }
 
-                    // 이미 담당 반이 있으면 중복 생성하지 않음
-                    if (!snapshot.isEmpty()) {
+                    Toast.makeText(
+                            this,
+                            className + " 생성 완료\n"
+                                    + selectedTeacher.name + " 선생님이 담임으로 지정되었습니다.",
+                            Toast.LENGTH_LONG
+                    ).show();
 
-                        dialog.dismiss();
-
-                        Toast.makeText(
-                                this,
-                                "이미 담당 반이 등록되어 있습니다.",
-                                Toast.LENGTH_SHORT
-                        ).show();
-
-                        reloadRequests();
-                        return;
-                    }
-
-                    Map<String, Object> classData = new HashMap<>();
-
-                    classData.put("name", className);
-                    classData.put("teacher_id", applicantUid);
-
-                    // 반 문서 생성
-                    db.collection("kindergartens")
-                            .document(requestedKgId)
-                            .collection("classes")
-                            .add(classData)
-                            .addOnSuccessListener(documentReference -> {
-
-                                if (isFinishing() || isDestroyed()) {
-                                    return;
-                                }
-
-                                dialog.dismiss();
-
-                                Toast.makeText(
-                                        this,
-                                        className + " 생성이 완료되었습니다.",
-                                        Toast.LENGTH_SHORT
-                                ).show();
-
-                                reloadRequests();
-                            })
-                            .addOnFailureListener(e -> {
-
-                                if (isFinishing() || isDestroyed()) {
-                                    return;
-                                }
-
-                                positiveButton.setEnabled(true);
-                                positiveButton.setText("다시 시도");
-
-                                Toast.makeText(
-                                        this,
-                                        "반 생성에 실패했습니다. 권한을 확인해 주세요.",
-                                        Toast.LENGTH_LONG
-                                ).show();
-                            });
+                    reloadRequests();
                 })
                 .addOnFailureListener(e -> {
 
@@ -1778,14 +1887,13 @@ public class JoinRequestActivity extends AppCompatActivity {
                         return;
                     }
 
-                    positiveButton.setEnabled(true);
-                    positiveButton.setText("다시 시도");
+                    showError(
+                            "반 생성에 실패했습니다.",
+                            e
+                    );
 
-                    Toast.makeText(
-                            this,
-                            "담당 반 정보를 확인하지 못했습니다.",
-                            Toast.LENGTH_LONG
-                    ).show();
+                    // 승인 상태는 유지하고 담임 교사 선택을 다시 할 수 있도록 함
+                    showCreateTeacherClassDialog(item);
                 });
     }
 
