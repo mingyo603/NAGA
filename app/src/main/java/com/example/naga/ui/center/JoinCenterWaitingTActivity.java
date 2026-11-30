@@ -1,5 +1,6 @@
 package com.example.naga.ui.center;
 
+import android.content.Intent;
 import android.os.Bundle;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -7,40 +8,47 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.example.naga.R;
+import com.example.naga.data.kindergarten.KindergartenRepository;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.ListenerRegistration;
 
 public class JoinCenterWaitingTActivity extends AppCompatActivity {
 
-    // 이전 화면에서 전달할 데이터 키
     public static final String EXTRA_CENTER_ID = "centerId";
     public static final String EXTRA_CENTER_NAME = "centerName";
-    public static final String EXTRA_CLASS_NAME = "className";
+
+    private static final int TEACHER_PENDING = 0;
+    private static final int TEACHER_APPROVED = 1;
+    private static final int TEACHER_REJECTED = 2;
 
     TextView tvCenterName;
-    TextView tvClassName;
     TextView tvRetryCode;
 
     String centerId;
     String centerName;
-    String className;
+
+    private String uid;
+
+    private FirebaseFirestore db;
+    private KindergartenRepository kindergartenRepository;
+    private ListenerRegistration requestStatusListener;
+
+    private boolean hasNavigated = false;
+    private Integer lastStatus = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.center_join_waiting_teacher);
 
-        // XML 연결
         tvCenterName = findViewById(R.id.tv_center_name);
-        tvClassName = findViewById(R.id.tv_class_name);
         tvRetryCode = findViewById(R.id.tv_retry_code);
 
-        // 이전 화면에서 전달받은 정보
         centerId = getIntent().getStringExtra(EXTRA_CENTER_ID);
         centerName = getIntent().getStringExtra(EXTRA_CENTER_NAME);
-        className = getIntent().getStringExtra(EXTRA_CLASS_NAME);
 
-        // 전달받은 값 확인
         if (centerId == null || centerId.trim().isEmpty()) {
-
             Toast.makeText(
                     this,
                     "원 정보를 확인할 수 없습니다.",
@@ -51,17 +59,198 @@ public class JoinCenterWaitingTActivity extends AppCompatActivity {
             return;
         }
 
-        // 원 이름 표시
-        if (centerName != null && !centerName.trim().isEmpty()) {
-            tvCenterName.setText(centerName);
+        FirebaseAuth auth = FirebaseAuth.getInstance();
+
+        if (auth.getCurrentUser() == null) {
+            Toast.makeText(
+                    this,
+                    "로그인 정보를 확인할 수 없습니다.",
+                    Toast.LENGTH_SHORT
+            ).show();
+
+            finish();
+            return;
         }
 
-        // 반 이름 표시
-        if (className != null && !className.trim().isEmpty()) {
-            tvClassName.setText(className);
-        }
+        uid = auth.getCurrentUser().getUid();
 
-        // 다시 입력하기 클릭 → 이전 화면으로 돌아가기
+        db = FirebaseFirestore.getInstance();
+        kindergartenRepository = new KindergartenRepository();
+
+        tvCenterName.setText("신청한 원을 불러오는 중...");
+
+        loadCenterInfo();
+
         tvRetryCode.setOnClickListener(v -> finish());
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        listenTeacherApproval();
+    }
+
+    @Override
+    protected void onStop() {
+        removeRequestStatusListener();
+        super.onStop();
+    }
+
+    // 신청한 원 이름 조회
+    private void loadCenterInfo() {
+
+        if (centerId == null || centerId.trim().isEmpty()) {
+            tvCenterName.setText("원 정보를 찾을 수 없습니다.");
+            return;
+        }
+
+        kindergartenRepository.getKindergarten(centerId)
+                .addOnSuccessListener(kindergarten -> {
+
+                    if (isFinishing() || isDestroyed()) return;
+
+                    if (kindergarten != null
+                            && kindergarten.name != null
+                            && !kindergarten.name.trim().isEmpty()) {
+
+                        centerName = kindergarten.name;
+                        tvCenterName.setText(centerName);
+
+                    } else {
+                        tvCenterName.setText("원 정보를 찾을 수 없습니다.");
+                    }
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) return;
+
+                    tvCenterName.setText("원 정보를 불러오지 못했습니다.");
+                });
+    }
+
+    // 교사 가입 승인 상태 실시간 확인
+    private void listenTeacherApproval() {
+
+        if (hasNavigated || uid == null || db == null) {
+            return;
+        }
+
+        removeRequestStatusListener();
+
+        requestStatusListener = db.collection("kindergartens")
+                .document(centerId)
+                .collection("teacher_requests")
+                .document(uid)
+                .addSnapshotListener((snapshot, error) -> {
+
+                    if (isFinishing() || isDestroyed() || hasNavigated) {
+                        return;
+                    }
+
+                    if (error != null) {
+                        Toast.makeText(
+                                this,
+                                "가입 승인 상태를 확인하지 못했습니다.",
+                                Toast.LENGTH_SHORT
+                        ).show();
+                        return;
+                    }
+
+                    if (snapshot == null || !snapshot.exists()) {
+                        return;
+                    }
+
+                    Long statusValue = snapshot.getLong("status");
+
+                    if (statusValue == null) {
+                        return;
+                    }
+
+                    int status = statusValue.intValue();
+
+                    if (lastStatus != null && lastStatus == status) {
+                        return;
+                    }
+
+                    lastStatus = status;
+
+                    if (status == TEACHER_APPROVED) {
+                        moveToSuccess();
+
+                    } else if (status == TEACHER_REJECTED) {
+                        moveToRejected();
+                    }
+                });
+    }
+
+    private void removeRequestStatusListener() {
+
+        if (requestStatusListener != null) {
+            requestStatusListener.remove();
+            requestStatusListener = null;
+        }
+    }
+
+    // 가입 승인 화면으로 이동
+    private void moveToSuccess() {
+
+        if (hasNavigated) return;
+
+        hasNavigated = true;
+        removeRequestStatusListener();
+
+        Intent intent = new Intent(
+                JoinCenterWaitingTActivity.this,
+                CenterJoinSuccessActivity.class
+        );
+
+        intent.putExtra(EXTRA_CENTER_ID, centerId);
+        intent.putExtra(EXTRA_CENTER_NAME, centerName);
+
+        intent.addFlags(
+                Intent.FLAG_ACTIVITY_CLEAR_TOP |
+                        Intent.FLAG_ACTIVITY_NEW_TASK
+        );
+
+        startActivity(intent);
+        finish();
+    }
+
+    // 가입 거절 화면으로 이동
+    private void moveToRejected() {
+
+        if (hasNavigated) return;
+
+        hasNavigated = true;
+        removeRequestStatusListener();
+
+        Intent intent = new Intent(
+                JoinCenterWaitingTActivity.this,
+                CenterJoinRejectedActivity.class
+        );
+
+        // 선생님 가입 요청임을 전달
+        intent.putExtra(
+                CenterJoinRejectedActivity.EXTRA_IS_TEACHER,
+                true
+        );
+
+        intent.putExtra(
+                CenterJoinRejectedActivity.EXTRA_CENTER_ID,
+                centerId
+        );
+
+        intent.putExtra(
+                CenterJoinRejectedActivity.EXTRA_CENTER_NAME,
+                centerName
+        );
+
+        intent.addFlags(
+                Intent.FLAG_ACTIVITY_CLEAR_TOP |
+                        Intent.FLAG_ACTIVITY_NEW_TASK
+        );
+
+        startActivity(intent);
+        finish();
     }
 }
