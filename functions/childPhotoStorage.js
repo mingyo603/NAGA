@@ -1,6 +1,6 @@
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { getFirestore, FieldValue, Timestamp } = require("firebase-admin/firestore");
-const { getStorage } = require("firebase-admin/storage");
+const { objectFor } = require("./childPhotoObject");
 const { randomUUID, createHash } = require("node:crypto");
 const sharp = require("sharp");
 
@@ -49,20 +49,15 @@ async function imageOf(value) {
   }
 }
 
-function objectFor(id) {
-  const project = process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT;
-  const bucket = process.env.FUNCTIONS_EMULATOR === "true"
-    ? `${project || "demo-naga"}.firebasestorage.app`
-    : "naga-e328c.firebasestorage.app";
-  return getStorage().bucket(bucket).file(`child_photos/${id}/representative`);
-}
-
 async function authorize(tx, db, id, uid, write) {
   const ref = db.doc(`children/${id}`);
   const [childSnap, userSnap] = await Promise.all([tx.get(ref), tx.get(db.doc(`users/${uid}`))]);
   const child = childSnap.data();
   const user = userSnap.data();
   if (!child || !user) throw new HttpsError("permission-denied", "사진 접근 권한이 없습니다.");
+  if (child.photo_deletion_pending === true) {
+    throw new HttpsError("aborted", "아이 정보 삭제가 진행 중입니다.");
+  }
   if (user.role === "PARENT" && Array.isArray(child.guardian_ids) && child.guardian_ids.includes(uid)) {
     return { ref, child, user };
   }
