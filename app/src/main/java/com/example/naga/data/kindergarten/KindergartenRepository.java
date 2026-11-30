@@ -283,8 +283,27 @@ public class KindergartenRepository {
                 });
     }
 
-    // 반 만들기
+    // 반 만들기 (담임 = 본인)
+    // 기존 화면 호환용. 담임을 지정하는 아래 함수를 본인 UID로 호출한다.
     public Task<String> createClass(String kgId, String className) {
+
+        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
+
+        if (currentUser == null) {
+            return error("로그인이 필요합니다.");
+        }
+
+        return createClass(kgId, className, currentUser.getUid());
+    }
+
+    // 반 만들기 (담임 지정)
+    // 같은 원 교사가 반을 만들고, 담임은 같은 원 교사 중 한 명(본인 또는 다른 교사)으로 지정한다.
+    // 담임 후보 목록은 getTeachers(kgId)로 받는다.
+    // 보안 규칙에서도 같은 조건(isKgTeacherUid)을 검사한다.
+    public Task<String> createClass(
+            String kgId,
+            String className,
+            String teacherUid) {
 
         FirebaseUser currentUser = firebaseAuth.getCurrentUser();
 
@@ -300,12 +319,21 @@ public class KindergartenRepository {
             return error("반 이름을 입력해주세요.");
         }
 
+        if (!isValidDocumentId(teacherUid)) {
+            return error("담임 교사를 선택해주세요.");
+        }
+
         String uid = currentUser.getUid();
         String trimmedKgId = kgId.trim();
         String trimmedName = className.trim();
+        String trimmedTeacherUid = teacherUid.trim();
+        boolean assignsOtherTeacher = !uid.equals(trimmedTeacherUid);
 
         DocumentReference userRef =
                 db.collection(FirestorePaths.USERS).document(uid);
+
+        DocumentReference teacherRef =
+                db.collection(FirestorePaths.USERS).document(trimmedTeacherUid);
 
         DocumentReference kgRef =
                 kindergartensCollection().document(trimmedKgId);
@@ -327,6 +355,7 @@ public class KindergartenRepository {
 
                     return db.runTransaction(transaction -> {
 
+                        // 1. 만드는 사람: 이 원의 교사
                         User user =
                                 transaction.get(userRef).toObject(User.class);
 
@@ -351,6 +380,35 @@ public class KindergartenRepository {
                             );
                         }
 
+                        // 2. 담임: 다른 교사를 지정하면 같은 원 교사인지 확인
+                        // 다른 원 사용자·없는 사용자는 보안 규칙상 읽기 자체가 거부되므로 같은 안내로 처리한다.
+                        if (assignsOtherTeacher) {
+
+                            User teacher;
+
+                            try {
+                                teacher = transaction.get(teacherRef)
+                                        .toObject(User.class);
+                            } catch (FirebaseFirestoreException e) {
+                                if (e.getCode()
+                                        != FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                                    throw e;
+                                }
+                                teacher = null;
+                            }
+
+                            if (teacher == null
+                                    || !UserRole.TEACHER.name().equals(teacher.role)
+                                    || !trimmedKgId.equals(teacher.kg_id)) {
+
+                                throw new FirebaseFirestoreException(
+                                        "같은 원에 소속된 교사만 담임으로 지정할 수 있습니다.",
+                                        FirebaseFirestoreException.Code.PERMISSION_DENIED
+                                );
+                            }
+                        }
+
+                        // 3. 유치원·반 이름 중복 확인
                         if (!transaction.get(kgRef).exists()) {
                             throw new FirebaseFirestoreException(
                                     "유치원 정보를 찾을 수 없습니다.",
@@ -369,7 +427,7 @@ public class KindergartenRepository {
                                 new KindergartenClass();
 
                         kindergartenClass.name = trimmedName;
-                        kindergartenClass.teacher_id = uid;
+                        kindergartenClass.teacher_id = trimmedTeacherUid;
 
                         transaction.set(classRef, kindergartenClass);
 
@@ -483,6 +541,20 @@ public class KindergartenRepository {
 
     private boolean isBlank(String value) {
         return value == null || value.trim().isEmpty();
+    }
+
+    // 문서 ID로 쓸 수 있는 값인지 (빈 값, 경로 구분자 등 제외)
+    private boolean isValidDocumentId(String value) {
+        if (isBlank(value)) {
+            return false;
+        }
+
+        String trimmed = value.trim();
+
+        return !trimmed.contains("/")
+                && !".".equals(trimmed)
+                && !"..".equals(trimmed)
+                && trimmed.length() <= 128;
     }
 
     private <T> Task<T> error(String message) {
