@@ -73,12 +73,13 @@ service cloud.firestore {
     }
 
     // uid가 이 원에 소속된 교사인지 (반 담임 지정용)
+    // getAfter: 교사 가입 승인과 같은 쓰기에서 반을 만들 때, 승인 후 소속으로 확인
     function isKgTeacherUid(kgId, uid) {
       return uid is string
         && uid != ''
-        && exists(userPath(uid))
-        && get(userPath(uid)).data.get('role', '') == 'TEACHER'
-        && get(userPath(uid)).data.get('kg_id', '') == kgId;
+        && existsAfter(userPath(uid))
+        && getAfter(userPath(uid)).data.get('role', '') == 'TEACHER'
+        && getAfter(userPath(uid)).data.get('kg_id', '') == kgId;
     }
 
     // 아이 보호자 확인

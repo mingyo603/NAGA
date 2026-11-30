@@ -1189,3 +1189,61 @@ test("Proxy-created class cannot be reassigned afterwards", async () => {
     })
   );
 });
+
+// ── 교사 가입 승인과 같은 쓰기에서 신청한 반 만들기 (담임 = 신청 교사) + 결과 알림 ──
+const APPLICANT_REQUESTED_MS = 1700000000000;
+
+async function seedClassApplicant(uid) {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, `users/${uid}`), {
+      name: uid, role: "TEACHER", kg_id: "", accepts_requests: false
+    });
+    await setDoc(doc(db, `kindergartens/kg_a/teacher_requests/${uid}`), {
+      user_id: uid, status: 0, class_name: "Applicant Class",
+      requested_at: Timestamp.fromMillis(APPLICANT_REQUESTED_MS),
+      decided_at: null, decided_by: null
+    });
+  });
+}
+
+function decideWithClassBatch(approverUid, applicantUid, classId, approve) {
+  const db = authDb(approverUid);
+  const batch = writeBatch(db);
+  batch.update(doc(db, `kindergartens/kg_a/teacher_requests/${applicantUid}`), {
+    status: approve ? 1 : 2, decided_at: serverTimestamp(), decided_by: approverUid
+  });
+  if (approve) {
+    batch.update(doc(db, `users/${applicantUid}`), { kg_id: "kg_a" });
+  }
+  batch.set(doc(db, `kindergartens/kg_a/classes/${classId}`), {
+    name: "Applicant Class", teacher_id: applicantUid
+  });
+  batch.set(doc(db, `users/${applicantUid}/notifications/join_result_kg_a_${APPLICANT_REQUESTED_MS}`), {
+    noti_type: "JOIN_RESULT",
+    title: approve ? "원 가입 승인" : "원 가입 거절",
+    body: approve
+      ? "원 가입 신청이 승인됐어요. 이제 우리 원 기능을 쓸 수 있어요"
+      : "원 가입 신청이 거절됐어요. 초대코드로 다시 신청할 수 있어요",
+    ref_type: "KINDERGARTEN", ref_id: "kg_a",
+    is_read: false, created_at: serverTimestamp()
+  });
+  return batch.commit();
+}
+
+test("Teacher approval can create the applicant's class and result notification in the same write", async () => {
+  await seedClassApplicant("teacher_class_ok");
+  await assertSucceeds(decideWithClassBatch("teacher_a", "teacher_class_ok", "class_applicant_ok", true));
+});
+
+test("Class for applicant without approval denied", async () => {
+  await seedClassApplicant("teacher_class_no_approval");
+  await assertFails(createAs("teacher_a", "kindergartens/kg_a/classes/class_applicant_none", {
+    name: "Applicant Class", teacher_id: "teacher_class_no_approval"
+  }));
+});
+
+test("Class for rejected applicant denied", async () => {
+  await seedClassApplicant("teacher_class_rejected");
+  await assertFails(decideWithClassBatch("teacher_a", "teacher_class_rejected", "class_applicant_rejected", false));
+});
