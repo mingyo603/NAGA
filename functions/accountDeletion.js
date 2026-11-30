@@ -23,7 +23,7 @@
  * 계정 정리는 이 함수 안에서만 한다. Auth 삭제 트리거(auth.user().onDelete)는
  * 1세대 전용이라 Node 24(2세대 전용)에서 배포할 수 없어 쓰지 않는다.
  * 그래서 Firebase 콘솔에서 Auth 계정만 직접 지우면 Firestore 문서는 남는다.
- * 테스트 계정은 콘솔에서 지우지 말고 앱에서 탈퇴하거나, users 문서도 함께 지운다.
+ * 테스트 계정도 callable 탈퇴로 정리한다. 콘솔에서 Auth/users만 삭제하면 관련 데이터가 남을 수 있다.
  *
  * 지난 하원 기록(daily_pickups)은 지우지 않는다.
  */
@@ -31,6 +31,7 @@ const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const logger = require("firebase-functions/logger");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const { getAuth } = require("firebase-admin/auth");
+const { objectFor } = require("./childPhotoObject");
 
 const REAUTH_WINDOW_SEC = 5 * 60;
 
@@ -114,13 +115,10 @@ async function closeWaitingTargets(db, uid) {
 
 async function deleteChildPhotoFile(childId) {
   try {
-    const { getStorage } = require("firebase-admin/storage");
-    await getStorage().bucket()
-      .file(`child_photos/${childId}/representative`)
-      .delete({ ignoreNotFound: true });
+    await objectFor(childId).delete({ ignoreNotFound: true });
   } catch (error) {
-    // 사진 파일 저장소를 쓰지 않는 환경이면 지울 파일도 없다.
-    logger.warn("아이 사진 파일 삭제 건너뜀", { childId, message: error.message });
+    logger.warn("아이 사진 파일 삭제 실패", { childId, code: error.code });
+    throw new HttpsError("unavailable", "사진 삭제를 완료하지 못했습니다. 다시 시도해주세요.");
   }
 }
 
@@ -143,8 +141,18 @@ async function cleanupChildren(db, uid) {
     const lastGuardian = await db.runTransaction(async (tx) => {
       const fresh = await tx.get(childDoc.ref);
       if (!fresh.exists) return false;
-      const ids = (fresh.get("guardian_ids") || []).filter((id) => id !== uid);
-      if (ids.length === 0) return true;
+      const currentIds = fresh.get("guardian_ids") || [];
+      if (!currentIds.includes(uid)) return false;
+      const lock = await tx.get(childDoc.ref.collection("photo_internal").doc("lock"));
+      if (lock.data()?.expires_at?.toMillis() > Date.now()) {
+        throw new HttpsError("aborted", "사진 처리 중입니다. 잠시 후 탈퇴를 다시 시도해주세요.");
+      }
+      const ids = currentIds.filter((id) => id !== uid);
+      if (ids.length === 0) {
+        // 부모 문서에 표시를 유지하여 하위 잠금 문서가 먼저 삭제되어도 새 사진 처리를 차단한다.
+        tx.update(childDoc.ref, { photo_deletion_pending: true });
+        return true;
+      }
 
       const guardians = { ...(fresh.get("guardians") || {}) };
       const wasPrimary = guardians[uid]?.is_primary === true;
@@ -158,8 +166,9 @@ async function cleanupChildren(db, uid) {
     });
 
     if (lastGuardian) {
+      // 참조가 아직 없는 미완료 업로드도 고정 경로에서 제거한다.
+      await deleteChildPhotoFile(childDoc.id);
       await deleteUpcomingPickups(db, childDoc.id);
-      if (childDoc.get("main_photo_id")) await deleteChildPhotoFile(childDoc.id);
       await db.recursiveDelete(childDoc.ref); // photos 하위 문서 포함
     }
   }
