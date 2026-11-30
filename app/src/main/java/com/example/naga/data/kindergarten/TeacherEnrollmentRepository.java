@@ -46,6 +46,12 @@ public class TeacherEnrollmentRepository {
     public static final int APPROVED = 1;
     public static final int REJECTED = 2;
 
+    // 교사 가입 결과 알림 문구 (firestore.rules의 validTeacherResultNoti와 정확히 같아야 함)
+    static final String RESULT_TITLE_APPROVED = "원 가입 승인";
+    static final String RESULT_TITLE_REJECTED = "원 가입 거절";
+    static final String RESULT_BODY_APPROVED = "원 가입 신청이 승인됐어요. 이제 우리 원 기능을 쓸 수 있어요";
+    static final String RESULT_BODY_REJECTED = "원 가입 신청이 거절됐어요. 초대코드로 다시 신청할 수 있어요";
+
     private final FirebaseAuth auth;
     private final FirebaseFirestore db;
     private final FirebaseFunctions functions;
@@ -321,10 +327,8 @@ public class TeacherEnrollmentRepository {
 
             Map<String, Object> noti = new HashMap<>();
             noti.put("noti_type", NotiType.JOIN_RESULT.name());
-            noti.put("title", approve ? "원 가입 승인" : "원 가입 거절");
-            noti.put("body", approve
-                    ? "원 가입 신청이 승인됐어요. 이제 우리 원 기능을 쓸 수 있어요"
-                    : "원 가입 신청이 거절됐어요. 초대코드로 다시 신청할 수 있어요");
+            noti.put("title", approve ? RESULT_TITLE_APPROVED : RESULT_TITLE_REJECTED);
+            noti.put("body", approve ? RESULT_BODY_APPROVED : RESULT_BODY_REJECTED);
             noti.put("ref_type", RefType.KINDERGARTEN.name());
             noti.put("ref_id", kgId);
             noti.put("is_read", false);
