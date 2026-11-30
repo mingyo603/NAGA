@@ -93,6 +93,28 @@ async function put(path, data) {
   });
 }
 
+async function read(path) {
+  let data = null;
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const snap = await getDoc(doc(ctx.firestore(), path));
+    data = snap.exists() ? snap.data() : null;
+  });
+  return data;
+}
+
+// 서명 없는 토큰 (Functions 에뮬레이터는 서명을 검사하지 않는다): 로그인 시각만 과거로 만든다
+function staleToken(uid, secondsAgo) {
+  const now = Math.floor(Date.now() / 1000);
+  const enc = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  return `${enc({ alg: "none", typ: "JWT" })}.${enc({
+    iss: `https://securetoken.google.com/${PROJECT_ID}`, aud: PROJECT_ID,
+    sub: uid, user_id: uid, iat: now, exp: now + 3600, auth_time: now - secondsAgo,
+    firebase: { sign_in_provider: "password", identities: {} },
+  })}.`;
+}
+
+const compactDate = (date) => date.replace(/-/g, "");
+
 async function waitUntil(check, timeoutMs = 15000) {
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
@@ -170,9 +192,10 @@ test("내일 수락한 대리하원이 있으면 탈퇴를 막는다", async () 
 test("귀가가 끝난 대리하원만 있으면 탈퇴할 수 있고, 하원 기록은 남는다", async () => {
   const user = await signUp();
   await seedUser(user.uid);
-  const pickup = `daily_pickups/child_del_2_20261127`;
+  const today = kstDate(0);
+  const pickup = `daily_pickups/child_del_2_${today.replace(/-/g, "")}`;
   await put(pickup, {
-    child_id: "child_del_2", kg_id: "kg_del", class_id: "c1", pickup_date: "2026-11-27",
+    child_id: "child_del_2", kg_id: "kg_del", class_id: "c1", pickup_date: today,
     guardian_id: user.uid, original_guardian_id: "other_parent",
     request_status: 20, status: 40,
   });
@@ -182,6 +205,158 @@ test("귀가가 끝난 대리하원만 있으면 탈퇴할 수 있고, 하원 �
   assert.equal(result.status, 200, JSON.stringify(result.body));
   assert.equal(await exists(pickup), true);
   assert.equal(await exists(`users/${user.uid}`), false);
+});
+
+test("재인증한 지 5분이 지나면 탈퇴를 막는다", async () => {
+  const user = await signUp();
+  await seedUser(user.uid);
+
+  const result = await callDeleteAccount(staleToken(user.uid, 6 * 60));
+
+  assert.equal(result.body.error?.status, "FAILED_PRECONDITION", JSON.stringify(result.body));
+  assert.equal(await exists(`users/${user.uid}`), true);
+  assert.equal(await authUserExists(user.uid), true);
+});
+
+test("내가 부탁해서 수락된 오늘 이후 대리하원이 있으면 탈퇴를 막는다", async () => {
+  const user = await signUp();
+  await seedUser(user.uid);
+  const tomorrow = kstDate(1);
+  await put(`daily_pickups/child_req_1_${compactDate(tomorrow)}`, {
+    child_id: "child_req_1", kg_id: "kg_del", class_id: "c1", pickup_date: tomorrow,
+    guardian_id: "helper_x", original_guardian_id: user.uid, requested_by: user.uid,
+    request_status: 20, status: 10,
+  });
+
+  const result = await callDeleteAccount(user.token);
+
+  assert.equal(result.body.error?.status, "FAILED_PRECONDITION", JSON.stringify(result.body));
+  assert.equal(await authUserExists(user.uid), true);
+});
+
+test("내가 보낸 요청이 수락 대기 중이면 탈퇴를 막는다", async () => {
+  const user = await signUp();
+  await seedUser(user.uid);
+  const today = kstDate(0);
+  await put(`daily_pickups/child_req_2_${compactDate(today)}`, {
+    child_id: "child_req_2", kg_id: "kg_del", class_id: "c1", pickup_date: today,
+    guardian_id: user.uid, requested_by: user.uid, request_status: 10, status: 10,
+  });
+
+  const result = await callDeleteAccount(user.token);
+
+  assert.equal(result.body.error?.status, "FAILED_PRECONDITION", JSON.stringify(result.body));
+});
+
+test("pickup_date가 없거나 형식이 틀리면 문서 ID의 날짜로 판단한다", async () => {
+  const user = await signUp();
+  await seedUser(user.uid);
+  const today = compactDate(kstDate(0));
+  await put(`daily_pickups/child_bad_1_${today}`, {
+    child_id: "child_bad_1", kg_id: "kg_del", class_id: "c1",
+    guardian_id: user.uid, original_guardian_id: "other_parent",
+    request_status: 20, status: 30,
+  });
+  await put(`daily_pickups/child_bad_2_20200101`, {
+    child_id: "child_bad_2", kg_id: "kg_del", class_id: "c1", pickup_date: "잘못된 날짜",
+    guardian_id: user.uid, original_guardian_id: "other_parent",
+    request_status: 20, status: 30,
+  });
+
+  const blocked = await callDeleteAccount(user.token);
+  assert.equal(blocked.body.error?.status, "FAILED_PRECONDITION", JSON.stringify(blocked.body));
+
+  // 오늘 문서를 귀가 처리하면, 형식이 틀린 옛날 문서(ID 2020-01-01)는 막지 않는다
+  await put(`daily_pickups/child_bad_1_${today}`, {
+    child_id: "child_bad_1", kg_id: "kg_del", class_id: "c1",
+    guardian_id: user.uid, original_guardian_id: "other_parent",
+    request_status: 20, status: 40,
+  });
+  const allowed = await callDeleteAccount(user.token);
+  assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
+});
+
+test("탈퇴하면 내가 받은 수락 대기 요청을 마감해서 새로 수락할 수 없다", async () => {
+  const user = await signUp();
+  await seedUser(user.uid);
+  const today = kstDate(0);
+  const pickup = `daily_pickups/child_tgt_1_${compactDate(today)}`;
+  await put(pickup, {
+    child_id: "child_tgt_1", kg_id: "kg_del", class_id: "c1", pickup_date: today,
+    guardian_id: "other_parent", requested_by: "other_parent", request_status: 10, status: 10,
+  });
+  await put(`${pickup}/targets/${user.uid}`, { user_id: user.uid, pickup_date: today, response: 0 });
+
+  const result = await callDeleteAccount(user.token);
+
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal((await read(`${pickup}/targets/${user.uid}`)).response, 3);
+});
+
+test("다른 보호자가 남은 아이는 보호자 목록에서만 빠지고 주 보호자가 넘어간다", async () => {
+  const user = await signUp();
+  await seedUser(user.uid);
+  const childPath = `children/child_shared_${user.uid}`;
+  await put(childPath, {
+    name: "공동아이", kg_id: "kg_del", class_id: "c1", status: 1,
+    guardian_ids: [user.uid, "other_guardian"],
+    guardians: {
+      [user.uid]: { relation: "엄마", is_primary: true },
+      other_guardian: { relation: "아빠", is_primary: false },
+    },
+  });
+
+  const result = await callDeleteAccount(user.token);
+
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  const child = await read(childPath);
+  assert.deepEqual(child.guardian_ids, ["other_guardian"]);
+  assert.equal(child.guardians[user.uid], undefined);
+  assert.equal(child.guardians.other_guardian.is_primary, true);
+});
+
+test("마지막 보호자가 탈퇴하면 아이·사진 문서·오늘 이후 하원과 등록 잠금을 지우고 지난 기록은 남긴다", async () => {
+  const user = await signUp();
+  await seedUser(user.uid);
+  const childId = `child_solo_${user.uid}`;
+  const today = kstDate(0);
+  const past = kstDate(-3);
+  await put(`children/${childId}`, {
+    name: "혼자아이", kg_id: "kg_del", class_id: "c1", status: 1,
+    guardian_ids: [user.uid], guardians: { [user.uid]: { relation: "엄마", is_primary: true } },
+  });
+  await put(`children/${childId}/photos/p1`, { image_ref: "x" });
+  await put(`child_registration_slots/${user.uid}`, { child_id: childId });
+  await put(`daily_pickups/${childId}_${compactDate(today)}`, {
+    child_id: childId, kg_id: "kg_del", class_id: "c1", pickup_date: today,
+    guardian_id: user.uid, request_status: null, status: 10,
+  });
+  await put(`daily_pickups/${childId}_${compactDate(past)}`, {
+    child_id: childId, kg_id: "kg_del", class_id: "c1", pickup_date: past,
+    guardian_id: user.uid, request_status: null, status: 40,
+  });
+
+  const result = await callDeleteAccount(user.token);
+
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(await exists(`children/${childId}`), false);
+  assert.equal(await exists(`children/${childId}/photos/p1`), false);
+  assert.equal(await exists(`child_registration_slots/${user.uid}`), false);
+  assert.equal(await exists(`daily_pickups/${childId}_${compactDate(today)}`), false);
+  assert.equal(await exists(`daily_pickups/${childId}_${compactDate(past)}`), true);
+});
+
+test("승인된 교사가 탈퇴하면 담당 반의 교사 정보가 비워진다", async () => {
+  const user = await signUp();
+  await seedUser(user.uid, { role: "TEACHER", kg_id: "kg_teacher" });
+  await put(`kindergartens/kg_teacher/classes/class_a`, { name: "해님반", teacher_id: user.uid });
+  await put(`kindergartens/kg_teacher/classes/class_b`, { name: "달님반", teacher_id: "other_teacher" });
+
+  const result = await callDeleteAccount(user.token);
+
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal((await read(`kindergartens/kg_teacher/classes/class_a`)).teacher_id, null);
+  assert.equal((await read(`kindergartens/kg_teacher/classes/class_b`)).teacher_id, "other_teacher");
 });
 
 test("탈퇴하면 회원 문서·B 문서·Auth 계정이 지워지고 같은 번호로 재가입할 수 있다", async () => {
