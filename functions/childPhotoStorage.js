@@ -39,11 +39,14 @@ async function imageOf(value) {
         meta.width * meta.height > MAX_PIXELS || (meta.pages || 1) !== 1) {
       throw new Error("invalid image");
     }
-    await decoder.raw().toBuffer();
+    // 회전 정보를 픽셀에 반영하고 메타데이터를 포함하지 않는 새 이미지로 저장한다.
+    const oriented = decoder.rotate();
+    const cleanBytes = await (jpeg ? oriented.jpeg({ quality: 90 }) : oriented.png()).toBuffer();
+    if (cleanBytes.length > MAX_BYTES) throw new Error("output too large");
+    return { bytes: cleanBytes, contentType: jpeg ? "image/jpeg" : "image/png" };
   } catch (_) {
     throw new HttpsError("invalid-argument", "손상된 사진이거나 허용된 이미지 크기를 초과했습니다.");
   }
-  return { bytes, contentType: jpeg ? "image/jpeg" : "image/png" };
 }
 
 function objectFor(id) {

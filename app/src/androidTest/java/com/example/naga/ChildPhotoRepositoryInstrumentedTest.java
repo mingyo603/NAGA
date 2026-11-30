@@ -2,6 +2,9 @@ package com.example.naga;
 
 import static org.junit.Assert.*;
 
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
@@ -121,21 +124,41 @@ public class ChildPhotoRepositoryInstrumentedTest {
         assertNotNull(firstId);
         fixturePaths.add(photosRef.document(firstId).getPath());
         assertEquals(1, await(repository.getChildPhotos(childId)).size());
-        assertArrayEquals(image, await(repository.readParentProfilePhoto(uid)));
+        assertSamePixels(image, await(repository.readParentProfilePhoto(uid)));
         assertTaskFails(repository.addChildPhoto(childId, "test/other.jpg"));
         await(repository.saveStoredChildPhoto(childId, image));
         assertEquals(1, await(repository.getChildPhotos(childId)).size());
         await(repository.setStoredChildPhotoAsProfile(childId, false));
         assertNull(await(repository.readParentProfilePhoto(uid)));
-        assertArrayEquals(image, await(repository.readStoredChildPhoto(childId)));
+        assertSamePixels(image, await(repository.readStoredChildPhoto(childId)));
         await(repository.setStoredChildPhotoAsProfile(childId, true));
-        assertArrayEquals(image, await(repository.readParentProfilePhoto(uid)));
+        assertSamePixels(image, await(repository.readParentProfilePhoto(uid)));
         await(repository.deleteStoredChildPhoto(childId));
         assertNull(read(childRef).getString("main_photo_id"));
         assertTrue(await(repository.getChildPhotos(childId)).isEmpty());
         assertNull(await(repository.readParentProfilePhoto(uid)));
         assertTaskFails(repository.saveStoredChildPhoto("missing_child_" + testId, image));
 
+    }
+
+    private static void assertSamePixels(byte[] expected, byte[] actual) {
+        assertNotNull(actual);
+        Bitmap a = BitmapFactory.decodeByteArray(expected, 0, expected.length);
+        Bitmap b = BitmapFactory.decodeByteArray(actual, 0, actual.length);
+        assertNotNull(a);
+        assertNotNull(b);
+        try {
+            assertEquals(a.getWidth(), b.getWidth());
+            assertEquals(a.getHeight(), b.getHeight());
+            for (int y = 0; y < a.getHeight(); y++) {
+                for (int x = 0; x < a.getWidth(); x++) {
+                    assertEquals(a.getPixel(x, y), b.getPixel(x, y));
+                }
+            }
+        } finally {
+            a.recycle();
+            b.recycle();
+        }
     }
 
     private static <T> T await(Task<T> task) throws Exception {
