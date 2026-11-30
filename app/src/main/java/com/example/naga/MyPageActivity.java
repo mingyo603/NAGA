@@ -42,12 +42,17 @@ import com.example.naga.data.hof.HofDates;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.Source;
+import com.example.naga.data.auth.AuthRepository;
+import com.example.naga.data.location.LocationTrackingService;
+import com.example.naga.ui.auth.LoginActivity;
 
 public class MyPageActivity extends AppCompatActivity {
 
     private SharedPreferences preferences;
     private UserRepository userRepository;
     private int profileLoadVersion;
+    private final AuthRepository authRepository = new AuthRepository();
+    private boolean isLoggingOut = false;
 
     // 현재 수정 중인 주소 ID
     private String editingAddressId;
@@ -228,6 +233,9 @@ public class MyPageActivity extends AppCompatActivity {
 
         // 개인정보 처리방침 및 이용약관
         setupPolicyDialogs();
+
+        // 로그아웃 및 회원 탈퇴
+        setupAccountActions();
     }
 
     // 회원정보 수정 화면에서 복귀했을 때 프로필 갱신
@@ -1562,5 +1570,115 @@ public class MyPageActivity extends AppCompatActivity {
         );
 
         super.onSaveInstanceState(outState);
+    }
+    // 로그아웃 및 회원 탈퇴 버튼 연결
+    private void setupAccountActions() {
+
+        findViewById(R.id.btn_my_logout)
+                .setOnClickListener(v -> showLogoutDialog(false));
+
+        findViewById(R.id.btn_my_delete_account)
+                .setOnClickListener(v -> showLogoutDialog(true));
+    }
+
+
+    // 로그아웃 및 회원 탈퇴 확인 팝업
+    private void showLogoutDialog(boolean withdrawal) {
+
+        if (isLoggingOut) return;
+
+        String title = withdrawal
+                ? "회원 탈퇴"
+                : "로그아웃";
+
+        String message = withdrawal
+                ? "회원 탈퇴 기능은 준비 중입니다.\n"
+                  + "현재는 계정을 삭제하지 않고 로그아웃만 진행합니다."
+                : "로그아웃 하시겠어요?\n"
+                  + "대리 하원 중이라면 위치 공유가 중단됩니다.";
+
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(message)
+                .setNegativeButton("취소", null)
+                .setPositiveButton("로그아웃", (dialog, which) -> {
+                    logout();
+                })
+                .show();
+    }
+
+
+    // 로그아웃 처리
+    private void logout() {
+
+        if (isLoggingOut) return;
+
+        isLoggingOut = true;
+
+        AlertDialog progressDialog = new AlertDialog.Builder(this)
+                .setTitle("로그아웃")
+                .setMessage("로그아웃 중입니다...")
+                .setCancelable(false)
+                .create();
+
+        progressDialog.show();
+
+        authRepository.logout()
+                .addOnCompleteListener(task -> {
+
+                    boolean signedOut =
+                            authRepository.getCurrentUser() == null;
+
+                    // 로그아웃 성공 시 기존 위치 추적 서비스 종료
+                    if (signedOut) {
+                        LocationTrackingService.stop(
+                                getApplicationContext()
+                        );
+                    }
+
+                    if (isFinishing() || isDestroyed()) return;
+
+                    progressDialog.dismiss();
+
+                    isLoggingOut = false;
+
+                    if (!signedOut) {
+
+                        Toast.makeText(
+                                this,
+                                "로그아웃에 실패했습니다. 다시 시도해주세요.",
+                                Toast.LENGTH_SHORT
+                        ).show();
+
+                        return;
+                    }
+
+                    Toast.makeText(
+                            this,
+                            "로그아웃되었습니다.",
+                            Toast.LENGTH_SHORT
+                    ).show();
+
+                    moveToLogin();
+                });
+    }
+
+
+    // 로그인 화면 이동 및 이전 화면 기록 제거
+    private void moveToLogin() {
+
+        Intent intent = new Intent(
+                this,
+                LoginActivity.class
+        );
+
+        intent.addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_CLEAR_TASK
+        );
+
+        startActivity(intent);
+
+        finish();
     }
 }
