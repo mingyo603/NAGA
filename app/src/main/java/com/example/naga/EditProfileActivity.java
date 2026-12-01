@@ -1158,6 +1158,8 @@ public class EditProfileActivity extends AppCompatActivity {
     }
 
     private void finishPhotoMutation(int version, String id, Task<Void> task, String success) {
+        // 저장·삭제가 성공하면 채팅·명예의 전당의 내 프로필 사진 캐시를 비운다 (화면이 닫혀도)
+        if (task.isSuccessful()) ProfileAvatar.invalidate(uid);
         if (!photoSessionActive(version, id)) return;
         toast(task.isSuccessful() ? success : "사진 처리에 실패했습니다. 다시 시도해주세요.");
         loadChildPhoto();

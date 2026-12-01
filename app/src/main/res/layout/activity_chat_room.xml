@@ -31,18 +31,32 @@
             android:clickable="true"
             android:focusable="true" />
 
-        <!-- 상대방 프로필 -->
-        <TextView
-            android:id="@+id/text_chat_room_avatar"
+
+        <!-- 상대방 프로필: 이니셜 위에 사진 겹침 -->
+        <FrameLayout
             android:layout_width="38dp"
             android:layout_height="38dp"
-            android:layout_marginStart="4dp"
-            android:background="@drawable/bg_chat_avatar"
-            android:gravity="center"
-            android:text="이"
-            android:textSize="16sp"
-            android:textStyle="bold"
-            android:textColor="#93674F" />
+            android:layout_marginStart="4dp">
+
+            <TextView
+                android:id="@+id/text_chat_room_avatar"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/bg_chat_avatar"
+                android:gravity="center"
+                android:text="이"
+                android:textSize="16sp"
+                android:textStyle="bold"
+                android:textColor="#93674F" />
+
+            <ImageView
+                android:id="@+id/text_chat_room_avatar_photo"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="상대방 프로필 사진"
+                android:visibility="gone" />
+
+        </FrameLayout>
 
         <!-- 상대방 이름 -->
         <LinearLayout
