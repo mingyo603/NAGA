@@ -1,21 +1,22 @@
+
 package com.example.naga.ui.teacher;
 
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
-import android.graphics.Color;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.LinearLayout;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -66,7 +67,6 @@ public class JoinRequestActivity extends AppCompatActivity {
 
     boolean showPending = true;
     boolean isLoading = false;
-
     boolean isInviteLoading = false;
     boolean isRegeneratingInviteCode = false;
 
@@ -75,7 +75,7 @@ public class JoinRequestActivity extends AppCompatActivity {
     String classId = "";
 
     ChildRepository childRepository;
-    private ChildPhotoRepository childPhotoRepository;
+    ChildPhotoRepository childPhotoRepository;
 
     KindergartenRepository kindergartenRepository;
     KindergartenManagementRepository kindergartenManagementRepository;
@@ -95,10 +95,8 @@ public class JoinRequestActivity extends AppCompatActivity {
         String status;
         String type;
 
-        // 가입 신청 당시 입력한 반 이름
         String className = "";
 
-        // 원생 승인 시각 (내보내기 요청 검증용)
         Timestamp decidedAt;
 
         boolean processing;
@@ -109,7 +107,6 @@ public class JoinRequestActivity extends AppCompatActivity {
                 String detail,
                 String type
         ) {
-
             this.childId = id;
             this.name = name;
             this.detail = detail;
@@ -123,7 +120,6 @@ public class JoinRequestActivity extends AppCompatActivity {
         }
 
         void updateInitial() {
-
             initial = name == null || name.trim().isEmpty()
                     ? "?"
                     : name.trim().substring(0, 1);
@@ -143,10 +139,8 @@ public class JoinRequestActivity extends AppCompatActivity {
         childPhotoRepository = new ChildPhotoRepository();
 
         kindergartenRepository = new KindergartenRepository();
-
         kindergartenManagementRepository =
                 new KindergartenManagementRepository();
-
         teacherEnrollmentRepository =
                 new TeacherEnrollmentRepository();
 
@@ -166,15 +160,14 @@ public class JoinRequestActivity extends AppCompatActivity {
         tvCenterName = findViewById(R.id.tv_center_name);
         tvInviteCode = findViewById(R.id.tv_invite_code);
         tvInviteExpiry = findViewById(R.id.tv_invite_expiry);
+
         btnCopy = findViewById(R.id.btn_copy);
         btnRegenerate = findViewById(R.id.btn_regenerate);
 
         GradientDrawable codeBackground = rounded(0xFFFFF0C5, 17);
         codeBackground.setStroke(dp(1), 0xFFFFD36A);
 
-        View codeCard = findViewById(R.id.code_card);
-        codeCard.setBackground(codeBackground);
-
+        findViewById(R.id.code_card).setBackground(codeBackground);
         btnCopy.setBackground(rounded(Color.WHITE, 50));
 
         View tabContainer = findViewById(R.id.tab_container);
@@ -186,15 +179,12 @@ public class JoinRequestActivity extends AppCompatActivity {
         loadInviteCode();
 
         btnCopy.setOnClickListener(v -> {
-
             if (centerCode == null || centerCode.trim().isEmpty()) {
-
                 Toast.makeText(
                         this,
                         "초대 코드를 불러오는 중입니다.",
                         Toast.LENGTH_SHORT
                 ).show();
-
                 return;
             }
 
@@ -203,26 +193,26 @@ public class JoinRequestActivity extends AppCompatActivity {
                             Context.CLIPBOARD_SERVICE
                     );
 
-            ClipData clip = ClipData.newPlainText(
-                    "원 코드",
-                    centerCode
-            );
-
+            ClipData clip = ClipData.newPlainText("원 코드", centerCode);
             clipboard.setPrimaryClip(clip);
+
+            Toast.makeText(
+                    this,
+                    "초대 코드가 복사되었습니다.",
+                    Toast.LENGTH_SHORT
+            ).show();
         });
 
-        btnRegenerate.setOnClickListener(v -> {
-            showRegenerateInviteCodeDialog();
-        });
+        btnRegenerate.setOnClickListener(v ->
+                showRegenerateInviteCodeDialog()
+        );
 
         tabPending.setOnClickListener(v -> {
-
             showPending = true;
             renderRequests();
         });
 
         tabCompleted.setOnClickListener(v -> {
-
             showPending = false;
             renderRequests();
         });
@@ -230,7 +220,6 @@ public class JoinRequestActivity extends AppCompatActivity {
         renderRequests();
     }
 
-    // 공통 알림창
     void showMessageDialog(
             String title,
             String message,
@@ -239,12 +228,10 @@ public class JoinRequestActivity extends AppCompatActivity {
             boolean isDanger,
             Runnable onConfirm
     ) {
-
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setMessage(message)
                 .setNegativeButton(negativeText, null)
-                .setPositiveButton(positiveText, (dialogInterface, which) -> {
-
+                .setPositiveButton(positiveText, (d, which) -> {
                     if (onConfirm != null) {
                         onConfirm.run();
                     }
@@ -258,9 +245,7 @@ public class JoinRequestActivity extends AppCompatActivity {
         );
     }
 
-    // 초대 코드 재발급 확인창
     void showRegenerateInviteCodeDialog() {
-
         showMessageDialog(
                 "초대 코드 재발급",
                 "새로운 초대 코드를 발급하시겠어요?\n\n"
@@ -268,17 +253,11 @@ public class JoinRequestActivity extends AppCompatActivity {
                 "재발급",
                 "취소",
                 false,
-                () -> regenerateInviteCode()
+                this::regenerateInviteCode
         );
     }
 
-    // 가입 요청 수락 확인창
     void showAcceptRequestDialog(RequestItem item) {
-
-        if (item == null) {
-            return;
-        }
-
         showMessageDialog(
                 "가입 요청 수락",
                 item.name + "님의 가입 요청을 수락하시겠어요?",
@@ -289,13 +268,7 @@ public class JoinRequestActivity extends AppCompatActivity {
         );
     }
 
-    // 가입 요청 거절 확인창
     void showRejectRequestDialog(RequestItem item) {
-
-        if (item == null) {
-            return;
-        }
-
         showMessageDialog(
                 "가입 요청 거절",
                 item.name + "님의 가입 요청을 거절하시겠어요?",
@@ -306,15 +279,9 @@ public class JoinRequestActivity extends AppCompatActivity {
         );
     }
 
-    // 원생 내보내기 확인창
     void showRemoveChildDialog(RequestItem item) {
 
-        if (item == null) {
-            return;
-        }
-
         if (item.decidedAt == null) {
-
             Toast.makeText(
                     this,
                     "원생의 승인 시각을 확인할 수 없습니다. 목록을 새로고침해 주세요.",
@@ -325,9 +292,7 @@ public class JoinRequestActivity extends AppCompatActivity {
             return;
         }
 
-        if (item.processing) {
-            return;
-        }
+        if (item.processing) return;
 
         showMessageDialog(
                 "원생 내보내기",
@@ -336,117 +301,82 @@ public class JoinRequestActivity extends AppCompatActivity {
                 "취소",
                 true,
                 () -> {
-
-                    if (item.processing) {
-                        return;
-                    }
+                    if (item.processing) return;
 
                     item.processing = true;
 
                     childRepository.removeChildEnrollment(
-                                    item.childId,
-                                    item.decidedAt
-                            )
-                            .addOnSuccessListener(unused -> {
+                            item.childId,
+                            item.decidedAt
+                    ).addOnSuccessListener(unused -> {
 
-                                if (isFinishing() || isDestroyed()) {
-                                    return;
-                                }
+                        if (isFinishing() || isDestroyed()) return;
 
-                                Toast.makeText(
-                                        this,
-                                        "원생을 내보냈습니다.",
-                                        Toast.LENGTH_SHORT
-                                ).show();
+                        Toast.makeText(
+                                this,
+                                "원생을 내보냈습니다.",
+                                Toast.LENGTH_SHORT
+                        ).show();
 
-                                reloadRequests();
-                            })
-                            .addOnFailureListener(e -> {
+                        reloadRequests();
 
-                                if (isFinishing() || isDestroyed()) {
-                                    return;
-                                }
+                    }).addOnFailureListener(e -> {
 
-                                item.processing = false;
+                        if (isFinishing() || isDestroyed()) return;
 
-                                showError(
-                                        "원생 내보내기에 실패했습니다.",
-                                        e
-                                );
-                            });
+                        item.processing = false;
+                        showError("원생 내보내기에 실패했습니다.", e);
+                    });
                 }
         );
     }
 
-    // 알림창 디자인
     void showStyledDialog(
             AlertDialog dialog,
             String title,
             int positiveColor
     ) {
-
         TextView customTitle = new TextView(this);
 
         customTitle.setText(title);
         customTitle.setTextSize(18);
         customTitle.setTextColor(0xFF333333);
         customTitle.setTypeface(null, Typeface.BOLD);
-
-        customTitle.setPadding(
-                dp(24),
-                dp(22),
-                dp(24),
-                dp(12)
-        );
+        customTitle.setPadding(dp(24), dp(22), dp(24), dp(12));
 
         dialog.setCustomTitle(customTitle);
-
         dialog.show();
 
         if (dialog.getWindow() != null) {
-
             GradientDrawable background = rounded(Color.WHITE, 22);
             background.setStroke(dp(1), 0xFFF0E3C0);
 
             dialog.getWindow().setBackgroundDrawable(background);
-
             dialog.getWindow().setLayout(
                     getResources().getDisplayMetrics().widthPixels - dp(48),
                     ViewGroup.LayoutParams.WRAP_CONTENT
             );
         }
 
-        TextView messageView =
-                dialog.findViewById(android.R.id.message);
+        TextView messageView = dialog.findViewById(android.R.id.message);
 
         if (messageView != null) {
-
             messageView.setTextColor(0xFF666666);
             messageView.setTextSize(14);
             messageView.setLineSpacing(dp(3), 1f);
-
             messageView.setPadding(
-                    dp(24),
-                    dp(4),
-                    dp(24),
-                    dp(12)
+                    dp(24), dp(4), dp(24), dp(12)
             );
         }
 
         if (dialog.getButton(AlertDialog.BUTTON_NEGATIVE) != null) {
-
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
                     .setTextColor(0xFF999999);
-
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
-                    .setTypeface(null, Typeface.NORMAL);
         }
 
         if (dialog.getButton(AlertDialog.BUTTON_POSITIVE) != null) {
-
             dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                     .setTextColor(positiveColor);
-
             dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                     .setTypeface(null, Typeface.BOLD);
         }
@@ -454,28 +384,16 @@ public class JoinRequestActivity extends AppCompatActivity {
 
     void loadInviteCode() {
 
-        if (isInviteLoading) {
-            return;
-        }
+        if (isInviteLoading) return;
 
         isInviteLoading = true;
-
         tvInviteCode.setText("불러오는 중...");
 
         if (FirebaseAuth.getInstance().getCurrentUser() == null) {
-
             isInviteLoading = false;
-
             tvInviteCode.setText("로그인 필요");
             tvEmpty.setText("로그인이 필요합니다.");
             tvEmpty.setVisibility(View.VISIBLE);
-
-            Toast.makeText(
-                    this,
-                    "로그인이 필요합니다.",
-                    Toast.LENGTH_SHORT
-            ).show();
-
             return;
         }
 
@@ -488,31 +406,19 @@ public class JoinRequestActivity extends AppCompatActivity {
                 .get()
                 .addOnSuccessListener(document -> {
 
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
+                    if (isFinishing() || isDestroyed()) return;
 
                     if (!document.exists()) {
-
                         isInviteLoading = false;
-
                         tvInviteCode.setText("원 정보 없음");
-                        tvEmpty.setText("사용자 정보를 찾을 수 없습니다.");
-                        tvEmpty.setVisibility(View.VISIBLE);
-
                         return;
                     }
 
                     String kgId = document.getString("kg_id");
 
                     if (kgId == null || kgId.trim().isEmpty()) {
-
                         isInviteLoading = false;
-
                         tvInviteCode.setText("소속 원 없음");
-                        tvEmpty.setText("소속된 원이 없습니다.");
-                        tvEmpty.setVisibility(View.VISIBLE);
-
                         return;
                     }
 
@@ -523,9 +429,7 @@ public class JoinRequestActivity extends AppCompatActivity {
                     kindergartenRepository.getKindergarten(currentKgId)
                             .addOnSuccessListener(this::displayInviteCode)
                             .addOnFailureListener(e -> {
-
                                 isInviteLoading = false;
-
                                 showError(
                                         "원 초대 코드를 불러오지 못했습니다.",
                                         e
@@ -533,26 +437,17 @@ public class JoinRequestActivity extends AppCompatActivity {
                             });
                 })
                 .addOnFailureListener(e -> {
-
                     isInviteLoading = false;
-
-                    showError(
-                            "사용자 정보를 불러오지 못했습니다.",
-                            e
-                    );
+                    showError("사용자 정보를 불러오지 못했습니다.", e);
                 });
     }
 
     void loadTeacherClass(String teacherUid) {
 
         if (currentKgId == null || currentKgId.trim().isEmpty()) {
-
             loadRequests();
             return;
         }
-
-        tvEmpty.setVisibility(View.VISIBLE);
-        tvEmpty.setText("담당 반 정보를 불러오는 중입니다.");
 
         db.collection("kindergartens")
                 .document(currentKgId)
@@ -562,38 +457,22 @@ public class JoinRequestActivity extends AppCompatActivity {
                 .get()
                 .addOnSuccessListener(snapshot -> {
 
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
+                    if (isFinishing() || isDestroyed()) return;
 
                     if (snapshot.isEmpty()) {
-
                         classId = "";
-
-                        loadRequests();
-                        return;
+                    } else {
+                        classId = snapshot.getDocuments()
+                                .get(0)
+                                .getId();
                     }
-
-                    classId = snapshot.getDocuments()
-                            .get(0)
-                            .getId();
 
                     loadRequests();
                 })
                 .addOnFailureListener(e -> {
-
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
-
                     classId = "";
-
                     loadRequests();
-
-                    showError(
-                            "담당 반 정보를 불러오지 못했습니다.",
-                            e
-                    );
+                    showError("담당 반 정보를 불러오지 못했습니다.", e);
                 });
     }
 
@@ -601,52 +480,34 @@ public class JoinRequestActivity extends AppCompatActivity {
 
         isInviteLoading = false;
 
-        if (isFinishing() || isDestroyed()) {
-            return;
-        }
+        if (isFinishing() || isDestroyed()) return;
 
         if (kindergarten == null) {
-
             tvInviteCode.setText("초대 코드 없음");
             return;
         }
 
         if (kindergarten.name != null
                 && !kindergarten.name.trim().isEmpty()) {
-
             tvCenterName.setText(kindergarten.name);
-
-        } else {
-
-            tvCenterName.setText("원 초대 코드");
         }
 
         centerCode = kindergarten.invite_code == null
                 ? ""
                 : kindergarten.invite_code.trim();
 
-        if (centerCode.isEmpty()) {
-
-            tvInviteCode.setText("초대 코드 없음");
-
-        } else {
-
-            tvInviteCode.setText(centerCode);
-        }
+        tvInviteCode.setText(
+                centerCode.isEmpty() ? "초대 코드 없음" : centerCode
+        );
 
         if (kindergarten.invite_code_expires_at != null) {
-
             String expiry = new SimpleDateFormat(
                     "yyyy.MM.dd HH:mm까지 유효",
                     Locale.KOREA
-            ).format(
-                    kindergarten.invite_code_expires_at.toDate()
-            );
+            ).format(kindergarten.invite_code_expires_at.toDate());
 
             tvInviteExpiry.setText(expiry);
-
         } else {
-
             tvInviteExpiry.setText("유효기간 정보가 없습니다.");
         }
 
@@ -657,46 +518,30 @@ public class JoinRequestActivity extends AppCompatActivity {
 
     void regenerateInviteCode() {
 
-        if (isRegeneratingInviteCode) {
-            return;
-        }
+        if (isRegeneratingInviteCode) return;
 
         if (currentKgId == null || currentKgId.trim().isEmpty()) {
-
             Toast.makeText(
                     this,
                     "원 정보를 먼저 불러와 주세요.",
                     Toast.LENGTH_SHORT
             ).show();
-
             return;
         }
 
         isRegeneratingInviteCode = true;
-
         btnRegenerate.setEnabled(false);
         btnRegenerate.setText("재발급 중...");
 
         kindergartenManagementRepository.regenerateInviteCode()
                 .addOnSuccessListener(newCode -> {
 
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
+                    if (isFinishing() || isDestroyed()) return;
 
                     if (newCode == null || newCode.trim().isEmpty()) {
-
                         isRegeneratingInviteCode = false;
-
                         btnRegenerate.setEnabled(true);
                         btnRegenerate.setText("초대 코드 재발급");
-
-                        Toast.makeText(
-                                this,
-                                "새 초대 코드를 확인하지 못했습니다.",
-                                Toast.LENGTH_SHORT
-                        ).show();
-
                         return;
                     }
 
@@ -705,13 +550,7 @@ public class JoinRequestActivity extends AppCompatActivity {
 
                     kindergartenRepository.getKindergarten(currentKgId)
                             .addOnSuccessListener(kindergarten -> {
-
-                                if (isFinishing() || isDestroyed()) {
-                                    return;
-                                }
-
                                 isRegeneratingInviteCode = false;
-
                                 displayInviteCode(kindergarten);
 
                                 Toast.makeText(
@@ -721,51 +560,28 @@ public class JoinRequestActivity extends AppCompatActivity {
                                 ).show();
                             })
                             .addOnFailureListener(e -> {
-
-                                if (isFinishing() || isDestroyed()) {
-                                    return;
-                                }
-
                                 isRegeneratingInviteCode = false;
-
                                 btnRegenerate.setEnabled(true);
-                                btnRegenerate.setAlpha(1f);
                                 btnRegenerate.setText("초대 코드 재발급");
-
-                                Toast.makeText(
-                                        this,
+                                showError(
                                         "새 초대 코드는 발급되었지만 유효기간을 갱신하지 못했습니다.",
-                                        Toast.LENGTH_LONG
-                                ).show();
+                                        e
+                                );
                             });
                 })
                 .addOnFailureListener(e -> {
-
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
-
                     isRegeneratingInviteCode = false;
-
                     btnRegenerate.setEnabled(true);
-                    btnRegenerate.setAlpha(1f);
                     btnRegenerate.setText("초대 코드 재발급");
-
-                    showError(
-                            "초대 코드 재발급에 실패했습니다.",
-                            e
-                    );
+                    showError("초대 코드 재발급에 실패했습니다.", e);
                 });
     }
 
     void loadRequests() {
 
-        if (isLoading) {
-            return;
-        }
+        if (isLoading) return;
 
         isLoading = true;
-
         loadingPartsRemaining = 2;
 
         pendingRequests.clear();
@@ -780,7 +596,6 @@ public class JoinRequestActivity extends AppCompatActivity {
     void loadParentRequests() {
 
         if (classId == null || classId.trim().isEmpty()) {
-
             finishLoadingPart();
             return;
         }
@@ -788,55 +603,37 @@ public class JoinRequestActivity extends AppCompatActivity {
         childRepository.getPendingChildrenByClass(classId)
                 .addOnSuccessListener(snapshot -> {
 
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
+                    if (isFinishing() || isDestroyed()) return;
 
                     addChildrenFromSnapshot(
                             snapshot,
                             pendingRequests,
-                            () -> {
-
-                                childRepository.getApprovedChildrenByClass(classId)
-                                        .addOnSuccessListener(completedSnapshot -> {
-
-                                            if (isFinishing() || isDestroyed()) {
-                                                return;
-                                            }
-
-                                            addChildrenFromSnapshot(
-                                                    completedSnapshot,
-                                                    completedRequests,
-                                                    this::finishLoadingPart
-                                            );
-                                        })
-                                        .addOnFailureListener(e -> {
-
-                                            finishLoadingPart();
-
-                                            showError(
-                                                    "학부모 처리 완료 목록을 불러오지 못했습니다.",
-                                                    e
-                                            );
-                                        });
-                            }
+                            () -> childRepository.getApprovedChildrenByClass(classId)
+                                    .addOnSuccessListener(completedSnapshot -> {
+                                        addChildrenFromSnapshot(
+                                                completedSnapshot,
+                                                completedRequests,
+                                                this::finishLoadingPart
+                                        );
+                                    })
+                                    .addOnFailureListener(e -> {
+                                        finishLoadingPart();
+                                        showError(
+                                                "학부모 처리 완료 목록을 불러오지 못했습니다.",
+                                                e
+                                        );
+                                    })
                     );
                 })
                 .addOnFailureListener(e -> {
-
                     finishLoadingPart();
-
-                    showError(
-                            "학부모 가입 요청을 불러오지 못했습니다.",
-                            e
-                    );
+                    showError("학부모 가입 요청을 불러오지 못했습니다.", e);
                 });
     }
 
     void loadTeacherRequests() {
 
         if (currentKgId == null || currentKgId.trim().isEmpty()) {
-
             finishLoadingPart();
             return;
         }
@@ -844,12 +641,9 @@ public class JoinRequestActivity extends AppCompatActivity {
         teacherEnrollmentRepository.getTeacherRequests(currentKgId)
                 .addOnSuccessListener(requests -> {
 
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
+                    if (isFinishing() || isDestroyed()) return;
 
                     if (requests == null || requests.isEmpty()) {
-
                         loadCompletedTeacherRequests();
                         return;
                     }
@@ -859,7 +653,10 @@ public class JoinRequestActivity extends AppCompatActivity {
 
                     for (com.example.naga.data.common.model.TeacherRequest request : requests) {
 
-                        if (request == null) {
+                        if (request == null
+                                || request.user_id == null
+                                || request.user_id.trim().isEmpty()) {
+
                             finishOneItem(
                                     remaining,
                                     this::loadCompletedTeacherRequests
@@ -867,17 +664,7 @@ public class JoinRequestActivity extends AppCompatActivity {
                             continue;
                         }
 
-                        String uid = request.user_id;
-
-                        if (uid == null || uid.trim().isEmpty()) {
-                            finishOneItem(
-                                    remaining,
-                                    this::loadCompletedTeacherRequests
-                            );
-                            continue;
-                        }
-
-                        uid = uid.trim();
+                        String uid = request.user_id.trim();
 
                         RequestItem item = new RequestItem(
                                 uid,
@@ -888,8 +675,7 @@ public class JoinRequestActivity extends AppCompatActivity {
 
                         pendingRequests.add(item);
 
-                        AtomicInteger itemReadsRemaining =
-                                new AtomicInteger(2);
+                        AtomicInteger reads = new AtomicInteger(2);
 
                         db.collection("users")
                                 .document(uid)
@@ -897,7 +683,6 @@ public class JoinRequestActivity extends AppCompatActivity {
                                 .addOnSuccessListener(userDocument -> {
 
                                     if (userDocument.exists()) {
-
                                         String applicantName =
                                                 userDocument.getString("name");
 
@@ -905,30 +690,28 @@ public class JoinRequestActivity extends AppCompatActivity {
                                                 || applicantName.trim().isEmpty()
                                                 ? "이름 확인 불가"
                                                 : applicantName.trim();
-
                                     } else {
-
                                         item.name = "이름 확인 불가";
                                     }
 
                                     item.updateInitial();
 
                                     finishTeacherRequestRead(
-                                            itemReadsRemaining,
+                                            reads,
                                             remaining
                                     );
                                 })
                                 .addOnFailureListener(e -> {
-
                                     item.name = "이름 확인 불가";
                                     item.updateInitial();
 
                                     finishTeacherRequestRead(
-                                            itemReadsRemaining,
+                                            reads,
                                             remaining
                                     );
                                 });
 
+                        // 신청 당시 입력한 반 이름 조회
                         db.collection("kindergartens")
                                 .document(currentKgId)
                                 .collection("teacher_requests")
@@ -937,7 +720,6 @@ public class JoinRequestActivity extends AppCompatActivity {
                                 .addOnSuccessListener(requestDocument -> {
 
                                     if (requestDocument.exists()) {
-
                                         String requestedClassName =
                                                 requestDocument.getString("class_name");
 
@@ -948,40 +730,31 @@ public class JoinRequestActivity extends AppCompatActivity {
                                     }
 
                                     finishTeacherRequestRead(
-                                            itemReadsRemaining,
+                                            reads,
                                             remaining
                                     );
                                 })
                                 .addOnFailureListener(e -> {
-
                                     item.className = "";
 
                                     finishTeacherRequestRead(
-                                            itemReadsRemaining,
+                                            reads,
                                             remaining
                                     );
                                 });
                     }
                 })
                 .addOnFailureListener(e -> {
-
                     finishLoadingPart();
-
-                    showError(
-                            "선생님 가입 요청을 불러오지 못했습니다.",
-                            e
-                    );
+                    showError("선생님 가입 요청을 불러오지 못했습니다.", e);
                 });
     }
 
-    // 선생님 가입 요청의 비동기 조회 2개가 모두 끝났는지 확인
     void finishTeacherRequestRead(
             AtomicInteger itemReadsRemaining,
             AtomicInteger requestRemaining
     ) {
-
         if (itemReadsRemaining.decrementAndGet() == 0) {
-
             finishOneItem(
                     requestRemaining,
                     this::loadCompletedTeacherRequests
@@ -998,9 +771,7 @@ public class JoinRequestActivity extends AppCompatActivity {
                 .get()
                 .addOnSuccessListener(snapshot -> {
 
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
+                    if (isFinishing() || isDestroyed()) return;
 
                     addTeacherRequestsFromSnapshot(
                             snapshot,
@@ -1009,9 +780,7 @@ public class JoinRequestActivity extends AppCompatActivity {
                     );
                 })
                 .addOnFailureListener(e -> {
-
                     finishLoadingPart();
-
                     showError(
                             "선생님 처리 완료 목록을 불러오지 못했습니다.",
                             e
@@ -1026,7 +795,6 @@ public class JoinRequestActivity extends AppCompatActivity {
     ) {
 
         if (snapshot == null || snapshot.isEmpty()) {
-
             completion.run();
             return;
         }
@@ -1051,6 +819,7 @@ public class JoinRequestActivity extends AppCompatActivity {
                     TYPE_TEACHER
             );
 
+            // 승인 완료된 신청 문서에서도 신청 당시 반 이름 가져오기
             String requestedClassName =
                     document.getString("class_name");
 
@@ -1066,7 +835,6 @@ public class JoinRequestActivity extends AppCompatActivity {
                     .addOnSuccessListener(userDocument -> {
 
                         if (userDocument.exists()) {
-
                             String applicantName =
                                     userDocument.getString("name");
 
@@ -1074,21 +842,16 @@ public class JoinRequestActivity extends AppCompatActivity {
                                     || applicantName.trim().isEmpty()
                                     ? "이름 확인 불가"
                                     : applicantName.trim();
-
                         } else {
-
                             item.name = "이름 확인 불가";
                         }
 
                         item.updateInitial();
-
                         finishOneItem(remaining, completion);
                     })
                     .addOnFailureListener(e -> {
-
                         item.name = "이름 확인 불가";
                         item.updateInitial();
-
                         finishOneItem(remaining, completion);
                     });
         }
@@ -1101,7 +864,6 @@ public class JoinRequestActivity extends AppCompatActivity {
     ) {
 
         if (snapshot == null || snapshot.isEmpty()) {
-
             completion.run();
             return;
         }
@@ -1114,7 +876,6 @@ public class JoinRequestActivity extends AppCompatActivity {
             Child child = document.toObject(Child.class);
 
             if (child == null) {
-
                 finishOneItem(remaining, completion);
                 continue;
             }
@@ -1143,8 +904,16 @@ public class JoinRequestActivity extends AppCompatActivity {
 
             if (child.guardian_ids != null
                     && !child.guardian_ids.isEmpty()) {
-
                 guardianUid = child.guardian_ids.get(0);
+            }
+
+            if ((guardianUid == null || guardianUid.trim().isEmpty())
+                    && child.guardians != null
+                    && !child.guardians.isEmpty()) {
+
+                guardianUid = child.guardians.keySet()
+                        .iterator()
+                        .next();
             }
 
             RequestItem item = new RequestItem(
@@ -1163,21 +932,21 @@ public class JoinRequestActivity extends AppCompatActivity {
             target.add(item);
 
             if (guardianUid == null || guardianUid.trim().isEmpty()) {
-
-                item.name = "이름 확인 불가";
+                item.name = "보호자 정보 없음";
                 item.updateInitial();
 
                 finishOneItem(remaining, completion);
                 continue;
             }
 
+            final String finalGuardianUid = guardianUid.trim();
+
             db.collection("users")
-                    .document(guardianUid)
+                    .document(finalGuardianUid)
                     .get()
                     .addOnSuccessListener(userDocument -> {
 
                         if (userDocument.exists()) {
-
                             String parentName =
                                     userDocument.getString("name");
 
@@ -1185,21 +954,16 @@ public class JoinRequestActivity extends AppCompatActivity {
                                     || parentName.trim().isEmpty()
                                     ? "이름 확인 불가"
                                     : parentName.trim();
-
                         } else {
-
-                            item.name = "이름 확인 불가";
+                            item.name = "보호자 계정 없음";
                         }
 
                         item.updateInitial();
-
                         finishOneItem(remaining, completion);
                     })
                     .addOnFailureListener(e -> {
-
-                        item.name = "이름 확인 불가";
+                        item.name = "이름 조회 실패";
                         item.updateInitial();
-
                         finishOneItem(remaining, completion);
                     });
         }
@@ -1209,7 +973,6 @@ public class JoinRequestActivity extends AppCompatActivity {
             AtomicInteger remaining,
             Runnable completion
     ) {
-
         if (remaining.decrementAndGet() == 0) {
             completion.run();
         }
@@ -1217,26 +980,20 @@ public class JoinRequestActivity extends AppCompatActivity {
 
     void finishLoadingPart() {
 
-        if (isFinishing() || isDestroyed()) {
-            return;
-        }
+        if (isFinishing() || isDestroyed()) return;
 
         loadingPartsRemaining--;
 
         if (loadingPartsRemaining <= 0) {
-
             loadingPartsRemaining = 0;
             isLoading = false;
-
             renderRequests();
         }
     }
 
     void renderRequests() {
 
-        if (requestContainer == null) {
-            return;
-        }
+        if (requestContainer == null) return;
 
         requestContainer.removeAllViews();
 
@@ -1245,18 +1002,14 @@ public class JoinRequestActivity extends AppCompatActivity {
 
         tabPending.setBackground(
                 rounded(
-                        showPending
-                                ? 0xFFFFB21E
-                                : Color.TRANSPARENT,
+                        showPending ? 0xFFFFB21E : Color.TRANSPARENT,
                         30
                 )
         );
 
         tabCompleted.setBackground(
                 rounded(
-                        !showPending
-                                ? 0xFFFFB21E
-                                : Color.TRANSPARENT,
+                        !showPending ? 0xFFFFB21E : Color.TRANSPARENT,
                         30
                 )
         );
@@ -1280,21 +1033,16 @@ public class JoinRequestActivity extends AppCompatActivity {
         );
 
         if (isLoading) {
-
             tvEmpty.setText("가입 요청을 불러오는 중입니다.");
             tvEmpty.setVisibility(View.VISIBLE);
-
             return;
         }
 
         tvEmpty.setVisibility(
-                currentList.isEmpty()
-                        ? View.VISIBLE
-                        : View.GONE
+                currentList.isEmpty() ? View.VISIBLE : View.GONE
         );
 
         if (currentList.isEmpty()) {
-
             tvEmpty.setText(
                     showPending
                             ? "가입 요청이 없습니다."
@@ -1326,23 +1074,19 @@ public class JoinRequestActivity extends AppCompatActivity {
         card.setLayoutParams(cardParams);
 
         LinearLayout infoRow = new LinearLayout(this);
-
         infoRow.setGravity(Gravity.CENTER_VERTICAL);
         infoRow.setOrientation(LinearLayout.HORIZONTAL);
 
-        TextView avatar = new TextView(this);
-
-        avatar.setText(item.initial);
-        avatar.setTextSize(14);
-        avatar.setTypeface(null, Typeface.BOLD);
-        avatar.setGravity(Gravity.CENTER);
-
-        avatar.setTextColor(
+        TextView avatar = makeText(
+                item.initial,
+                14,
                 item.isTeacherRequest()
                         ? 0xFF638D45
-                        : 0xFF986F59
+                        : 0xFF986F59,
+                true
         );
 
+        avatar.setGravity(Gravity.CENTER);
         avatar.setBackground(
                 rounded(
                         item.isTeacherRequest()
@@ -1352,25 +1096,26 @@ public class JoinRequestActivity extends AppCompatActivity {
                 )
         );
 
-        LinearLayout.LayoutParams avatarParams =
-                new LinearLayout.LayoutParams(
-                        dp(34),
-                        dp(34)
-                );
-
-        avatarParams.rightMargin = dp(10);
-
         FrameLayout avatarContainer = new FrameLayout(this);
         avatarContainer.setBackground(rounded(0xFFF4D8CA, 50));
         avatarContainer.setClipToOutline(true);
-        avatarContainer.addView(avatar, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-        ));
+
+        avatarContainer.addView(
+                avatar,
+                new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                )
+        );
+
+        LinearLayout.LayoutParams avatarParams =
+                new LinearLayout.LayoutParams(dp(34), dp(34));
+
+        avatarParams.rightMargin = dp(10);
 
         infoRow.addView(avatarContainer, avatarParams);
 
-        // 승인된 원생의 사진만 조회한다.
+        // 승인 완료된 원생의 사진 표시
         if (!item.isTeacherRequest()
                 && "APPROVED".equals(item.status)
                 && item.childId != null
@@ -1380,10 +1125,13 @@ public class JoinRequestActivity extends AppCompatActivity {
             photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
             photo.setVisibility(View.GONE);
 
-            avatarContainer.addView(photo, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-            ));
+            avatarContainer.addView(
+                    photo,
+                    new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+            );
 
             String viewerUid = FirebaseAuth.getInstance().getUid();
 
@@ -1391,7 +1139,8 @@ public class JoinRequestActivity extends AppCompatActivity {
                     .addOnSuccessListener(this, bytes -> {
 
                         if (viewerUid == null
-                                || !viewerUid.equals(FirebaseAuth.getInstance().getUid())
+                                || !viewerUid.equals(
+                                FirebaseAuth.getInstance().getUid())
                                 || !avatarContainer.isAttachedToWindow()
                                 || bytes == null
                                 || bytes.length == 0) {
@@ -1404,13 +1153,11 @@ public class JoinRequestActivity extends AppCompatActivity {
                         options.inJustDecodeBounds = true;
 
                         BitmapFactory.decodeByteArray(
-                                bytes,
-                                0,
-                                bytes.length,
-                                options
+                                bytes, 0, bytes.length, options
                         );
 
-                        if (options.outWidth <= 0 || options.outHeight <= 0) {
+                        if (options.outWidth <= 0
+                                || options.outHeight <= 0) {
                             return;
                         }
 
@@ -1420,26 +1167,20 @@ public class JoinRequestActivity extends AppCompatActivity {
                                 options.outWidth,
                                 options.outHeight
                         ) / options.inSampleSize > 256) {
-
                             options.inSampleSize *= 2;
                         }
 
                         options.inJustDecodeBounds = false;
 
                         Bitmap bitmap = BitmapFactory.decodeByteArray(
-                                bytes,
-                                0,
-                                bytes.length,
-                                options
+                                bytes, 0, bytes.length, options
                         );
 
-                        if (bitmap == null) {
-                            return;
+                        if (bitmap != null) {
+                            photo.setImageBitmap(bitmap);
+                            photo.setVisibility(View.VISIBLE);
+                            avatar.setVisibility(View.INVISIBLE);
                         }
-
-                        photo.setImageBitmap(bitmap);
-                        photo.setVisibility(View.VISIBLE);
-                        avatar.setVisibility(View.INVISIBLE);
                     });
         }
 
@@ -1447,7 +1188,6 @@ public class JoinRequestActivity extends AppCompatActivity {
         nameArea.setOrientation(LinearLayout.VERTICAL);
 
         LinearLayout nameRow = new LinearLayout(this);
-
         nameRow.setGravity(Gravity.CENTER_VERTICAL);
         nameRow.setOrientation(LinearLayout.HORIZONTAL);
 
@@ -1488,10 +1228,42 @@ public class JoinRequestActivity extends AppCompatActivity {
                 );
 
         roleParams.leftMargin = dp(6);
-
         nameRow.addView(role, roleParams);
+
         nameArea.addView(nameRow);
 
+        // 교사: 신청 당시 입력한 담당 반 표시
+        if (item.isTeacherRequest()
+                && item.className != null
+                && !item.className.trim().isEmpty()) {
+
+            String displayClassName = item.className.trim();
+
+            if (!displayClassName.endsWith("반")) {
+                displayClassName += "반";
+            }
+
+            TextView className = makeText(
+                    displayClassName,
+                    12,
+                    0xFF777777,
+                    false
+            );
+
+            className.setSingleLine(true);
+
+            LinearLayout.LayoutParams classParams =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                    );
+
+            classParams.topMargin = dp(3);
+
+            nameArea.addView(className, classParams);
+        }
+
+        // 학부모: 아이 이름 및 생년월일 표시
         if (!item.isTeacherRequest()) {
 
             TextView detail = makeText(
@@ -1525,6 +1297,7 @@ public class JoinRequestActivity extends AppCompatActivity {
 
         card.addView(infoRow);
 
+        // 대기 중인 요청: 수락 / 거절
         if (showPending) {
 
             LinearLayout buttonRow = new LinearLayout(this);
@@ -1549,7 +1322,6 @@ public class JoinRequestActivity extends AppCompatActivity {
 
             GradientDrawable rejectBg = rounded(Color.WHITE, 11);
             rejectBg.setStroke(dp(1), 0xFFE5E5E5);
-
             reject.setBackground(rejectBg);
 
             LinearLayout.LayoutParams rejectParams =
@@ -1581,21 +1353,21 @@ public class JoinRequestActivity extends AppCompatActivity {
 
             buttonRow.addView(accept, acceptParams);
 
-            reject.setOnClickListener(v -> {
-                showRejectRequestDialog(item);
-            });
+            reject.setOnClickListener(v ->
+                    showRejectRequestDialog(item)
+            );
 
-            accept.setOnClickListener(v -> {
-                showAcceptRequestDialog(item);
-            });
+            accept.setOnClickListener(v ->
+                    showAcceptRequestDialog(item)
+            );
 
             card.addView(buttonRow, buttonRowParams);
 
         } else if (!item.isTeacherRequest()
                 && "APPROVED".equals(item.status)) {
 
-            // 내보내기는 승인 완료된 원생에게만 제공한다.
-            // 교사 목록에는 내보내기 버튼을 생성하지 않는다.
+            // 원생에게만 내보내기 버튼 표시
+            // 교사 카드에는 표시하지 않음
             TextView removeButton = makeText(
                     "원에서 내보내기",
                     12,
@@ -1609,7 +1381,6 @@ public class JoinRequestActivity extends AppCompatActivity {
                     rounded(Color.WHITE, 11);
 
             removeBackground.setStroke(dp(1), 0xFFFFC7C7);
-
             removeButton.setBackground(removeBackground);
 
             LinearLayout.LayoutParams removeParams =
@@ -1620,9 +1391,9 @@ public class JoinRequestActivity extends AppCompatActivity {
 
             removeParams.topMargin = dp(10);
 
-            removeButton.setOnClickListener(v -> {
-                showRemoveChildDialog(item);
-            });
+            removeButton.setOnClickListener(v ->
+                    showRemoveChildDialog(item)
+            );
 
             card.addView(removeButton, removeParams);
         }
@@ -1632,29 +1403,22 @@ public class JoinRequestActivity extends AppCompatActivity {
 
     void processRequest(RequestItem item, boolean accepted) {
 
-        if (item == null || item.processing) {
-            return;
-        }
+        if (item == null || item.processing) return;
 
         if (item.childId == null || item.childId.trim().isEmpty()) {
-
             Toast.makeText(
                     this,
                     "신청 ID를 확인할 수 없습니다.",
                     Toast.LENGTH_SHORT
             ).show();
-
             return;
         }
 
         item.processing = true;
 
         if (item.isTeacherRequest()) {
-
             processTeacherRequest(item, accepted);
-
         } else {
-
             processParentRequest(item, accepted);
         }
     }
@@ -1670,9 +1434,7 @@ public class JoinRequestActivity extends AppCompatActivity {
 
         task.addOnSuccessListener(unused -> {
 
-            if (isFinishing() || isDestroyed()) {
-                return;
-            }
+            if (isFinishing() || isDestroyed()) return;
 
             Toast.makeText(
                     this,
@@ -1686,9 +1448,7 @@ public class JoinRequestActivity extends AppCompatActivity {
 
         }).addOnFailureListener(e -> {
 
-            if (isFinishing() || isDestroyed()) {
-                return;
-            }
+            if (isFinishing() || isDestroyed()) return;
 
             item.processing = false;
 
@@ -1701,14 +1461,12 @@ public class JoinRequestActivity extends AppCompatActivity {
         });
     }
 
-    // 선생님 가입 승인 및 거절
     void processTeacherRequest(
             RequestItem item,
             boolean accepted
     ) {
 
         if (currentKgId == null || currentKgId.trim().isEmpty()) {
-
             item.processing = false;
 
             Toast.makeText(
@@ -1721,7 +1479,6 @@ public class JoinRequestActivity extends AppCompatActivity {
         }
 
         if (FirebaseAuth.getInstance().getCurrentUser() == null) {
-
             item.processing = false;
 
             Toast.makeText(
@@ -1734,23 +1491,20 @@ public class JoinRequestActivity extends AppCompatActivity {
         }
 
         String applicantUid = item.childId;
-        String requestedKgId = currentKgId;
 
         Task<Void> task = accepted
                 ? teacherEnrollmentRepository.approveTeacher(
-                requestedKgId,
+                currentKgId,
                 applicantUid
         )
                 : teacherEnrollmentRepository.rejectTeacher(
-                requestedKgId,
+                currentKgId,
                 applicantUid
         );
 
         task.addOnSuccessListener(unused -> {
 
-            if (isFinishing() || isDestroyed()) {
-                return;
-            }
+            if (isFinishing() || isDestroyed()) return;
 
             Toast.makeText(
                     this,
@@ -1760,15 +1514,11 @@ public class JoinRequestActivity extends AppCompatActivity {
                     Toast.LENGTH_SHORT
             ).show();
 
-            // 승인 시 반 생성은 Repository의 승인 트랜잭션에서 완료된다.
-            // 별도의 반 생성 창 없이 목록만 갱신한다.
             reloadRequests();
 
         }).addOnFailureListener(e -> {
 
-            if (isFinishing() || isDestroyed()) {
-                return;
-            }
+            if (isFinishing() || isDestroyed()) return;
 
             item.processing = false;
 
@@ -1782,7 +1532,6 @@ public class JoinRequestActivity extends AppCompatActivity {
     }
 
     void reloadRequests() {
-
         isLoading = false;
         loadRequests();
     }
