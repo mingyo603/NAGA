@@ -26,6 +26,16 @@ const {
   Timestamp,
   GeoPoint
 } = require("firebase/firestore");
+const { createHash } = require("node:crypto");
+
+// 반 문서 ID = class_name_ + sha256(소문자 이름) (앱·서버·규칙과 같은 규칙)
+function classIdFor(name) {
+  return "class_name_" + createHash("sha256").update(name.toLowerCase(), "utf8").digest("hex");
+}
+
+function classPathFor(name) {
+  return `kindergartens/kg_a/classes/${classIdFor(name)}`;
+}
 
 let testEnv;
 
@@ -460,7 +470,7 @@ test("15. Teacher class creation allowed", async () => {
   await assertSucceeds(
     createAs(
       "teacher_a",
-      "kindergartens/kg_a/classes/class_new",
+      classPathFor("New Class"),
       {
         name: "New Class",
         teacher_id: "teacher_a"
@@ -1144,85 +1154,75 @@ test("Client cannot write child registration slot", async () => {
 
 // 반 대리 생성: 같은 원 교사를 담임으로 지정할 수 있다.
 test("Same kindergarten teacher can create class for another teacher", async () => {
-  await assertSucceeds(
-    createAs("teacher_a", "kindergartens/kg_a/classes/class_proxy_ok", {
-      name: "Proxy Class",
-      teacher_id: "teacher_same_kg"
-    })
-  );
+  await assertSucceeds(createAs("teacher_a", classPathFor("Proxy Class"), {
+    name: "Proxy Class", teacher_id: "teacher_same_kg"
+  }));
 });
 
-test("Class creation with other kindergarten teacher denied", async () => {
-  await assertFails(
-    createAs("teacher_a", "kindergartens/kg_a/classes/class_proxy_other_kg", {
-      name: "Proxy Class",
-      teacher_id: "teacher_b"
-    })
-  );
-});
-
-test("Class creation with unaffiliated teacher denied", async () => {
-  await assertFails(
-    createAs("teacher_a", "kindergartens/kg_a/classes/class_proxy_pending", {
-      name: "Proxy Class",
-      teacher_id: "teacher_pending"
-    })
-  );
-});
-
-test("Class creation with parent as teacher denied", async () => {
-  await assertFails(
-    createAs("teacher_a", "kindergartens/kg_a/classes/class_proxy_parent", {
-      name: "Proxy Class",
-      teacher_id: "parent_a"
-    })
-  );
-});
-
-test("Class creation with nonexistent teacher denied", async () => {
-  await assertFails(
-    createAs("teacher_a", "kindergartens/kg_a/classes/class_proxy_missing", {
-      name: "Proxy Class",
-      teacher_id: "missing_teacher"
-    })
-  );
-});
-
-test("Other kindergarten teacher cannot create class for this kindergarten", async () => {
-  await assertFails(
-    createAs("teacher_b", "kindergartens/kg_a/classes/class_proxy_outsider", {
-      name: "Proxy Class",
-      teacher_id: "teacher_a"
-    })
-  );
-});
+for (const [label, actor, name, teacherId] of [
+  ["other kindergarten teacher", "teacher_a", "Proxy Other Kg", "teacher_b"],
+  ["unaffiliated teacher", "teacher_a", "Proxy Pending", "teacher_pending"],
+  ["parent as teacher", "teacher_a", "Proxy Parent", "parent_a"],
+  ["nonexistent teacher", "teacher_a", "Proxy Missing", "missing_teacher"],
+  ["outsider creator", "teacher_b", "Proxy Outsider", "teacher_a"]
+]) {
+  test(`Class creation with ${label} denied`, async () => {
+    await assertFails(createAs(actor, classPathFor(name), { name, teacher_id: teacherId }));
+  });
+}
 
 test("Proxy-created class cannot be reassigned afterwards", async () => {
-  await assertFails(
-    updateAs("teacher_a", "kindergartens/kg_a/classes/class_proxy_ok", {
-      teacher_id: "teacher_a"
-    })
-  );
+  await assertFails(updateAs("teacher_a", classPathFor("Proxy Class"), { teacher_id: "teacher_a" }));
 });
+
+// 직접 요청 중복 방지: 문서 ID는 이름으로 정해진다.
+test("Class with non-deterministic document ID denied", async () => {
+  await assertFails(createAs("teacher_a", "kindergartens/kg_a/classes/class_random", {
+    name: "Random Id", teacher_id: "teacher_a"
+  }));
+});
+
+test("Duplicate class name with different case denied", async () => {
+  await assertSucceeds(createAs("teacher_a", classPathFor("Dup Class"), {
+    name: "Dup Class", teacher_id: "teacher_a"
+  }));
+  await assertFails(createAs("teacher_same_kg", classPathFor("DUP CLASS"), {
+    name: "DUP CLASS", teacher_id: "teacher_same_kg"
+  }));
+});
+
+for (const [label, data] of [
+  ["31 char name", { name: "가".repeat(31), teacher_id: "teacher_a" }],
+  ["untrimmed name", { name: " Spaced ", teacher_id: "teacher_a" }],
+  ["double space", { name: "Double  Space", teacher_id: "teacher_a" }],
+  ["tab", { name: "Tab\tName", teacher_id: "teacher_a" }],
+  ["wide space", { name: "Wide\u3000Space", teacher_id: "teacher_a" }],
+  ["extra field", { name: "Extra Field", teacher_id: "teacher_a", admin: true }]
+]) {
+  test(`Class creation with ${label} denied`, async () => {
+    await assertFails(createAs("teacher_a", classPathFor(data.name), data));
+  });
+}
 
 // ── 교사 가입 승인과 같은 쓰기에서 신청한 반 만들기 (담임 = 신청 교사) + 결과 알림 ──
 const APPLICANT_REQUESTED_MS = 1700000000000;
+const RESULT_NOTI_ID = `join_result_kg_a_${APPLICANT_REQUESTED_MS}`;
 
-async function seedClassApplicant(uid) {
+async function seedClassApplicant(uid, className) {
   await testEnv.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
     await setDoc(doc(db, `users/${uid}`), {
       name: uid, role: "TEACHER", kg_id: "", accepts_requests: false
     });
     await setDoc(doc(db, `kindergartens/kg_a/teacher_requests/${uid}`), {
-      user_id: uid, status: 0, class_name: "Applicant Class",
+      user_id: uid, status: 0, class_name: className,
       requested_at: Timestamp.fromMillis(APPLICANT_REQUESTED_MS),
       decided_at: null, decided_by: null
     });
   });
 }
 
-function decideWithClassBatch(approverUid, applicantUid, classId, approve) {
+function decideWithClassBatch(approverUid, applicantUid, className, approve) {
   const db = authDb(approverUid);
   const batch = writeBatch(db);
   batch.update(doc(db, `kindergartens/kg_a/teacher_requests/${applicantUid}`), {
@@ -1231,10 +1231,8 @@ function decideWithClassBatch(approverUid, applicantUid, classId, approve) {
   if (approve) {
     batch.update(doc(db, `users/${applicantUid}`), { kg_id: "kg_a" });
   }
-  batch.set(doc(db, `kindergartens/kg_a/classes/${classId}`), {
-    name: "Applicant Class", teacher_id: applicantUid
-  });
-  batch.set(doc(db, `users/${applicantUid}/notifications/join_result_kg_a_${APPLICANT_REQUESTED_MS}`), {
+  batch.set(doc(db, classPathFor(className)), { name: className, teacher_id: applicantUid });
+  batch.set(doc(db, `users/${applicantUid}/notifications/${RESULT_NOTI_ID}`), {
     noti_type: "JOIN_RESULT",
     title: approve ? "원 가입 승인" : "원 가입 거절",
     body: approve
@@ -1246,50 +1244,101 @@ function decideWithClassBatch(approverUid, applicantUid, classId, approve) {
   return batch.commit();
 }
 
+// 승인 결과 상태를 한 번에 읽기
+async function approvalState(uid, className) {
+  let state;
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    const request = (await getDoc(doc(db, `kindergartens/kg_a/teacher_requests/${uid}`))).data();
+    const user = (await getDoc(doc(db, `users/${uid}`))).data();
+    const noti = await getDoc(doc(db, `users/${uid}/notifications/${RESULT_NOTI_ID}`));
+    const cls = await getDoc(doc(db, classPathFor(className)));
+    state = {
+      status: request.status, decidedBy: request.decided_by, kgId: user.kg_id,
+      notiExists: noti.exists(), classTeacher: cls.exists() ? cls.data().teacher_id : null
+    };
+  });
+  return state;
+}
+
+function assertNotApproved(state) {
+  assert.equal(state.status, 0);
+  assert.equal(state.kgId, "");
+  assert.equal(state.notiExists, false);
+}
+
 test("Teacher approval can create the applicant's class and result notification in the same write", async () => {
-  await seedClassApplicant("teacher_class_ok");
-  await assertSucceeds(decideWithClassBatch("teacher_a", "teacher_class_ok", "class_applicant_ok", true));
+  await seedClassApplicant("teacher_class_ok", "Applicant Ok");
+  await assertSucceeds(decideWithClassBatch("teacher_a", "teacher_class_ok", "Applicant Ok", true));
 });
 
 test("Class for applicant without approval denied", async () => {
-  await seedClassApplicant("teacher_class_no_approval");
-  await assertFails(createAs("teacher_a", "kindergartens/kg_a/classes/class_applicant_none", {
-    name: "Applicant Class", teacher_id: "teacher_class_no_approval"
+  await seedClassApplicant("teacher_class_no_approval", "Applicant None");
+  await assertFails(createAs("teacher_a", classPathFor("Applicant None"), {
+    name: "Applicant None", teacher_id: "teacher_class_no_approval"
   }));
 });
 
 test("Class for rejected applicant denied", async () => {
-  await seedClassApplicant("teacher_class_rejected");
-  await assertFails(decideWithClassBatch("teacher_a", "teacher_class_rejected", "class_applicant_rejected", false));
+  await seedClassApplicant("teacher_class_rejected", "Applicant Rejected");
+  await assertFails(decideWithClassBatch("teacher_a", "teacher_class_rejected", "Applicant Rejected", false));
 });
 
 // 롤백: 같은 이름 반이 이미 있으면 (반 쓰기가 덮어쓰기라 거부) 승인·소속·알림 모두 취소
 test("Approval rolls back entirely when the applicant's class already exists", async () => {
-  await seedClassApplicant("teacher_class_taken");
+  await seedClassApplicant("teacher_class_taken", "Applicant Taken");
   await testEnv.withSecurityRulesDisabled(async (context) => {
-    await setDoc(doc(context.firestore(), "kindergartens/kg_a/classes/class_applicant_taken"), {
-      name: "Applicant Class", teacher_id: "teacher_a"
+    await setDoc(doc(context.firestore(), classPathFor("Applicant Taken")), {
+      name: "Applicant Taken", teacher_id: "teacher_a"
     });
   });
 
-  await assertFails(decideWithClassBatch("teacher_a", "teacher_class_taken", "class_applicant_taken", true));
-
-  await testEnv.withSecurityRulesDisabled(async (context) => {
-    const db = context.firestore();
-    assert.equal((await getDoc(doc(db, "kindergartens/kg_a/teacher_requests/teacher_class_taken"))).data().status, 0);
-    assert.equal((await getDoc(doc(db, "users/teacher_class_taken"))).data().kg_id, "");
-    assert.equal((await getDoc(doc(db,
-      `users/teacher_class_taken/notifications/join_result_kg_a_${APPLICANT_REQUESTED_MS}`))).exists(), false);
-  });
+  await assertFails(decideWithClassBatch("teacher_a", "teacher_class_taken", "Applicant Taken", true));
+  assertNotApproved(await approvalState("teacher_class_taken", "Applicant Taken"));
 });
 
-for (const [label, data] of [
-  ["31 char name", { name: "가".repeat(31), teacher_id: "teacher_a" }],
-  ["untrimmed name", { name: " Spaced ", teacher_id: "teacher_a" }],
-  ["extra field", { name: "Extra Field", teacher_id: "teacher_a", admin: true }]
-]) {
-  test(`Class creation with ${label} denied`, async () => {
-    await assertFails(createAs("teacher_a",
-      `kindergartens/kg_a/classes/class_bad_${label.replace(/\W/g, "_")}`, data));
-  });
-}
+// ── 동시 실행: 하나만 성공하고, 실패한 쪽은 부분 반영이 없어야 한다 ──
+test("Concurrent same-name class creation: only one succeeds", async () => {
+  const results = await Promise.allSettled([
+    createAs("teacher_a", classPathFor("Race Class"), { name: "Race Class", teacher_id: "teacher_a" }),
+    createAs("teacher_same_kg", classPathFor("race class"), { name: "race class", teacher_id: "teacher_same_kg" })
+  ]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1, JSON.stringify(results));
+});
+
+test("Concurrent approvals of the same applicant: only one succeeds", async () => {
+  await seedClassApplicant("teacher_race_applicant", "Race Applicant");
+  const results = await Promise.allSettled([
+    decideWithClassBatch("teacher_a", "teacher_race_applicant", "Race Applicant", true),
+    decideWithClassBatch("teacher_same_kg", "teacher_race_applicant", "Race Applicant", true)
+  ]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1, JSON.stringify(results));
+
+  const state = await approvalState("teacher_race_applicant", "Race Applicant");
+  const winner = results[0].status === "fulfilled" ? "teacher_a" : "teacher_same_kg";
+  assert.equal(state.status, 1);
+  assert.equal(state.decidedBy, winner);
+  assert.equal(state.kgId, "kg_a");
+  assert.equal(state.notiExists, true);
+  assert.equal(state.classTeacher, "teacher_race_applicant");
+});
+
+test("Concurrent class creation and approval with the same class name: no partial approval", async () => {
+  await seedClassApplicant("teacher_race_mixed", "Race Mixed");
+  const results = await Promise.allSettled([
+    createAs("teacher_same_kg", classPathFor("Race Mixed"), { name: "Race Mixed", teacher_id: "teacher_same_kg" }),
+    decideWithClassBatch("teacher_a", "teacher_race_mixed", "Race Mixed", true)
+  ]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1, JSON.stringify(results));
+
+  const state = await approvalState("teacher_race_mixed", "Race Mixed");
+  if (results[1].status === "fulfilled") {
+    assert.equal(state.status, 1);
+    assert.equal(state.kgId, "kg_a");
+    assert.equal(state.notiExists, true);
+    assert.equal(state.classTeacher, "teacher_race_mixed");
+  } else {
+    assertNotApproved(state);
+    assert.equal(state.classTeacher, "teacher_same_kg");
+  }
+});

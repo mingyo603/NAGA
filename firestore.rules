@@ -77,6 +77,21 @@ service cloud.firestore {
         && getAfter(userPath(uid)).data.get('kg_id', '') == kgId;
     }
 
+        // 반 이름 정규 형식: 공백 없는 단어를 공백 한 칸으로 이은 것, 1~30자
+        // (앱·서버 normalizeClassName 결과와 같은 형식만 허용)
+        function isNormalizedClassName(name) {
+          return name is string
+            && name.size() > 0
+            && name.size() <= 30
+            && name.matches('[^\\s\\x{000B}\\p{Z}\\x{FEFF}]+( [^\\s\\x{000B}\\p{Z}\\x{FEFF}]+)*');
+        }
+
+        // 반 문서 ID = class_name_ + sha256(소문자 이름) (앱 classIdForName·서버와 같은 규칙)
+        // 같은 이름(대소문자 무시)의 반은 같은 문서 → 직접 요청해도 중복 생성 불가
+        function classIdOf(name) {
+          return 'class_name_' + hashing.sha256(name.lower()).toHexString().lower();
+        }
+
     // 아이 보호자 확인
     function isGuardian(childData) {
       return isSignedIn()
@@ -307,12 +322,12 @@ service cloud.firestore {
         allow read: if isMember(kgId);
 
         // 같은 원 교사가 반을 만들고, 담임은 같은 원 교사 중 한 명 (본인 또는 다른 교사)
+        // 문서 ID는 이름으로 정해지므로 같은 이름의 반은 하나만 만들 수 있다.
+        // 담임 변경·삭제는 불가 (update, delete: false)
         allow create: if isTeacher(kgId)
           && request.resource.data.keys().hasOnly(['name', 'teacher_id'])
-          && request.resource.data.name is string
-          && request.resource.data.name.trim() == request.resource.data.name
-          && request.resource.data.name.size() > 0
-          && request.resource.data.name.size() <= 30
+          && isNormalizedClassName(request.resource.data.get('name', null))
+          && classId == classIdOf(request.resource.data.name)
           && isKgTeacherUid(kgId, request.resource.data.get('teacher_id', null));
 
         allow update, delete: if false;
