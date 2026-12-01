@@ -23,7 +23,6 @@ import com.example.naga.ui.center.JoinCenterWaitingTActivity;
 
 import com.google.android.material.button.MaterialButton;
 import com.google.firebase.auth.FirebaseAuth;
-import com.google.firebase.firestore.FirebaseFirestore;
 
 public class JoinCenterTActivity extends AppCompatActivity {
 
@@ -42,7 +41,6 @@ public class JoinCenterTActivity extends AppCompatActivity {
     private KindergartenRepository kindergartenRepository;
     private TeacherEnrollmentRepository teacherEnrollmentRepository;
 
-    private FirebaseFirestore db;
     private FirebaseAuth auth;
 
     private String enteredInviteCode = "";
@@ -69,10 +67,10 @@ public class JoinCenterTActivity extends AppCompatActivity {
     }
 
     private void initRepositories() {
+
         kindergartenRepository = new KindergartenRepository();
         teacherEnrollmentRepository = new TeacherEnrollmentRepository();
 
-        db = FirebaseFirestore.getInstance();
         auth = FirebaseAuth.getInstance();
     }
 
@@ -98,6 +96,7 @@ public class JoinCenterTActivity extends AppCompatActivity {
 
         btnRequestJoin = findViewById(R.id.btn_request_join);
 
+        // 반 이름 최대 30자
         etClassName.setFilters(new InputFilter[]{
                 new InputFilter.LengthFilter(30)
         });
@@ -147,9 +146,12 @@ public class JoinCenterTActivity extends AppCompatActivity {
                             .replaceAll("[^A-Z0-9]", "");
 
                     if (!value.equals(editable.toString())) {
+
                         isUpdatingCode = true;
+
                         editText.setText(value);
                         editText.setSelection(value.length());
+
                         isUpdatingCode = false;
                     }
 
@@ -174,6 +176,7 @@ public class JoinCenterTActivity extends AppCompatActivity {
                         && position > 0) {
 
                     codeInputs[position - 1].requestFocus();
+
                     codeInputs[position - 1].setSelection(
                             codeInputs[position - 1].length()
                     );
@@ -210,6 +213,7 @@ public class JoinCenterTActivity extends AppCompatActivity {
         codeInputs[focusIndex].requestFocus();
 
         if (codeInputs[focusIndex].length() > 0) {
+
             codeInputs[focusIndex].setSelection(
                     codeInputs[focusIndex].length()
             );
@@ -225,6 +229,7 @@ public class JoinCenterTActivity extends AppCompatActivity {
         StringBuilder builder = new StringBuilder();
 
         for (EditText editText : codeInputs) {
+
             builder.append(
                     editText.getText().toString().trim()
             );
@@ -234,7 +239,10 @@ public class JoinCenterTActivity extends AppCompatActivity {
 
         enteredInviteCode = code;
 
+        // 초대 코드가 변경되면 이전 유치원 정보 초기화
         if (!code.equals(lastLookupCode)) {
+
+            lastLookupCode = "";
             hideCenterInfo();
         }
 
@@ -266,6 +274,7 @@ public class JoinCenterTActivity extends AppCompatActivity {
 
                     isLookingUp = false;
 
+                    // 조회 중 입력한 코드가 변경된 경우
                     if (!code.equals(enteredInviteCode)) {
                         refreshCenterCode();
                         return;
@@ -276,7 +285,11 @@ public class JoinCenterTActivity extends AppCompatActivity {
                             || kindergarten.kg_id.trim().isEmpty()) {
 
                         lastLookupCode = "";
-                        showLookupError("일치하는 유치원을 찾을 수 없습니다.");
+
+                        showLookupError(
+                                "일치하는 유치원을 찾을 수 없습니다."
+                        );
+
                         return;
                     }
 
@@ -317,13 +330,17 @@ public class JoinCenterTActivity extends AppCompatActivity {
         tvCenterName.setVisibility(View.VISIBLE);
         tvCenterAddress.setVisibility(View.VISIBLE);
 
-        tvCenterName.setText(kindergarten.name != null
-                ? kindergarten.name
-                : "유치원 이름");
+        tvCenterName.setText(
+                kindergarten.name != null
+                        ? kindergarten.name
+                        : "유치원 이름"
+        );
 
-        tvCenterAddress.setText(kindergarten.address != null
-                ? kindergarten.address
-                : "주소 정보 없음");
+        tvCenterAddress.setText(
+                kindergarten.address != null
+                        ? kindergarten.address
+                        : "주소 정보 없음"
+        );
 
         setRequestButtonEnabled(true);
     }
@@ -383,24 +400,12 @@ public class JoinCenterTActivity extends AppCompatActivity {
             return;
         }
 
+        // 반 이름은 선택 입력
         String className = etClassName.getText()
                 .toString()
                 .trim();
 
-        if (className.isEmpty()) {
-
-            etClassName.setError("반 이름을 입력해주세요.");
-            etClassName.requestFocus();
-
-            Toast.makeText(
-                    this,
-                    "가입 신청에 사용할 반 이름을 입력해주세요.",
-                    Toast.LENGTH_SHORT
-            ).show();
-
-            return;
-        }
-
+        // 로그인 확인
         if (auth.getCurrentUser() == null) {
 
             Toast.makeText(
@@ -412,63 +417,38 @@ public class JoinCenterTActivity extends AppCompatActivity {
             return;
         }
 
-        String kgId = selectedKindergarten.kg_id;
-        String uid = auth.getCurrentUser().getUid();
-
         isSubmitting = true;
-        setRequestButtonEnabled(false);
 
+        setRequestButtonEnabled(false);
         btnRequestJoin.setText("요청 중...");
 
+        // Cloud Function에서 가입 신청과 class_name을 함께 저장
         teacherEnrollmentRepository
-                .requestJoinByInviteCode(enteredInviteCode)
+                .requestJoinByInviteCode(enteredInviteCode, className)
                 .addOnSuccessListener(unused -> {
 
-                    // Cloud Function에서 생성한 가입 신청 문서에
-                    // 신청자가 입력한 반 이름 저장
-                    db.collection("kindergartens")
-                            .document(kgId)
-                            .collection("teacher_requests")
-                            .document(uid)
-                            .update("class_name", className)
-                            .addOnSuccessListener(updateResult -> {
+                    isSubmitting = false;
 
-                                isSubmitting = false;
+                    hideKeyboard();
 
-                                hideKeyboard();
+                    Toast.makeText(
+                            this,
+                            "가입 신청이 완료되었습니다.",
+                            Toast.LENGTH_SHORT
+                    ).show();
 
-                                Toast.makeText(
-                                        this,
-                                        "가입 신청이 완료되었습니다.",
-                                        Toast.LENGTH_SHORT
-                                ).show();
+                    Intent intent = new Intent(
+                            JoinCenterTActivity.this,
+                            JoinCenterWaitingTActivity.class
+                    );
 
-                                Intent intent = new Intent(
-                                        JoinCenterTActivity.this,
-                                        JoinCenterWaitingTActivity.class
-                                );
+                    intent.addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK
+                                    | Intent.FLAG_ACTIVITY_CLEAR_TASK
+                    );
 
-                                intent.addFlags(
-                                        Intent.FLAG_ACTIVITY_NEW_TASK
-                                                | Intent.FLAG_ACTIVITY_CLEAR_TASK
-                                );
-
-                                startActivity(intent);
-                                finish();
-                            })
-                            .addOnFailureListener(e -> {
-
-                                isSubmitting = false;
-
-                                btnRequestJoin.setText("가입 요청하기");
-                                setRequestButtonEnabled(true);
-
-                                Toast.makeText(
-                                        this,
-                                        "가입 신청은 접수되었지만 반 이름 저장에 실패했습니다. 관리자에게 문의해주세요.",
-                                        Toast.LENGTH_LONG
-                                ).show();
-                            });
+                    startActivity(intent);
+                    finish();
                 })
                 .addOnFailureListener(e -> {
 
@@ -481,6 +461,7 @@ public class JoinCenterTActivity extends AppCompatActivity {
 
                     if (errorMessage == null
                             || errorMessage.trim().isEmpty()) {
+
                         errorMessage = "가입 요청에 실패했습니다.";
                     }
 
@@ -505,12 +486,14 @@ public class JoinCenterTActivity extends AppCompatActivity {
     private void hideKeyboard() {
 
         try {
+
             InputMethodManager imm =
                     (InputMethodManager) getSystemService(
                             Context.INPUT_METHOD_SERVICE
                     );
 
             if (imm != null && getCurrentFocus() != null) {
+
                 imm.hideSoftInputFromWindow(
                         getCurrentFocus().getWindowToken(),
                         0
