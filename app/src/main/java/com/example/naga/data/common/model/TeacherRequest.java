@@ -23,6 +23,10 @@ public class TeacherRequest {
     // 0: 대기, 1: 승인, 2: 거절
     public int status;
 
+    // 신청한 반 이름 (선택, 없으면 null)
+    // 승인되면 이 이름으로 반이 만들어지고 신청한 교사가 담임이 된다.
+    public String class_name;
+
     // 신청 시각
     public Timestamp requested_at;
 
