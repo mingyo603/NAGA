@@ -108,6 +108,11 @@ final class KindergartenTestEmulator {
         return value;
     }
 
+    // Local emulator only; distinguish an absent document from a failed request.
+    static boolean documentExists(String path) throws Exception {
+        return request("GET", DOCS + "/" + path, null) != null;
+    }
+
     static void delete(String path) throws Exception {
         request("DELETE", DOCS + "/" + path, null);
     }
@@ -147,6 +152,7 @@ final class KindergartenTestEmulator {
             }
             int status = connection.getResponseCode();
             if (status == 404 && method.equals("DELETE")) return new JSONObject();
+            if (status == 404 && method.equals("GET") && !url.contains("?")) return null;
             if (status < 200 || status >= 300) throw new IOException("Local fixture " + method + " failed: " + status);
             try (InputStream in = connection.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                 byte[] buffer = new byte[4096]; int n;

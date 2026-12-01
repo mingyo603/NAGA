@@ -3,6 +3,9 @@ package com.example.naga.ui.child;
 import android.app.DatePickerDialog;
 import android.content.Intent;
 import android.os.Bundle;
+import android.net.Uri;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -12,14 +15,22 @@ import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.app.AlertDialog;
 
 import com.example.naga.R;
 import com.example.naga.data.auth.AuthRepository;
+import com.example.naga.data.child.ChildPhotoRepository;
+import com.google.android.gms.tasks.Tasks;
 import com.example.naga.data.common.model.Child;
 import com.example.naga.ui.auth.SignupCompleteActivity;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.IOException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.Calendar;
 import java.util.Locale;
 
@@ -52,6 +63,12 @@ public class ChildRegisterActivity extends AppCompatActivity {
     MaterialButton btnSave;
 
     AuthRepository authRepository;
+    private final ExecutorService photoExecutor = Executors.newSingleThreadExecutor();
+    private static final int MAX_PHOTO_BYTES = 2 * 1024 * 1024;
+    private byte[] selectedPhoto;
+    private boolean isReadingPhoto = false;
+    private String registeredChildId;
+
 
     String selectedGender = "";
     String selectedBirth = "";
@@ -121,24 +138,23 @@ public class ChildRegisterActivity extends AppCompatActivity {
         galleryLauncher = registerForActivityResult(
                 new ActivityResultContracts.GetContent(),
                 uri -> {
-                    if (uri != null) {
-                        ivProfileImage.setImageURI(uri);
-                        ivProfileImage.setScaleType(
-                                ImageView.ScaleType.CENTER_CROP
-                        );
+                    if (uri != null && !isSaving) {
+                        loadSelectedPhoto(uri);
                     }
                 }
         );
 
-        layoutProfileImage.setOnClickListener(v ->
-                galleryLauncher.launch("image/*")
-        );
+        layoutProfileImage.setOnClickListener(v -> {
+            if (!isSaving && !isReadingPhoto) {
+                galleryLauncher.launch("image/*");
+            }
+        });
 
         etName.setText("");
         etBirth.setText("");
 
         // 뒤로가기
-        icBack.setOnClickListener(v -> finish());
+        icBack.setOnClickListener(v -> { if (!isSaving) finish(); });
 
         // 생년월일 선택
         etBirth.setOnClickListener(v -> showDatePicker());
@@ -360,7 +376,8 @@ public class ChildRegisterActivity extends AppCompatActivity {
                         && !selectedBirth.isEmpty()
                         && !selectedGender.isEmpty()
                         && !selectedRelation.isEmpty()
-                        && !isSaving;
+                        && !isSaving
+                        && !isReadingPhoto;
 
         btnSave.setEnabled(canSave);
 
@@ -376,7 +393,7 @@ public class ChildRegisterActivity extends AppCompatActivity {
     // 실제 아이 등록
     void registerChild() {
 
-        if (isSaving) {
+        if (isSaving || isReadingPhoto) {
             return;
         }
 
@@ -414,23 +431,17 @@ public class ChildRegisterActivity extends AppCompatActivity {
         updateSaveButton();
 
         // AuthRepository의 회원가입 자녀 등록 재시도 함수 호출
-        authRepository.retrySignupChild(
+        authRepository.retrySignupChildWithId(
                 child,
                 selectedRelation
-        ).addOnSuccessListener(unused -> {
-
-            isSaving = false;
-
-            Toast.makeText(
-                    ChildRegisterActivity.this,
-                    "아이 등록이 완료되었습니다.",
-                    Toast.LENGTH_SHORT
-            ).show();
-
-            // 가입 완료 화면으로 이동
-            goToSignupComplete(null, childName);
-
-        }).addOnFailureListener(e -> {
+        ).addOnSuccessListener(this, childId -> {
+            registeredChildId = childId;
+            if (selectedPhoto == null) {
+                completeRegistration(childName);
+            } else {
+                uploadSelectedPhoto(childName);
+            }
+        }).addOnFailureListener(this, e -> {
 
             isSaving = false;
 
@@ -447,6 +458,80 @@ public class ChildRegisterActivity extends AppCompatActivity {
                     Toast.LENGTH_LONG
             ).show();
         });
+    }
+
+    // 선택한 사진은 최대 2MB만 읽고, 미리보기는 축소하여 디코딩한다.
+    private void loadSelectedPhoto(Uri uri) {
+        isReadingPhoto = true;
+        updateSaveButton();
+        Tasks.call(photoExecutor, () -> {
+            try (InputStream input = getContentResolver().openInputStream(uri);
+                 ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                if (input == null) throw new IOException("사진을 읽을 수 없습니다.");
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (output.size() + count > MAX_PHOTO_BYTES) {
+                        throw new IOException("사진은 2MB 이하로 선택해주세요.");
+                    }
+                    output.write(buffer, 0, count);
+                }
+                byte[] bytes = output.toByteArray();
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+                if (!("image/jpeg".equals(bounds.outMimeType) || "image/png".equals(bounds.outMimeType))
+                        || bounds.outWidth <= 0 || bounds.outHeight <= 0
+                        || (long) bounds.outWidth * bounds.outHeight > 16_000_000L) {
+                    throw new IOException("2MB 이하의 JPEG 또는 PNG 사진을 선택해주세요.");
+                }
+                return bytes;
+            }
+        }).addOnSuccessListener(this, bytes -> {
+            isReadingPhoto = false;
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inSampleSize = 4;
+            Bitmap preview = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+            if (preview == null) {
+                Toast.makeText(this, "사진을 표시할 수 없습니다.", Toast.LENGTH_LONG).show();
+            } else {
+                selectedPhoto = bytes;
+                ivProfileImage.setImageBitmap(preview);
+                ivProfileImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            }
+            updateSaveButton();
+        }).addOnFailureListener(this, e -> {
+            isReadingPhoto = false;
+            updateSaveButton();
+            Toast.makeText(this, e.getMessage() == null ? "사진을 읽을 수 없습니다." : e.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        });
+    }
+
+    private void uploadSelectedPhoto(String childName) {
+        btnSave.setText("사진 저장 중...");
+        new ChildPhotoRepository().saveStoredChildPhoto(registeredChildId, selectedPhoto)
+                .addOnSuccessListener(this, unused -> completeRegistration(childName))
+                .addOnFailureListener(this, e -> new AlertDialog.Builder(this)
+                        .setTitle("사진 저장 실패")
+                        .setMessage("아이 등록은 완료되었습니다. 사진만 다시 저장하거나 나중에 등록할 수 있습니다.")
+                        .setCancelable(false)
+                        .setPositiveButton("다시 시도", (dialog, which) -> uploadSelectedPhoto(childName))
+                        .setNegativeButton("나중에 등록", (dialog, which) -> completeRegistration(childName))
+                        .show());
+    }
+
+    private void completeRegistration(String childName) {
+        isSaving = false;
+        selectedPhoto = null;
+        Toast.makeText(this, "아이 등록이 완료되었습니다.", Toast.LENGTH_SHORT).show();
+        goToSignupComplete(registeredChildId, childName);
+    }
+
+    @Override
+    protected void onDestroy() {
+        photoExecutor.shutdownNow();
+        super.onDestroy();
     }
 
     // 가입 완료 화면으로 이동
@@ -471,7 +556,8 @@ public class ChildRegisterActivity extends AppCompatActivity {
         intent.putExtra("latitude", signupLatitude);
         intent.putExtra("longitude", signupLongitude);
 
-        // 서버에서 반환한 아이 ID는 현재 retrySignupChild가 반환하지 않으므로 전달하지 않음
+        // 서버에서 반환한 아이 ID 전달
+        intent.putExtra("childId", childId);
         intent.putExtra("childName", childName);
         intent.putExtra("childBirth", selectedBirth);
         intent.putExtra("childGender", selectedGender);

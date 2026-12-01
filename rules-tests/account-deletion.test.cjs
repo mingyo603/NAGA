@@ -1,10 +1,14 @@
-// 회원 탈퇴(deleteAccount) 테스트
-// 실행: firebase emulators:exec --only auth,firestore,functions --project demo-naga
+// 회원 탈퇴(deleteAccount) 및 Storage 사진 정리 테스트
+// 실행: firebase emulators:exec --only auth,firestore,functions,storage --project demo-naga
 //       "node --test rules-tests/account-deletion.test.cjs"
 const { test, before } = require("node:test");
 const assert = require("node:assert/strict");
 const { initializeTestEnvironment } = require("@firebase/rules-unit-testing");
-const { doc, getDoc, setDoc } = require("firebase/firestore");
+const { doc, getDoc, setDoc, Timestamp } = require("firebase/firestore");
+
+const { ref, uploadBytes, getBytes } = require("firebase/storage");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
 
 const PROJECT_ID = "demo-naga";
 const AUTH_URL = "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1";
@@ -119,6 +123,7 @@ before(async () => {
   testEnv = await initializeTestEnvironment({
     projectId: PROJECT_ID,
     firestore: { host: "127.0.0.1", port: 8080 },
+    storage: { host: "127.0.0.1", port: 9199, rules: readFileSync(join(__dirname, "../storage.rules"), "utf8") },
   });
   await testEnv.clearFirestore();
 });
@@ -386,4 +391,94 @@ test("회원 문서가 이미 없어도 다시 호출하면 Auth 계정까지 �
   const result = await callDeleteAccount(user.token);
   assert.equal(result.status, 200, JSON.stringify(result.body));
   assert.equal(await authUserExists(user.uid), false);
+});
+
+const photoBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwSpkGAAH4AS3k7SvZAAAAAElFTkSuQmCC", "base64");
+async function photoObject(childId, action) {
+  let result;
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    result = await action(ref(ctx.storage(`gs://${PROJECT_ID}.firebasestorage.app`),
+      `child_photos/${childId}/representative`));
+  });
+  return result;
+}
+async function seedPhotoChild(user, extra = {}) {
+  const childId = `photo_del_${user.uid}`;
+  await seedUser(user.uid);
+  await put(`children/${childId}`, {
+    name: "사진테스트", guardian_ids: [user.uid], main_photo_id: null,
+    guardians: { [user.uid]: { is_primary: true } }, ...extra,
+  });
+  await photoObject(childId, object => uploadBytes(object, photoBytes));
+  return childId;
+}
+async function assertPhotoRemoved(childId) {
+  await assert.rejects(photoObject(childId, object => getBytes(object)), { code: "storage/object-not-found" });
+}
+
+test("마지막 보호자 탈퇴 시 실제 Storage 사진도 삭제", async () => {
+  const user = await signUp();
+  const childId = await seedPhotoChild(user, { main_photo_id: "representative" });
+  await put(`children/${childId}/photos/representative`, { image_ref: `child_photos/${childId}/representative` });
+  const result = await callDeleteAccount(user.token);
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  await assertPhotoRemoved(childId);
+  assert.equal(await exists(`children/${childId}`), false);
+});
+
+test("참조 없는 미완료 업로드도 마지막 보호자 탈퇴 시 삭제", async () => {
+  const user = await signUp();
+  const childId = await seedPhotoChild(user);
+  await put(`children/${childId}/photo_internal/lock`, {
+    pending: true, owner: "interrupted", expires_at: Timestamp.fromMillis(Date.now() - 1000),
+  });
+  const result = await callDeleteAccount(user.token);
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  await assertPhotoRemoved(childId);
+  assert.equal(await exists(`children/${childId}/photo_internal/lock`), false);
+});
+
+test("활성 사진 잠금 중 탈퇴 차단, 만료 후 재시도 성공", async () => {
+  const user = await signUp();
+  const childId = await seedPhotoChild(user);
+  const lockPath = `children/${childId}/photo_internal/lock`;
+  await put(lockPath, { pending: true, owner: "active", expires_at: Timestamp.fromMillis(Date.now() + 180000) });
+  const blocked = await callDeleteAccount(user.token);
+  assert.equal(blocked.body.error?.status, "ABORTED", JSON.stringify(blocked.body));
+  assert.equal(await authUserExists(user.uid), true);
+  assert.equal(await exists(`children/${childId}`), true);
+  assert.deepEqual(Buffer.from(await photoObject(childId, object => getBytes(object))), photoBytes);
+  await put(lockPath, { pending: true, owner: "active", expires_at: Timestamp.fromMillis(Date.now() - 1000) });
+  const result = await callDeleteAccount(user.token);
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  await assertPhotoRemoved(childId);
+});
+
+test("삭제 진행 표시가 남으면 새 사진 저장 차단 후 탈퇴 재시도 가능", async () => {
+  const user = await signUp();
+  const childId = await seedPhotoChild(user, { photo_deletion_pending: true });
+  const res = await fetch(`${FUNCTIONS_URL}/saveChildPhoto`, {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${user.token}` },
+    body: JSON.stringify({ data: { childId, imageBase64: photoBytes.toString("base64") } }),
+  });
+  const body = await res.json();
+  assert.equal(body.error?.status, "ABORTED", JSON.stringify(body));
+  const result = await callDeleteAccount(user.token);
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  await assertPhotoRemoved(childId);
+});
+
+test("공동 보호자가 남으면 실제 Storage 사진 유지", async () => {
+  const user = await signUp();
+  const other = await signUp();
+  await seedUser(other.uid);
+  const childId = await seedPhotoChild(user, { guardian_ids: [user.uid, other.uid],
+    guardians: { [user.uid]: { is_primary: true }, [other.uid]: { is_primary: false } } });
+  const result = await callDeleteAccount(user.token);
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.deepEqual((await read(`children/${childId}`)).guardian_ids, [other.uid]);
+  assert.deepEqual(Buffer.from(await photoObject(childId, object => getBytes(object))), photoBytes);
+  const last = await callDeleteAccount(other.token);
+  assert.equal(last.status, 200, JSON.stringify(last.body));
+  await assertPhotoRemoved(childId);
 });
