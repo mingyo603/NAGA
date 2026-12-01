@@ -31,7 +31,7 @@ public class CenterJoinRejectedActivity extends AppCompatActivity {
         tvCenterName = findViewById(R.id.tv_center_name);
         btnRetry = findViewById(R.id.btn_retry);
 
-        // 이전 화면에서 전달받은 정보
+        // 이전 화면에서 전달받은 신청 정보
         isTeacher = getIntent().getBooleanExtra(
                 EXTRA_IS_TEACHER,
                 false
@@ -40,41 +40,46 @@ public class CenterJoinRejectedActivity extends AppCompatActivity {
         centerId = getIntent().getStringExtra(EXTRA_CENTER_ID);
         centerName = getIntent().getStringExtra(EXTRA_CENTER_NAME);
 
-        // 원 이름 표시
+        // 신청했던 유치원 이름 표시
         if (centerName != null && !centerName.trim().isEmpty()) {
             tvCenterName.setText(centerName);
+        } else {
+            tvCenterName.setText("유치원 정보 없음");
         }
 
         // 다시 신청하기
         btnRetry.setOnClickListener(v -> moveToRetryActivity());
     }
 
+    // 신청 화면으로 이동
     private void moveToRetryActivity() {
 
-        Class<?> targetActivity;
+        Intent intent;
 
         if (isTeacher) {
-            targetActivity = JoinCenterTActivity.class;
+            intent = new Intent(
+                    CenterJoinRejectedActivity.this,
+                    JoinCenterTActivity.class
+            );
         } else {
-            targetActivity = JoinCenterActivity.class;
+            intent = new Intent(
+                    CenterJoinRejectedActivity.this,
+                    JoinCenterActivity.class
+            );
         }
 
-        Intent intent = new Intent(
-                CenterJoinRejectedActivity.this,
-                targetActivity
-        );
-
-        if (centerId != null) {
+        // 기존 신청 유치원 정보 전달
+        if (centerId != null && !centerId.trim().isEmpty()) {
             intent.putExtra(EXTRA_CENTER_ID, centerId);
         }
 
-        if (centerName != null) {
+        if (centerName != null && !centerName.trim().isEmpty()) {
             intent.putExtra(EXTRA_CENTER_NAME, centerName);
         }
 
         intent.addFlags(
-                Intent.FLAG_ACTIVITY_CLEAR_TOP |
-                        Intent.FLAG_ACTIVITY_NEW_TASK
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_NEW_TASK
         );
 
         startActivity(intent);
