@@ -35,6 +35,7 @@ import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.QuerySnapshot;
+import com.google.firebase.Timestamp;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -43,7 +44,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public class JoinRequestActivity extends AppCompatActivity {
 
-    private static final int TEACHER_PENDING = 0;
     private static final int TEACHER_APPROVED = 1;
 
     private static final String TYPE_PARENT = "PARENT";
@@ -94,6 +94,12 @@ public class JoinRequestActivity extends AppCompatActivity {
         String detail;
         String status;
         String type;
+
+        // 가입 신청 당시 입력한 반 이름
+        String className = "";
+
+        // 원생 승인 시각 (내보내기 요청 검증용)
+        Timestamp decidedAt;
 
         boolean processing;
 
@@ -307,6 +313,22 @@ public class JoinRequestActivity extends AppCompatActivity {
             return;
         }
 
+        if (item.decidedAt == null) {
+
+            Toast.makeText(
+                    this,
+                    "원생의 승인 시각을 확인할 수 없습니다. 목록을 새로고침해 주세요.",
+                    Toast.LENGTH_LONG
+            ).show();
+
+            reloadRequests();
+            return;
+        }
+
+        if (item.processing) {
+            return;
+        }
+
         showMessageDialog(
                 "원생 내보내기",
                 item.detail + " 원생을 내보내시겠어요?",
@@ -315,6 +337,43 @@ public class JoinRequestActivity extends AppCompatActivity {
                 true,
                 () -> {
 
+                    if (item.processing) {
+                        return;
+                    }
+
+                    item.processing = true;
+
+                    childRepository.removeChildEnrollment(
+                                    item.childId,
+                                    item.decidedAt
+                            )
+                            .addOnSuccessListener(unused -> {
+
+                                if (isFinishing() || isDestroyed()) {
+                                    return;
+                                }
+
+                                Toast.makeText(
+                                        this,
+                                        "원생을 내보냈습니다.",
+                                        Toast.LENGTH_SHORT
+                                ).show();
+
+                                reloadRequests();
+                            })
+                            .addOnFailureListener(e -> {
+
+                                if (isFinishing() || isDestroyed()) {
+                                    return;
+                                }
+
+                                item.processing = false;
+
+                                showError(
+                                        "원생 내보내기에 실패했습니다.",
+                                        e
+                                );
+                            });
                 }
         );
     }
@@ -801,16 +860,24 @@ public class JoinRequestActivity extends AppCompatActivity {
                     for (com.example.naga.data.common.model.TeacherRequest request : requests) {
 
                         if (request == null) {
-                            finishOneItem(remaining, this::loadCompletedTeacherRequests);
+                            finishOneItem(
+                                    remaining,
+                                    this::loadCompletedTeacherRequests
+                            );
                             continue;
                         }
 
                         String uid = request.user_id;
 
                         if (uid == null || uid.trim().isEmpty()) {
-                            finishOneItem(remaining, this::loadCompletedTeacherRequests);
+                            finishOneItem(
+                                    remaining,
+                                    this::loadCompletedTeacherRequests
+                            );
                             continue;
                         }
+
+                        uid = uid.trim();
 
                         RequestItem item = new RequestItem(
                                 uid,
@@ -820,6 +887,9 @@ public class JoinRequestActivity extends AppCompatActivity {
                         );
 
                         pendingRequests.add(item);
+
+                        AtomicInteger itemReadsRemaining =
+                                new AtomicInteger(2);
 
                         db.collection("users")
                                 .document(uid)
@@ -843,9 +913,9 @@ public class JoinRequestActivity extends AppCompatActivity {
 
                                     item.updateInitial();
 
-                                    finishOneItem(
-                                            remaining,
-                                            this::loadCompletedTeacherRequests
+                                    finishTeacherRequestRead(
+                                            itemReadsRemaining,
+                                            remaining
                                     );
                                 })
                                 .addOnFailureListener(e -> {
@@ -853,9 +923,42 @@ public class JoinRequestActivity extends AppCompatActivity {
                                     item.name = "이름 확인 불가";
                                     item.updateInitial();
 
-                                    finishOneItem(
-                                            remaining,
-                                            this::loadCompletedTeacherRequests
+                                    finishTeacherRequestRead(
+                                            itemReadsRemaining,
+                                            remaining
+                                    );
+                                });
+
+                        db.collection("kindergartens")
+                                .document(currentKgId)
+                                .collection("teacher_requests")
+                                .document(uid)
+                                .get()
+                                .addOnSuccessListener(requestDocument -> {
+
+                                    if (requestDocument.exists()) {
+
+                                        String requestedClassName =
+                                                requestDocument.getString("class_name");
+
+                                        item.className =
+                                                requestedClassName == null
+                                                        ? ""
+                                                        : requestedClassName.trim();
+                                    }
+
+                                    finishTeacherRequestRead(
+                                            itemReadsRemaining,
+                                            remaining
+                                    );
+                                })
+                                .addOnFailureListener(e -> {
+
+                                    item.className = "";
+
+                                    finishTeacherRequestRead(
+                                            itemReadsRemaining,
+                                            remaining
                                     );
                                 });
                     }
@@ -869,6 +972,21 @@ public class JoinRequestActivity extends AppCompatActivity {
                             e
                     );
                 });
+    }
+
+    // 선생님 가입 요청의 비동기 조회 2개가 모두 끝났는지 확인
+    void finishTeacherRequestRead(
+            AtomicInteger itemReadsRemaining,
+            AtomicInteger requestRemaining
+    ) {
+
+        if (itemReadsRemaining.decrementAndGet() == 0) {
+
+            finishOneItem(
+                    requestRemaining,
+                    this::loadCompletedTeacherRequests
+            );
+        }
     }
 
     void loadCompletedTeacherRequests() {
@@ -932,6 +1050,13 @@ public class JoinRequestActivity extends AppCompatActivity {
                     "",
                     TYPE_TEACHER
             );
+
+            String requestedClassName =
+                    document.getString("class_name");
+
+            item.className = requestedClassName == null
+                    ? ""
+                    : requestedClassName.trim();
 
             target.add(item);
 
@@ -1032,6 +1157,8 @@ public class JoinRequestActivity extends AppCompatActivity {
             item.status = target == pendingRequests
                     ? "PENDING"
                     : "APPROVED";
+
+            item.decidedAt = child.decided_at;
 
             target.add(item);
 
@@ -1237,34 +1364,79 @@ public class JoinRequestActivity extends AppCompatActivity {
         avatarContainer.setBackground(rounded(0xFFF4D8CA, 50));
         avatarContainer.setClipToOutline(true);
         avatarContainer.addView(avatar, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
         infoRow.addView(avatarContainer, avatarParams);
 
-        // 승인된 원생의 사진만 조회한다. 가입 대기 및 교사 요청은 기존 이니셜을 유지한다.
-        if (!item.isTeacherRequest() && "APPROVED".equals(item.status)
-                && item.childId != null && !item.childId.trim().isEmpty()) {
+        // 승인된 원생의 사진만 조회한다.
+        if (!item.isTeacherRequest()
+                && "APPROVED".equals(item.status)
+                && item.childId != null
+                && !item.childId.trim().isEmpty()) {
+
             ImageView photo = new ImageView(this);
             photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
             photo.setVisibility(View.GONE);
+
             avatarContainer.addView(photo, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+            ));
+
             String viewerUid = FirebaseAuth.getInstance().getUid();
+
             childPhotoRepository.readStoredChildPhoto(item.childId)
                     .addOnSuccessListener(this, bytes -> {
-                        if (viewerUid == null || !viewerUid.equals(FirebaseAuth.getInstance().getUid())
+
+                        if (viewerUid == null
+                                || !viewerUid.equals(FirebaseAuth.getInstance().getUid())
                                 || !avatarContainer.isAttachedToWindow()
-                                || bytes == null || bytes.length == 0) return;
-                        BitmapFactory.Options options = new BitmapFactory.Options();
+                                || bytes == null
+                                || bytes.length == 0) {
+                            return;
+                        }
+
+                        BitmapFactory.Options options =
+                                new BitmapFactory.Options();
+
                         options.inJustDecodeBounds = true;
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
-                        if (options.outWidth <= 0 || options.outHeight <= 0) return;
+
+                        BitmapFactory.decodeByteArray(
+                                bytes,
+                                0,
+                                bytes.length,
+                                options
+                        );
+
+                        if (options.outWidth <= 0 || options.outHeight <= 0) {
+                            return;
+                        }
+
                         options.inSampleSize = 1;
-                        while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 256) {
+
+                        while (Math.max(
+                                options.outWidth,
+                                options.outHeight
+                        ) / options.inSampleSize > 256) {
+
                             options.inSampleSize *= 2;
                         }
+
                         options.inJustDecodeBounds = false;
-                        Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
-                        if (bitmap == null) return;
+
+                        Bitmap bitmap = BitmapFactory.decodeByteArray(
+                                bytes,
+                                0,
+                                bytes.length,
+                                options
+                        );
+
+                        if (bitmap == null) {
+                            return;
+                        }
+
                         photo.setImageBitmap(bitmap);
                         photo.setVisibility(View.VISIBLE);
                         avatar.setVisibility(View.INVISIBLE);
@@ -1419,8 +1591,8 @@ public class JoinRequestActivity extends AppCompatActivity {
 
             card.addView(buttonRow, buttonRowParams);
 
-        } else if (!item.isTeacherRequest()
-                && "APPROVED".equals(item.status)) {
+        } else if ("APPROVED".equals(item.status)
+                || item.isTeacherRequest()) {
 
             TextView removeButton = makeText(
                     "원에서 내보내기",
@@ -1447,7 +1619,19 @@ public class JoinRequestActivity extends AppCompatActivity {
             removeParams.topMargin = dp(10);
 
             removeButton.setOnClickListener(v -> {
-                showRemoveChildDialog(item);
+
+                if (item.isTeacherRequest()) {
+
+                    Toast.makeText(
+                            this,
+                            "선생님 내보내기 기능은 준비 중입니다.",
+                            Toast.LENGTH_SHORT
+                    ).show();
+
+                } else {
+
+                    showRemoveChildDialog(item);
+                }
             });
 
             card.addView(removeButton, removeParams);
@@ -1527,7 +1711,7 @@ public class JoinRequestActivity extends AppCompatActivity {
         });
     }
 
-    // TeacherEnrollmentRepository를 통한 교사 가입 승인 및 거절
+    // 선생님 가입 승인 및 거절
     void processTeacherRequest(
             RequestItem item,
             boolean accepted
@@ -1560,14 +1744,15 @@ public class JoinRequestActivity extends AppCompatActivity {
         }
 
         String applicantUid = item.childId;
+        String requestedKgId = currentKgId;
 
         Task<Void> task = accepted
                 ? teacherEnrollmentRepository.approveTeacher(
-                currentKgId,
+                requestedKgId,
                 applicantUid
         )
                 : teacherEnrollmentRepository.rejectTeacher(
-                currentKgId,
+                requestedKgId,
                 applicantUid
         );
 
@@ -1585,6 +1770,8 @@ public class JoinRequestActivity extends AppCompatActivity {
                     Toast.LENGTH_SHORT
             ).show();
 
+            // 승인 시 반 생성은 Repository의 승인 트랜잭션에서 완료된다.
+            // 별도의 반 생성 창 없이 목록만 갱신한다.
             reloadRequests();
 
         }).addOnFailureListener(e -> {

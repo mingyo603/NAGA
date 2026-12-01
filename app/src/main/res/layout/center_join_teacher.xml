@@ -6,7 +6,6 @@
     android:layout_height="match_parent"
     android:background="#FFF9EA">
 
-    <!-- 스크롤 영역 -->
     <ScrollView
         android:id="@+id/scrollView"
         android:layout_width="match_parent"
@@ -26,7 +25,6 @@
             android:layout_height="wrap_content"
             android:paddingBottom="24dp">
 
-            <!-- 유치원 아이콘 -->
             <FrameLayout
                 android:id="@+id/layout_top_icon"
                 android:layout_width="104dp"
@@ -54,7 +52,6 @@
                 </com.google.android.material.card.MaterialCardView>
             </FrameLayout>
 
-            <!-- 타이틀 -->
             <TextView
                 android:id="@+id/tv_main_title"
                 android:layout_width="wrap_content"
@@ -80,7 +77,6 @@
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintEnd_toEndOf="parent"/>
 
-            <!-- 원 코드 6자리 입력 -->
             <LinearLayout
                 android:id="@+id/layout_code_inputs"
                 android:layout_width="match_parent"
@@ -177,12 +173,12 @@
 
             </LinearLayout>
 
-            <!-- 조회된 원 정보 카드 -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/card_center_info"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
+                android:visibility="gone"
                 app:cardCornerRadius="16dp"
                 app:cardElevation="0dp"
                 app:cardBackgroundColor="#FFFFFF"
@@ -215,17 +211,74 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- 하단 안내 문구 -->
+            <!-- 담당 반 이름 입력 -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/card_class_input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:visibility="gone"
+                app:cardCornerRadius="12dp"
+                app:cardElevation="0dp"
+                app:cardBackgroundColor="#FFFFFF"
+                app:strokeColor="#F0E3C0"
+                app:strokeWidth="1dp"
+                app:layout_constraintTop_toBottomOf="@id/card_center_info"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintEnd_toEndOf="parent">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="담당 반 이름"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:textColor="#212121"/>
+
+                    <!-- 반까지 입력하도록 안내 -->
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="5dp"
+                        android:text="반 이름 뒤에 '반'까지 입력해주세요."
+                        android:textSize="12sp"
+                        android:textColor="#999999"/>
+
+                    <EditText
+                        android:id="@+id/et_class_name"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="8dp"
+                        android:paddingHorizontal="12dp"
+                        android:background="@drawable/edittext_bg_code"
+                        android:hint="예: 햇살반"
+                        android:singleLine="true"
+                        android:inputType="text"
+                        android:maxLength="30"
+                        android:textSize="14sp"
+                        android:textColor="#212121"
+                        android:textColorHint="#AAAAAA"/>
+
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/card_notice"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="20dp"
+                android:layout_marginTop="16dp"
+                android:visibility="gone"
                 app:cardCornerRadius="12dp"
                 app:cardElevation="0dp"
                 app:cardBackgroundColor="#FDF4DC"
                 app:strokeWidth="0dp"
-                app:layout_constraintTop_toBottomOf="@id/card_center_info">
+                app:layout_constraintTop_toBottomOf="@id/card_class_input">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -254,7 +307,6 @@
         </androidx.constraintlayout.widget.ConstraintLayout>
     </ScrollView>
 
-    <!-- 하단 고정 가입 요청 버튼 -->
     <com.google.android.material.button.MaterialButton
         android:id="@+id/btn_request_join"
         style="@style/NextButton"
@@ -263,6 +315,7 @@
         android:layout_marginHorizontal="24dp"
         android:layout_marginBottom="60dp"
         android:text="가입 요청하기"
+        android:visibility="gone"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent"/>
