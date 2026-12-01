@@ -290,7 +290,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="1dp"
-                            android:text="햇살반 학부모의 가입 요청을 확인해주세요"
+                            android:text="학부모의 가입 요청을 확인해주세요"
                             android:textColor="#806E9C"
                             android:textSize="12sp" />
 

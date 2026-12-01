@@ -12,6 +12,7 @@ import com.example.naga.data.child.ChildRepository;
 import com.example.naga.data.kindergarten.KindergartenRepository;
 import com.example.naga.data.common.FirestorePaths;
 import com.example.naga.data.common.model.ChildStatus;
+
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.ListenerRegistration;
 
@@ -23,19 +24,19 @@ import java.util.Locale;
 
 public class JoinCenterWaitingActivity extends AppCompatActivity {
 
-    TextView tvCenterName;
-    TextView tvClassName;
-    TextView tvChildInfo;
-    TextView tvRetryCode;
+    private TextView tvCenterName;
+    private TextView tvClassName;
+    private TextView tvChildInfo;
+    private TextView tvRetryCode;
 
-    String centerId = "";
-    String centerName = "";
-    String classId = "";
-    String selectedClass = "";
-    String childId = "";
+    private String centerId = "";
+    private String centerName = "";
+    private String classId = "";
+    private String selectedClass = "";
+    private String childId = "";
 
-    ChildRepository childRepository;
-    KindergartenRepository kindergartenRepository;
+    private ChildRepository childRepository;
+    private KindergartenRepository kindergartenRepository;
 
     private FirebaseFirestore db;
     private ListenerRegistration childStatusListener;
@@ -57,14 +58,26 @@ public class JoinCenterWaitingActivity extends AppCompatActivity {
         tvChildInfo = findViewById(R.id.tv_child_info);
         tvRetryCode = findViewById(R.id.tv_retry_code);
 
+        // 이전 화면에서 전달받은 값
         centerName = getIntent().getStringExtra("centerName");
         selectedClass = getIntent().getStringExtra("selectedClass");
         centerId = getIntent().getStringExtra("centerId");
         classId = getIntent().getStringExtra("classId");
         childId = getIntent().getStringExtra("childId");
 
-        tvCenterName.setText("신청한 원을 불러오는 중...");
-        tvClassName.setText("신청한 반을 불러오는 중...");
+        // 전달받은 원 이름 먼저 표시
+        if (centerName != null && !centerName.trim().isEmpty()) {
+            tvCenterName.setText(centerName);
+        } else {
+            tvCenterName.setText("신청한 원을 불러오는 중...");
+        }
+
+        // 전달받은 반 이름 먼저 표시
+        if (selectedClass != null && !selectedClass.trim().isEmpty()) {
+            tvClassName.setText(selectedClass);
+        } else {
+            tvClassName.setText("신청한 반을 불러오는 중...");
+        }
 
         loadChildInfo();
 
@@ -139,6 +152,7 @@ public class JoinCenterWaitingActivity extends AppCompatActivity {
     }
 
     private void removeChildStatusListener() {
+
         if (childStatusListener != null) {
             childStatusListener.remove();
             childStatusListener = null;
@@ -238,34 +252,52 @@ public class JoinCenterWaitingActivity extends AppCompatActivity {
                         return;
                     }
 
-                    // 원생 문서에 저장된 신청 원 ID 사용
+                    // 원생 문서의 원 ID를 우선 사용
+                    // 값이 없으면 이전 화면에서 전달받은 값 유지
                     if (child.kg_id != null
                             && !child.kg_id.trim().isEmpty()) {
 
-                        centerId = child.kg_id;
-                        loadCenterInfo(centerId);
-
-                    } else {
-                        tvCenterName.setText("원 정보를 찾을 수 없습니다.");
+                        centerId = child.kg_id.trim();
                     }
 
-                    // 원생 문서에 저장된 신청 반 ID 사용
+                    // 원생 문서의 반 ID를 우선 사용
+                    // 값이 없으면 이전 화면에서 전달받은 값 유지
                     if (child.class_id != null
                             && !child.class_id.trim().isEmpty()) {
 
-                        classId = child.class_id;
+                        classId = child.class_id.trim();
+                    }
 
-                        if (centerId != null
-                                && !centerId.trim().isEmpty()) {
+                    // 유치원 정보 조회
+                    if (centerId != null
+                            && !centerId.trim().isEmpty()) {
 
-                            loadClassInfo(centerId, classId);
+                        loadCenterInfo(centerId);
 
-                        } else {
-                            tvClassName.setText("반 정보를 찾을 수 없습니다.");
-                        }
+                    } else if (centerName == null
+                            || centerName.trim().isEmpty()) {
+
+                        tvCenterName.setText("원 정보를 찾을 수 없습니다.");
 
                     } else {
+                        tvCenterName.setText(centerName);
+                    }
+
+                    // 반 정보 조회
+                    if (classId != null
+                            && !classId.trim().isEmpty()
+                            && centerId != null
+                            && !centerId.trim().isEmpty()) {
+
+                        loadClassInfo(centerId, classId);
+
+                    } else if (selectedClass == null
+                            || selectedClass.trim().isEmpty()) {
+
                         tvClassName.setText("반 정보를 찾을 수 없습니다.");
+
+                    } else {
+                        tvClassName.setText(selectedClass);
                     }
 
                     // 아이 이름과 생년월일 확인
@@ -316,10 +348,12 @@ public class JoinCenterWaitingActivity extends AppCompatActivity {
                             && kindergarten.name != null
                             && !kindergarten.name.trim().isEmpty()) {
 
-                        centerName = kindergarten.name;
+                        centerName = kindergarten.name.trim();
                         tvCenterName.setText(centerName);
 
-                    } else {
+                    } else if (centerName == null
+                            || centerName.trim().isEmpty()) {
+
                         tvCenterName.setText("원 정보를 찾을 수 없습니다.");
                     }
                 })
@@ -327,7 +361,11 @@ public class JoinCenterWaitingActivity extends AppCompatActivity {
 
                     if (isFinishing() || isDestroyed()) return;
 
-                    tvCenterName.setText("원 정보를 불러오지 못했습니다.");
+                    if (centerName == null
+                            || centerName.trim().isEmpty()) {
+
+                        tvCenterName.setText("원 정보를 불러오지 못했습니다.");
+                    }
                 });
     }
 
@@ -348,10 +386,12 @@ public class JoinCenterWaitingActivity extends AppCompatActivity {
                             && kindergartenClass.name != null
                             && !kindergartenClass.name.trim().isEmpty()) {
 
-                        selectedClass = kindergartenClass.name;
+                        selectedClass = kindergartenClass.name.trim();
                         tvClassName.setText(selectedClass);
 
-                    } else {
+                    } else if (selectedClass == null
+                            || selectedClass.trim().isEmpty()) {
+
                         tvClassName.setText("반 정보를 찾을 수 없습니다.");
                     }
                 })
@@ -359,7 +399,11 @@ public class JoinCenterWaitingActivity extends AppCompatActivity {
 
                     if (isFinishing() || isDestroyed()) return;
 
-                    tvClassName.setText("반 정보를 불러오지 못했습니다.");
+                    if (selectedClass == null
+                            || selectedClass.trim().isEmpty()) {
+
+                        tvClassName.setText("반 정보를 불러오지 못했습니다.");
+                    }
                 });
     }
 
