@@ -7,10 +7,8 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
-import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -84,9 +82,6 @@ public class MainTeacherActivity extends AppCompatActivity {
     // 담당 반 조회 완료 여부
     private boolean classCheckCompleted = false;
 
-    // 반 생성 중복 실행 방지
-    private boolean isCreatingClass = false;
-
     private int pickupLoadVersion = 0;
     private int classLoadVersion = 0;
 
@@ -145,17 +140,8 @@ public class MainTeacherActivity extends AppCompatActivity {
 
         cardNewRequest.setOnClickListener(v -> openJoinRequest());
 
-        // 담당 반이 없는 경우 반 만들기 버튼으로 사용
-        tvCenterClassInfo.setOnClickListener(v -> {
-
-            if (kindergartenId != null
-                    && classCheckCompleted
-                    && classId == null
-                    && !isCreatingClass) {
-
-                showCreateClassDialog();
-            }
-        });
+        // 담당 반 정보는 조회 결과만 표시
+        tvCenterClassInfo.setClickable(false);
 
         tvNewRequestCount.setText("새 가입 요청 확인 중...");
 
@@ -257,7 +243,7 @@ public class MainTeacherActivity extends AppCompatActivity {
 
                     String newKindergartenId = user.kg_id.trim();
 
-                    // 소속 원이 변경되었거나 아직 담당 반을 조회하지 않은 경우
+                    // 소속 원이 변경되었거나 담당 반을 아직 조회하지 않은 경우
                     if (!newKindergartenId.equals(kindergartenId)
                             || !classCheckCompleted) {
 
@@ -370,11 +356,11 @@ public class MainTeacherActivity extends AppCompatActivity {
         // 담당 반이 없는 경우
         if (classId == null) {
 
-            tvCenterClassInfo.setText("＋ 반 만들기");
+            tvCenterClassInfo.setText("담당 반 미등록");
             tvCenterClassInfo.setTextColor(
-                    Color.parseColor("#7E57C2")
+                    Color.parseColor("#999999")
             );
-            tvCenterClassInfo.setClickable(true);
+            tvCenterClassInfo.setClickable(false);
             return;
         }
 
@@ -476,161 +462,6 @@ public class MainTeacherActivity extends AppCompatActivity {
 
                     showToast("담당 반 정보를 불러오지 못했어요.");
                     showEmptyPickup();
-                });
-    }
-
-    // 반 이름 입력 다이얼로그
-    private void showCreateClassDialog() {
-
-        if (kindergartenId == null || teacherUid == null) {
-            showToast("소속 기관 정보를 확인할 수 없어요.");
-            return;
-        }
-
-        if (!classCheckCompleted || classId != null) {
-            return;
-        }
-
-        EditText input = new EditText(this);
-        input.setHint("예: 햇살반");
-        input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_TEXT);
-        input.setPadding(dp(16), dp(12), dp(16), dp(12));
-
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("담당 반 만들기")
-                .setMessage("담당할 반 이름을 입력해 주세요.")
-                .setView(input)
-                .setNegativeButton("취소", null)
-                .setPositiveButton("만들기", null)
-                .create();
-
-        dialog.setOnShowListener(unused -> {
-
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                    .setOnClickListener(v -> {
-
-                        String className = input.getText()
-                                .toString()
-                                .trim();
-
-                        if (className.isEmpty()) {
-                            input.setError("반 이름을 입력해 주세요.");
-                            return;
-                        }
-
-                        if (className.length() > 20) {
-                            input.setError("반 이름은 20자 이내로 입력해 주세요.");
-                            return;
-                        }
-
-                        createTeacherClass(className, dialog);
-                    });
-        });
-
-        dialog.show();
-    }
-
-    // Firestore에 담당 반 생성
-    private void createTeacherClass(
-            String className,
-            AlertDialog dialog
-    ) {
-
-        if (isCreatingClass) {
-            return;
-        }
-
-        if (kindergartenId == null || teacherUid == null) {
-            showToast("기관 정보를 확인할 수 없어요.");
-            return;
-        }
-
-        if (!classCheckCompleted || classId != null) {
-            showToast("담당 반 정보를 다시 확인해 주세요.");
-            return;
-        }
-
-        isCreatingClass = true;
-
-        String requestedKgId = kindergartenId;
-        String requestedTeacherUid = teacherUid;
-
-        // 이미 담당 반이 있는지 한 번 더 확인
-        db.collection("kindergartens")
-                .document(requestedKgId)
-                .collection("classes")
-                .whereEqualTo("teacher_id", requestedTeacherUid)
-                .limit(1)
-                .get()
-                .addOnSuccessListener(snapshots -> {
-
-                    if (isFinishing()
-                            || !requestedKgId.equals(kindergartenId)
-                            || !requestedTeacherUid.equals(teacherUid)) {
-                        isCreatingClass = false;
-                        return;
-                    }
-
-                    if (!snapshots.isEmpty()) {
-
-                        isCreatingClass = false;
-                        dialog.dismiss();
-
-                        showToast("이미 담당 반이 등록되어 있어요.");
-                        findTeacherClass();
-                        return;
-                    }
-
-                    Map<String, Object> classData = new HashMap<>();
-                    classData.put("name", className);
-                    classData.put("teacher_id", requestedTeacherUid);
-
-                    db.collection("kindergartens")
-                            .document(requestedKgId)
-                            .collection("classes")
-                            .add(classData)
-                            .addOnSuccessListener(documentReference -> {
-
-                                isCreatingClass = false;
-
-                                if (isFinishing()
-                                        || !requestedKgId.equals(kindergartenId)
-                                        || !requestedTeacherUid.equals(teacherUid)) {
-                                    return;
-                                }
-
-                                classId = documentReference.getId();
-                                teacherClassName = className;
-                                classCheckCompleted = true;
-
-                                dialog.dismiss();
-
-                                updateCenterClassInfo();
-
-                                listenTodayPickups();
-                                listenNewJoinRequests();
-
-                                showToast(className + " 생성이 완료됐어요.");
-                            })
-                            .addOnFailureListener(e -> {
-
-                                isCreatingClass = false;
-
-                                if (isFinishing()) {
-                                    return;
-                                }
-
-                                showToast("반 생성에 실패했어요.");
-                            });
-                })
-                .addOnFailureListener(e -> {
-
-                    isCreatingClass = false;
-
-                    if (!isFinishing()) {
-                        showToast("담당 반 정보를 확인하지 못했어요.");
-                    }
                 });
     }
 
@@ -928,13 +759,20 @@ public class MainTeacherActivity extends AppCompatActivity {
 
         String[] timeInfo = formatPickupTime(pickup);
 
+        // 예정 시간을 함께 저장해 비동기 조회 완료 순서와 관계없이 정렬
+        long scheduledTime =
+                pickup.scheduled_time == null
+                        ? Long.MAX_VALUE
+                        : pickup.scheduled_time.toDate().getTime();
+
         PickupItem item = new PickupItem(
                 pickup.pickup_id,
                 timeInfo[0],
                 timeInfo[1],
                 childName,
                 guardianInfo,
-                pickup.status
+                pickup.status,
+                scheduledTime
         );
 
         pickupList.add(item);
@@ -942,6 +780,11 @@ public class MainTeacherActivity extends AppCompatActivity {
         completedCount[0]++;
 
         if (completedCount[0] == total) {
+
+            // 원아 정보 조회 완료 순서가 아닌 하원 예정 시간순으로 정렬
+            Collections.sort(pickupList, (a, b) ->
+                    Long.compare(a.scheduledTime, b.scheduledTime)
+            );
 
             setupPickupList();
             updateSummary();
@@ -1466,13 +1309,17 @@ public class MainTeacherActivity extends AppCompatActivity {
 
         int status;
 
+        // 하원 예정 시간 (정렬용)
+        long scheduledTime;
+
         PickupItem(
                 String pickupId,
                 String period,
                 String time,
                 String childName,
                 String guardianInfo,
-                int status
+                int status,
+                long scheduledTime
         ) {
 
             this.pickupId = pickupId;
@@ -1481,6 +1328,7 @@ public class MainTeacherActivity extends AppCompatActivity {
             this.childName = childName;
             this.guardianInfo = guardianInfo;
             this.status = status;
+            this.scheduledTime = scheduledTime;
         }
 
         boolean isCompleted() {
