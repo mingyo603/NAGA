@@ -1342,3 +1342,30 @@ test("Concurrent class creation and approval with the same class name: no partia
     assert.equal(state.classTeacher, "teacher_same_kg");
   }
 });
+
+// 서로 다른 교사 두 명이 같은 반 이름으로 신청 → 동시에 승인: 하나만 성공, 나머지는 부분 반영 없음
+test("Concurrent approvals of two applicants with the same class name: only one succeeds", async () => {
+  await seedClassApplicant("teacher_twin_1", "Twin Class");
+  await seedClassApplicant("teacher_twin_2", "twin class");
+
+  const results = await Promise.allSettled([
+    decideWithClassBatch("teacher_a", "teacher_twin_1", "Twin Class", true),
+    decideWithClassBatch("teacher_same_kg", "teacher_twin_2", "twin class", true)
+  ]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1, JSON.stringify(results));
+
+  const [winner, loser, loserName] = results[0].status === "fulfilled"
+    ? ["teacher_twin_1", "teacher_twin_2", "twin class"]
+    : ["teacher_twin_2", "teacher_twin_1", "Twin Class"];
+
+  const won = await approvalState(winner, "Twin Class");
+  assert.equal(won.status, 1);
+  assert.equal(won.kgId, "kg_a");
+  assert.equal(won.notiExists, true);
+  assert.equal(won.classTeacher, winner);
+
+  // 진 쪽: 승인 상태·소속·알림 모두 반영되지 않음 (반은 이긴 쪽 담임)
+  const lost = await approvalState(loser, loserName);
+  assertNotApproved(lost);
+  assert.equal(lost.classTeacher, winner);
+});
