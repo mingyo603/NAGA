@@ -269,7 +269,9 @@ exports.readParentProfilePhoto = onCall(OPTIONS, async request => {
     if (!target || !viewer) throw deny();
 
     const kgId = target.kg_id;
-    const sameKg = typeof kgId === "string" && kgId !== "" && viewer.kg_id === kgId;
+    // 같은 원 회원: 정상 회원(PARENT·TEACHER)이고 소속이 같을 때만
+    const viewerIsMember = viewer.role === "PARENT" || viewer.role === "TEACHER";
+    const sameKg = viewerIsMember && typeof kgId === "string" && kgId !== "" && viewer.kg_id === kgId;
     const canView = uid === parentUid || sameKg;
 
     const match = typeof target.profile_img === "string" &&

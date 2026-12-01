@@ -44,6 +44,7 @@ before(async()=>{
   await account('parent','PARENT','photo_kg'); await account('other','PARENT','photo_kg');
   await account('teacher','TEACHER','photo_kg'); await account('otherTeacher','TEACHER','photo_kg');
     await account('outsider','PARENT','outside_kg'); await account('unaffiliated','PARENT','');
+    await account('noRole','GUEST','photo_kg');
   await env.withSecurityRulesDisabled(async c=>{
     const db=c.firestore();
     await setDoc(doc(db,'kindergartens/photo_kg/classes/photo_class'),{teacher_id:users.teacher.uid,name:'Photo class'});
@@ -89,6 +90,7 @@ test('profile initially uses same child object; same kindergarten members can vi
   }
   // 다른 원·미소속은 프로필도 볼 수 없다.
   await denied('readParentProfilePhoto','outsider',profileData());
+  await denied('readParentProfilePhoto','noRole',profileData());
   await denied('readParentProfilePhoto','unaffiliated',profileData());
   // 원생 사진 원본은 여전히 보호자·담임만
   await denied('readChildPhoto','other');
