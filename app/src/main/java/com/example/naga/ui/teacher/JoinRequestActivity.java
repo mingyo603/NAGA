@@ -26,7 +26,6 @@ import com.example.naga.data.child.ChildRepository;
 import com.example.naga.data.child.ChildPhotoRepository;
 import com.example.naga.data.common.model.Child;
 import com.example.naga.data.common.model.Kindergarten;
-import com.example.naga.data.common.model.User;
 import com.example.naga.data.kindergarten.KindergartenRepository;
 import com.example.naga.data.kindergarten.KindergartenManagementRepository;
 import com.example.naga.data.kindergarten.TeacherEnrollmentRepository;
@@ -36,16 +35,15 @@ import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.QuerySnapshot;
+import com.google.firebase.Timestamp;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class JoinRequestActivity extends AppCompatActivity {
 
-    private static final int TEACHER_PENDING = 0;
     private static final int TEACHER_APPROVED = 1;
 
     private static final String TYPE_PARENT = "PARENT";
@@ -99,6 +97,9 @@ public class JoinRequestActivity extends AppCompatActivity {
 
         // 가입 신청 당시 입력한 반 이름
         String className = "";
+
+        // 원생 승인 시각 (내보내기 요청 검증용)
+        Timestamp decidedAt;
 
         boolean processing;
 
@@ -312,6 +313,22 @@ public class JoinRequestActivity extends AppCompatActivity {
             return;
         }
 
+        if (item.decidedAt == null) {
+
+            Toast.makeText(
+                    this,
+                    "원생의 승인 시각을 확인할 수 없습니다. 목록을 새로고침해 주세요.",
+                    Toast.LENGTH_LONG
+            ).show();
+
+            reloadRequests();
+            return;
+        }
+
+        if (item.processing) {
+            return;
+        }
+
         showMessageDialog(
                 "원생 내보내기",
                 item.detail + " 원생을 내보내시겠어요?",
@@ -320,6 +337,43 @@ public class JoinRequestActivity extends AppCompatActivity {
                 true,
                 () -> {
 
+                    if (item.processing) {
+                        return;
+                    }
+
+                    item.processing = true;
+
+                    childRepository.removeChildEnrollment(
+                                    item.childId,
+                                    item.decidedAt
+                            )
+                            .addOnSuccessListener(unused -> {
+
+                                if (isFinishing() || isDestroyed()) {
+                                    return;
+                                }
+
+                                Toast.makeText(
+                                        this,
+                                        "원생을 내보냈습니다.",
+                                        Toast.LENGTH_SHORT
+                                ).show();
+
+                                reloadRequests();
+                            })
+                            .addOnFailureListener(e -> {
+
+                                if (isFinishing() || isDestroyed()) {
+                                    return;
+                                }
+
+                                item.processing = false;
+
+                                showError(
+                                        "원생 내보내기에 실패했습니다.",
+                                        e
+                                );
+                            });
                 }
         );
     }
@@ -834,11 +888,9 @@ public class JoinRequestActivity extends AppCompatActivity {
 
                         pendingRequests.add(item);
 
-                        // 사용자 정보와 가입 신청 문서를 동시에 조회
                         AtomicInteger itemReadsRemaining =
                                 new AtomicInteger(2);
 
-                        // 사용자 이름 조회
                         db.collection("users")
                                 .document(uid)
                                 .get()
@@ -877,7 +929,6 @@ public class JoinRequestActivity extends AppCompatActivity {
                                     );
                                 });
 
-                        // 신청 당시 입력한 반 이름 조회
                         db.collection("kindergartens")
                                 .document(currentKgId)
                                 .collection("teacher_requests")
@@ -1000,7 +1051,6 @@ public class JoinRequestActivity extends AppCompatActivity {
                     TYPE_TEACHER
             );
 
-            // 처리 완료된 신청 문서에서도 반 이름 가져오기
             String requestedClassName =
                     document.getString("class_name");
 
@@ -1107,6 +1157,8 @@ public class JoinRequestActivity extends AppCompatActivity {
             item.status = target == pendingRequests
                     ? "PENDING"
                     : "APPROVED";
+
+            item.decidedAt = child.decided_at;
 
             target.add(item);
 
@@ -1312,34 +1364,79 @@ public class JoinRequestActivity extends AppCompatActivity {
         avatarContainer.setBackground(rounded(0xFFF4D8CA, 50));
         avatarContainer.setClipToOutline(true);
         avatarContainer.addView(avatar, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
         infoRow.addView(avatarContainer, avatarParams);
 
-        // 승인된 원생의 사진만 조회한다. 가입 대기 및 교사 요청은 기존 이니셜을 유지한다.
-        if (!item.isTeacherRequest() && "APPROVED".equals(item.status)
-                && item.childId != null && !item.childId.trim().isEmpty()) {
+        // 승인된 원생의 사진만 조회한다.
+        if (!item.isTeacherRequest()
+                && "APPROVED".equals(item.status)
+                && item.childId != null
+                && !item.childId.trim().isEmpty()) {
+
             ImageView photo = new ImageView(this);
             photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
             photo.setVisibility(View.GONE);
+
             avatarContainer.addView(photo, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+            ));
+
             String viewerUid = FirebaseAuth.getInstance().getUid();
+
             childPhotoRepository.readStoredChildPhoto(item.childId)
                     .addOnSuccessListener(this, bytes -> {
-                        if (viewerUid == null || !viewerUid.equals(FirebaseAuth.getInstance().getUid())
+
+                        if (viewerUid == null
+                                || !viewerUid.equals(FirebaseAuth.getInstance().getUid())
                                 || !avatarContainer.isAttachedToWindow()
-                                || bytes == null || bytes.length == 0) return;
-                        BitmapFactory.Options options = new BitmapFactory.Options();
+                                || bytes == null
+                                || bytes.length == 0) {
+                            return;
+                        }
+
+                        BitmapFactory.Options options =
+                                new BitmapFactory.Options();
+
                         options.inJustDecodeBounds = true;
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
-                        if (options.outWidth <= 0 || options.outHeight <= 0) return;
+
+                        BitmapFactory.decodeByteArray(
+                                bytes,
+                                0,
+                                bytes.length,
+                                options
+                        );
+
+                        if (options.outWidth <= 0 || options.outHeight <= 0) {
+                            return;
+                        }
+
                         options.inSampleSize = 1;
-                        while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 256) {
+
+                        while (Math.max(
+                                options.outWidth,
+                                options.outHeight
+                        ) / options.inSampleSize > 256) {
+
                             options.inSampleSize *= 2;
                         }
+
                         options.inJustDecodeBounds = false;
-                        Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
-                        if (bitmap == null) return;
+
+                        Bitmap bitmap = BitmapFactory.decodeByteArray(
+                                bytes,
+                                0,
+                                bytes.length,
+                                options
+                        );
+
+                        if (bitmap == null) {
+                            return;
+                        }
+
                         photo.setImageBitmap(bitmap);
                         photo.setVisibility(View.VISIBLE);
                         avatar.setVisibility(View.INVISIBLE);
@@ -1525,14 +1622,11 @@ public class JoinRequestActivity extends AppCompatActivity {
 
                 if (item.isTeacherRequest()) {
 
-                    showMessageDialog(
-                            "선생님 내보내기",
-                            item.name + " 선생님을 원에서 내보내시겠어요?",
-                            "내보내기",
-                            "취소",
-                            true,
-                            null
-                    );
+                    Toast.makeText(
+                            this,
+                            "선생님 내보내기 기능은 준비 중입니다.",
+                            Toast.LENGTH_SHORT
+                    ).show();
 
                 } else {
 
@@ -1668,27 +1762,17 @@ public class JoinRequestActivity extends AppCompatActivity {
                 return;
             }
 
-            if (accepted) {
+            Toast.makeText(
+                    this,
+                    accepted
+                            ? "선생님 가입 요청을 수락했습니다."
+                            : "선생님 가입 요청을 거절했습니다.",
+                    Toast.LENGTH_SHORT
+            ).show();
 
-                Toast.makeText(
-                        this,
-                        "선생님 가입 요청을 수락했습니다.",
-                        Toast.LENGTH_SHORT
-                ).show();
-
-                // 신청 당시 입력한 반 이름으로 담임 교사 선택창 표시
-                showCreateTeacherClassDialog(item);
-
-            } else {
-
-                Toast.makeText(
-                        this,
-                        "선생님 가입 요청을 거절했습니다.",
-                        Toast.LENGTH_SHORT
-                ).show();
-
-                reloadRequests();
-            }
+            // 승인 시 반 생성은 Repository의 승인 트랜잭션에서 완료된다.
+            // 별도의 반 생성 창 없이 목록만 갱신한다.
+            reloadRequests();
 
         }).addOnFailureListener(e -> {
 
@@ -1705,239 +1789,6 @@ public class JoinRequestActivity extends AppCompatActivity {
                     e
             );
         });
-    }
-
-    // 신청자가 입력한 반 이름을 사용해 담임 교사 선택창 표시
-    void showCreateTeacherClassDialog(RequestItem item) {
-
-        if (item == null
-                || item.childId == null
-                || item.childId.trim().isEmpty()) {
-
-            Toast.makeText(
-                    this,
-                    "선생님 정보를 확인할 수 없습니다.",
-                    Toast.LENGTH_SHORT
-            ).show();
-
-            reloadRequests();
-            return;
-        }
-
-        if (item.className == null || item.className.trim().isEmpty()) {
-
-            Toast.makeText(
-                    this,
-                    "신청자가 입력한 반 이름을 확인할 수 없습니다.",
-                    Toast.LENGTH_LONG
-            ).show();
-
-            reloadRequests();
-            return;
-        }
-
-        if (currentKgId == null || currentKgId.trim().isEmpty()) {
-
-            Toast.makeText(
-                    this,
-                    "소속 원 정보를 확인할 수 없습니다.",
-                    Toast.LENGTH_SHORT
-            ).show();
-
-            reloadRequests();
-            return;
-        }
-
-        String className = item.className.trim();
-
-        Toast.makeText(
-                this,
-                className + " 담임 교사 목록을 불러옵니다.",
-                Toast.LENGTH_SHORT
-        ).show();
-
-        kindergartenRepository.getTeachers(currentKgId)
-                .addOnSuccessListener(teachers -> {
-
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
-
-                    if (teachers == null || teachers.isEmpty()) {
-
-                        Toast.makeText(
-                                this,
-                                "선택할 수 있는 교사가 없습니다.",
-                                Toast.LENGTH_LONG
-                        ).show();
-
-                        reloadRequests();
-                        return;
-                    }
-
-                    // 이름과 UID가 유효한 교사만 선택 목록에 추가
-                    ArrayList<User> availableTeachers = new ArrayList<>();
-
-                    for (User teacher : teachers) {
-
-                        if (teacher == null
-                                || teacher.user_id == null
-                                || teacher.user_id.trim().isEmpty()) {
-                            continue;
-                        }
-
-                        if (teacher.name == null
-                                || teacher.name.trim().isEmpty()) {
-                            continue;
-                        }
-
-                        availableTeachers.add(teacher);
-                    }
-
-                    if (availableTeachers.isEmpty()) {
-
-                        Toast.makeText(
-                                this,
-                                "선택할 수 있는 교사 정보가 없습니다.",
-                                Toast.LENGTH_LONG
-                        ).show();
-
-                        reloadRequests();
-                        return;
-                    }
-
-                    String[] teacherNames =
-                            new String[availableTeachers.size()];
-
-                    for (int i = 0; i < availableTeachers.size(); i++) {
-
-                        teacherNames[i] =
-                                availableTeachers.get(i).name.trim();
-                    }
-
-                    AlertDialog dialog = new AlertDialog.Builder(this)
-                            .setTitle(className + " 담임 교사 선택")
-                            .setMessage(
-                                    "반을 담당할 교사를 선택해 주세요."
-                            )
-                            .setItems(teacherNames, (dialogInterface, which) -> {
-
-                                User selectedTeacher =
-                                        availableTeachers.get(which);
-
-                                createTeacherClass(
-                                        item,
-                                        selectedTeacher
-                                );
-                            })
-                            .setNegativeButton("취소", (dialogInterface, which) -> {
-                                reloadRequests();
-                            })
-                            .create();
-
-                    showStyledDialog(
-                            dialog,
-                            className + " 담임 교사 선택",
-                            0xFFFFB21E
-                    );
-                })
-                .addOnFailureListener(e -> {
-
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
-
-                    showError(
-                            "담임 교사 목록을 불러오지 못했습니다.",
-                            e
-                    );
-
-                    reloadRequests();
-                });
-    }
-
-    // 선택한 교사를 담임으로 반 생성
-    void createTeacherClass(
-            RequestItem item,
-            User selectedTeacher
-    ) {
-
-        if (item == null
-                || item.className == null
-                || item.className.trim().isEmpty()) {
-
-            Toast.makeText(
-                    this,
-                    "반 이름을 확인할 수 없습니다.",
-                    Toast.LENGTH_SHORT
-            ).show();
-
-            reloadRequests();
-            return;
-        }
-
-        if (selectedTeacher == null
-                || selectedTeacher.user_id == null
-                || selectedTeacher.user_id.trim().isEmpty()) {
-
-            Toast.makeText(
-                    this,
-                    "선택한 교사 정보를 확인할 수 없습니다.",
-                    Toast.LENGTH_SHORT
-            ).show();
-
-            return;
-        }
-
-        if (currentKgId == null || currentKgId.trim().isEmpty()) {
-
-            Toast.makeText(
-                    this,
-                    "소속 원 정보를 확인할 수 없습니다.",
-                    Toast.LENGTH_SHORT
-            ).show();
-
-            return;
-        }
-
-        String className = item.className.trim();
-        String selectedTeacherUid = selectedTeacher.user_id.trim();
-
-        // 선택한 교사의 UID를 담임으로 지정
-        kindergartenRepository.createClass(
-                        currentKgId,
-                        className,
-                        selectedTeacherUid
-                )
-                .addOnSuccessListener(createdClassId -> {
-
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
-
-                    Toast.makeText(
-                            this,
-                            className + " 생성 완료\n"
-                                    + selectedTeacher.name + " 선생님이 담임으로 지정되었습니다.",
-                            Toast.LENGTH_LONG
-                    ).show();
-
-                    reloadRequests();
-                })
-                .addOnFailureListener(e -> {
-
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
-
-                    showError(
-                            "반 생성에 실패했습니다.",
-                            e
-                    );
-
-                    // 승인 상태는 유지하고 담임 교사 선택을 다시 할 수 있도록 함
-                    showCreateTeacherClassDialog(item);
-                });
     }
 
     void reloadRequests() {
