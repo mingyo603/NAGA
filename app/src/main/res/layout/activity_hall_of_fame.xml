@@ -183,17 +183,30 @@
                     android:orientation="vertical"
                     android:gravity="center_horizontal">
 
-                    <TextView
-                        android:id="@+id/text_hof_second_initial"
+                    <FrameLayout
                         android:layout_width="52dp"
-                        android:layout_height="52dp"
-                        android:gravity="center"
-                        android:background="@drawable/bg_hof_trophy_circle"
-                        android:backgroundTint="#F3DED0"
-                        android:text="박"
-                        android:textSize="23sp"
-                        android:textStyle="bold"
-                        android:textColor="#956349" />
+                        android:layout_height="52dp">
+
+                        <TextView
+                            android:id="@+id/text_hof_second_initial"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:gravity="center"
+                            android:background="@drawable/bg_hof_trophy_circle"
+                            android:backgroundTint="#F3DED0"
+                            android:text="박"
+                            android:textSize="23sp"
+                            android:textStyle="bold"
+                            android:textColor="#956349" />
+
+                        <ImageView
+                            android:id="@+id/img_hof_second_photo"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:contentDescription="2위 프로필 사진"
+                            android:visibility="gone" />
+
+                    </FrameLayout>
 
                     <TextView
                         android:id="@+id/text_hof_second_name"
@@ -244,17 +257,30 @@
                         android:src="@drawable/ic_crown"
                         android:contentDescription="1위 왕관" />
 
-                    <TextView
-                        android:id="@+id/text_hof_first_initial"
+                    <FrameLayout
                         android:layout_width="58dp"
-                        android:layout_height="58dp"
-                        android:gravity="center"
-                        android:background="@drawable/bg_hof_trophy_circle"
-                        android:backgroundTint="#F2D2BC"
-                        android:text="이"
-                        android:textSize="25sp"
-                        android:textStyle="bold"
-                        android:textColor="#956349" />
+                        android:layout_height="58dp">
+
+                        <TextView
+                            android:id="@+id/text_hof_first_initial"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:gravity="center"
+                            android:background="@drawable/bg_hof_trophy_circle"
+                            android:backgroundTint="#F2D2BC"
+                            android:text="이"
+                            android:textSize="25sp"
+                            android:textStyle="bold"
+                            android:textColor="#956349" />
+
+                        <ImageView
+                            android:id="@+id/img_hof_first_photo"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:contentDescription="1위 프로필 사진"
+                            android:visibility="gone" />
+
+                    </FrameLayout>
 
                     <TextView
                         android:id="@+id/text_hof_first_name"
@@ -299,17 +325,30 @@
                     android:orientation="vertical"
                     android:gravity="center_horizontal">
 
-                    <TextView
-                        android:id="@+id/text_hof_third_initial"
+                    <FrameLayout
                         android:layout_width="52dp"
-                        android:layout_height="52dp"
-                        android:gravity="center"
-                        android:background="@drawable/bg_hof_trophy_circle"
-                        android:backgroundTint="#F2D1BF"
-                        android:text="최"
-                        android:textSize="23sp"
-                        android:textStyle="bold"
-                        android:textColor="#956349" />
+                        android:layout_height="52dp">
+
+                        <TextView
+                            android:id="@+id/text_hof_third_initial"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:gravity="center"
+                            android:background="@drawable/bg_hof_trophy_circle"
+                            android:backgroundTint="#F2D1BF"
+                            android:text="최"
+                            android:textSize="23sp"
+                            android:textStyle="bold"
+                            android:textColor="#956349" />
+
+                        <ImageView
+                            android:id="@+id/img_hof_third_photo"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:contentDescription="3위 프로필 사진"
+                            android:visibility="gone" />
+
+                    </FrameLayout>
 
                     <TextView
                         android:id="@+id/text_hof_third_name"

@@ -5,6 +5,8 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -12,6 +14,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -19,6 +23,7 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.example.naga.R;
 import com.example.naga.data.child.ChildRepository;
+import com.example.naga.data.child.ChildPhotoRepository;
 import com.example.naga.data.common.model.Child;
 import com.example.naga.data.common.model.Kindergarten;
 import com.example.naga.data.common.model.User;
@@ -72,6 +77,7 @@ public class JoinRequestActivity extends AppCompatActivity {
     String classId = "";
 
     ChildRepository childRepository;
+    private ChildPhotoRepository childPhotoRepository;
 
     KindergartenRepository kindergartenRepository;
     KindergartenManagementRepository kindergartenManagementRepository;
@@ -133,6 +139,7 @@ public class JoinRequestActivity extends AppCompatActivity {
         setContentView(R.layout.join_request);
 
         childRepository = new ChildRepository();
+        childPhotoRepository = new ChildPhotoRepository();
 
         kindergartenRepository = new KindergartenRepository();
 
@@ -1301,7 +1308,43 @@ public class JoinRequestActivity extends AppCompatActivity {
 
         avatarParams.rightMargin = dp(10);
 
-        infoRow.addView(avatar, avatarParams);
+        FrameLayout avatarContainer = new FrameLayout(this);
+        avatarContainer.setBackground(rounded(0xFFF4D8CA, 50));
+        avatarContainer.setClipToOutline(true);
+        avatarContainer.addView(avatar, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        infoRow.addView(avatarContainer, avatarParams);
+
+        // 승인된 원생의 사진만 조회한다. 가입 대기 및 교사 요청은 기존 이니셜을 유지한다.
+        if (!item.isTeacherRequest() && "APPROVED".equals(item.status)
+                && item.childId != null && !item.childId.trim().isEmpty()) {
+            ImageView photo = new ImageView(this);
+            photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            photo.setVisibility(View.GONE);
+            avatarContainer.addView(photo, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            String viewerUid = FirebaseAuth.getInstance().getUid();
+            childPhotoRepository.readStoredChildPhoto(item.childId)
+                    .addOnSuccessListener(this, bytes -> {
+                        if (viewerUid == null || !viewerUid.equals(FirebaseAuth.getInstance().getUid())
+                                || !avatarContainer.isAttachedToWindow()
+                                || bytes == null || bytes.length == 0) return;
+                        BitmapFactory.Options options = new BitmapFactory.Options();
+                        options.inJustDecodeBounds = true;
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+                        if (options.outWidth <= 0 || options.outHeight <= 0) return;
+                        options.inSampleSize = 1;
+                        while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 256) {
+                            options.inSampleSize *= 2;
+                        }
+                        options.inJustDecodeBounds = false;
+                        Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+                        if (bitmap == null) return;
+                        photo.setImageBitmap(bitmap);
+                        photo.setVisibility(View.VISIBLE);
+                        avatar.setVisibility(View.INVISIBLE);
+                    });
+        }
 
         LinearLayout nameArea = new LinearLayout(this);
         nameArea.setOrientation(LinearLayout.VERTICAL);

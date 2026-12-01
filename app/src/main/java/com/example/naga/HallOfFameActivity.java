@@ -22,6 +22,7 @@ import java.util.Calendar;
 import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
+import android.widget.ImageView;
 
 public class HallOfFameActivity extends AppCompatActivity {
     private static final String TAG = "ParentHof";
@@ -46,6 +47,9 @@ public class HallOfFameActivity extends AppCompatActivity {
 
     private final int[] ranks = {R.id.text_hof_first_rank,
             R.id.text_hof_second_rank, R.id.text_hof_third_rank};
+
+    private final int[] photos = {R.id.img_hof_first_photo,
+            R.id.img_hof_second_photo, R.id.img_hof_third_photo};
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -172,7 +176,8 @@ public class HallOfFameActivity extends AppCompatActivity {
             showStatus("해당 월의 하원 도움 기록이 없습니다.");
             return;
         }
-        for (int i = 0; i < 3; i++) setRankingItem(i, "—", "기록 없음", "", "—");
+        // 175줄 (빈 자리 초기화)
+        for (int i = 0; i < 3; i++) setRankingItem(i, null, "—", "기록 없음", "", "—");
         int slot = 0;
         StringBuilder extra = new StringBuilder();
         // Repository가 반환한 순서와 실제 순위를 그대로 사용한다.
@@ -183,8 +188,9 @@ public class HallOfFameActivity extends AppCompatActivity {
             name = name.trim();
             String count = "하원 도움 " + entry.stat.help_count + "회";
             if (slot < 3) {
-                String initial = name.substring(0, name.offsetByCodePoints(0, 1));
-                setRankingItem(slot, initial, name, count, String.valueOf(entry.rank));
+                // 186~187줄
+                String initial = ProfileAvatar.initialOf(name);
+                setRankingItem(slot, entry.stat.user_id, initial, name, count, String.valueOf(entry.rank));
             } else {
                 if (extra.length() > 0) extra.append('\n');
                 extra.append("공동 ").append(entry.rank).append("위 · ")
@@ -202,8 +208,12 @@ public class HallOfFameActivity extends AppCompatActivity {
         else showStatus(extra.toString());
     }
 
-    private void setRankingItem(int index, String initial, String name, String count, String rank) {
-        ((TextView) findViewById(initials[index])).setText(initial);
+    private void setRankingItem(int index, String uid, String initial, String name, String count, String rank) {
+        ProfileAvatar.bind(
+                (ImageView) findViewById(photos[index]),
+                (TextView) findViewById(initials[index]),
+                uid,
+                initial);
         ((TextView) findViewById(names[index])).setText(name);
         ((TextView) findViewById(counts[index])).setText(count);
         ((TextView) findViewById(ranks[index])).setText(rank);

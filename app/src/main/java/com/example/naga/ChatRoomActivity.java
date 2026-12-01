@@ -33,6 +33,8 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 
 public class ChatRoomActivity extends AppCompatActivity {
 
@@ -248,7 +250,11 @@ public class ChatRoomActivity extends AppCompatActivity {
     }
 
     private void updateHeader() {
-        ((TextView)findViewById(R.id.text_chat_room_avatar)).setText(initial());
+        ProfileAvatar.bind(
+                findViewById(R.id.text_chat_room_avatar_photo),
+                findViewById(R.id.text_chat_room_avatar),
+                otherUid,
+                initial());
         ((TextView)findViewById(R.id.text_chat_room_name)).setText(otherName);
         ((TextView)findViewById(R.id.text_chat_room_subtitle)).setText("보호자 채팅");
     }
@@ -410,28 +416,34 @@ public class ChatRoomActivity extends AppCompatActivity {
         rowParams.topMargin = dp(9);
 
         // 상대방 메시지에만 프로필 표시
+        // 상대방 메시지에만 프로필 표시 (이니셜 위에 사진 겹침)
         if (!isMine) {
 
-            TextView avatar = new TextView(this);
+            FrameLayout avatarBox = new FrameLayout(this);
 
-            avatar.setText(initial());
+            TextView avatar = new TextView(this);
             avatar.setTextSize(12);
             avatar.setTextColor(Color.parseColor("#93674F"));
             avatar.setGravity(Gravity.CENTER);
+            avatar.setBackground(circleBackground("#F0D7C7"));
 
-            avatar.setBackground(
-                    circleBackground("#F0D7C7")
-            );
+            ImageView avatarPhoto = new ImageView(this);
+            avatarPhoto.setContentDescription("상대방 프로필 사진");
+
+            avatarBox.addView(avatar, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            avatarBox.addView(avatarPhoto, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+
+            ProfileAvatar.bind(avatarPhoto, avatar, otherUid, initial());
 
             LinearLayout.LayoutParams avatarParams =
-                    new LinearLayout.LayoutParams(
-                            dp(28),
-                            dp(28)
-                    );
-
+                    new LinearLayout.LayoutParams(dp(28), dp(28));
             avatarParams.rightMargin = dp(6);
 
-            row.addView(avatar, avatarParams);
+            row.addView(avatarBox, avatarParams);
         }
 
         // 메시지 말풍선

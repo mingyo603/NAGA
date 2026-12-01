@@ -17,7 +17,9 @@ import com.google.firebase.firestore.CollectionReference;
 import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.Source;
-import com.google.firebase.firestore.WriteBatch;
+import com.google.firebase.firestore.GeoPoint;
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException;
+import com.google.firebase.auth.FirebaseAuthInvalidUserException;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -36,14 +38,23 @@ public class UserDeletionInstrumentedTest {
     private static final String PASSWORD = "Test123456!";
     private static final String WRONG_PASSWORD = "WrongPassword123!";
 
-    private final FirebaseAuth auth =
-            FirebaseAuth.getInstance();
+    private final KindergartenTestEmulator emulator = new KindergartenTestEmulator();
+    private FirebaseAuth auth;
+    private FirebaseFirestore db;
+    private UserRepository repository;
 
-    private final FirebaseFirestore db =
-            FirebaseFirestore.getInstance();
+    @org.junit.Before
+    public void setUp() {
+        emulator.open();
+        auth = emulator.auth;
+        db = emulator.db;
+        repository = new UserRepository(auth, db, emulator.functions);
+    }
 
-    private final UserRepository repository =
-            new UserRepository();
+    @org.junit.After
+    public void tearDown() throws Exception {
+        emulator.close();
+    }
 
     private <T> T await(Task<T> task) throws Exception {
         return Tasks.await(task, 30, TimeUnit.SECONDS);
@@ -126,13 +137,24 @@ public class UserDeletionInstrumentedTest {
             userData.put("name", "탈퇴테스트회원");
             userData.put("role", UserRole.PARENT.name());
             userData.put("accepts_requests", false);
+            userData.put("home_geo", new GeoPoint(0.0, 0.0));
 
             // 5. 회원 개인정보 생성
             Map<String, Object> privateData =
                     new HashMap<>();
 
             privateData.put("email", testEmail);
-            privateData.put("phone", "");
+            privateData.put("phone", "01012345678");
+            Map<String, Object> address = new HashMap<>();
+            address.put("nickname", "집");
+            address.put("road_address", "테스트 주소");
+            address.put("detail", "");
+            address.put("geo", new GeoPoint(0.0, 0.0));
+            address.put("is_primary", true);
+            Map<String, Object> addresses = new HashMap<>();
+            addresses.put("test_address", address);
+            privateData.put("addresses", addresses);
+            privateData.put("consents", new HashMap<String, Object>());
 
             Map<String, Boolean> notificationSettings =
                     new HashMap<>();
@@ -172,23 +194,11 @@ public class UserDeletionInstrumentedTest {
                     true
             );
 
-            // 7. 테스트 데이터 일괄 저장
-            WriteBatch batch = db.batch();
-
-            batch.set(userRef, userData);
-            batch.set(privateRef, privateData);
-
-            batch.set(
-                    firstNotificationRef,
-                    firstNotification
-            );
-
-            batch.set(
-                    secondNotificationRef,
-                    secondNotification
-            );
-
-            await(batch.commit());
+            // 7. 서버에서 생성된 기존 회원 및 알림을 로컬 fixture로 준비한다.
+            KindergartenTestEmulator.seed(userRef.getPath(), userData);
+            KindergartenTestEmulator.seed(privateRef.getPath(), privateData);
+            KindergartenTestEmulator.seed(firstNotificationRef.getPath(), firstNotification);
+            KindergartenTestEmulator.seed(secondNotificationRef.getPath(), secondNotification);
 
             // 8. 테스트 데이터 생성 확인
             assertTrue(
@@ -222,7 +232,7 @@ public class UserDeletionInstrumentedTest {
             assertTaskFails(
                     repository.deleteCurrentAccount(
                             WRONG_PASSWORD
-                    )
+                    ), FirebaseAuthInvalidCredentialsException.class
             );
 
             // 10. 잘못된 비밀번호일 때
@@ -275,35 +285,11 @@ public class UserDeletionInstrumentedTest {
                     auth.getCurrentUser()
             );
 
-            // 13. Firestore 회원 문서 삭제 확인
-            // 현재 프로젝트의 Firestore 테스트 모드에서 검사
-            assertFalse(
-                    await(userRef.get(Source.SERVER))
-                            .exists()
-            );
-
-            // 14. 개인정보 문서 삭제 확인
-            assertFalse(
-                    await(privateRef.get(Source.SERVER))
-                            .exists()
-            );
-
-            // 15. 알림 문서 삭제 확인
-            assertFalse(
-                    await(
-                            firstNotificationRef.get(
-                                    Source.SERVER
-                            )
-                    ).exists()
-            );
-
-            assertFalse(
-                    await(
-                            secondNotificationRef.get(
-                                    Source.SERVER
-                            )
-                    ).exists()
-            );
+            // 13~15. 로그아웃 이후에는 로컬 관리자 REST로 실제 삭제 여부 확인.
+            assertFalse(KindergartenTestEmulator.documentExists(userRef.getPath()));
+            assertFalse(KindergartenTestEmulator.documentExists(privateRef.getPath()));
+            assertFalse(KindergartenTestEmulator.documentExists(firstNotificationRef.getPath()));
+            assertFalse(KindergartenTestEmulator.documentExists(secondNotificationRef.getPath()));
 
             // 16. 삭제된 계정으로 재로그인 시도
             // 정상적으로 삭제됐다면 로그인할 수 없음
@@ -311,7 +297,7 @@ public class UserDeletionInstrumentedTest {
                     auth.signInWithEmailAndPassword(
                             testEmail,
                             PASSWORD
-                    )
+                    ), FirebaseAuthInvalidUserException.class
             );
 
             assertNull(
@@ -417,7 +403,7 @@ public class UserDeletionInstrumentedTest {
 
     // 실패해야 하는 Firebase 작업 확인
     private void assertTaskFails(
-            Task<?> task
+            Task<?> task, Class<? extends Throwable> expected
     ) throws Exception {
 
         try {
@@ -426,7 +412,7 @@ public class UserDeletionInstrumentedTest {
 
         } catch (ExecutionException e) {
 
-            assertNotNull(e.getCause());
+            assertTrue("Unexpected failure: " + e.getCause(), expected.isInstance(e.getCause()) || (expected == FirebaseAuthInvalidUserException.class && e.getCause() instanceof FirebaseAuthInvalidCredentialsException));
 
             return;
         }
@@ -444,7 +430,7 @@ public class UserDeletionInstrumentedTest {
 
         try {
 
-            await(reference.delete());
+            KindergartenTestEmulator.delete(reference.getPath());
 
         } catch (Exception e) {
 
