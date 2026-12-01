@@ -246,7 +246,10 @@ exports.readChildPhoto = onCall(OPTIONS, async request => {
   return downloadVerified(await resolve(), resolve);
 });
 
-// 학부모 프로필 조회도 기존 아동 사진 조회 권한을 그대로 따른다.
+// 학부모 프로필 사진 조회
+// - 본인, 같은 원 소속 회원: 프로필로 켜 둔 사진을 볼 수 있다. (채팅·명예의 전당)
+// - 그 외: 기존 아동 사진 조회 권한(보호자·담임)을 따른다.
+// 원생 사진 원본(readChildPhoto)은 계속 보호자·담임만 볼 수 있다.
 exports.readParentProfilePhoto = onCall(OPTIONS, async request => {
   if (!request.auth) throw new HttpsError("unauthenticated", "로그인이 필요합니다.");
   const parentUid = request.data?.parentUid;
@@ -255,16 +258,43 @@ exports.readParentProfilePhoto = onCall(OPTIONS, async request => {
   }
   const db = getFirestore();
   const uid = request.auth.uid;
+  const deny = () => new HttpsError("permission-denied", "사진 접근 권한이 없습니다.");
   const resolve = () => db.runTransaction(async tx => {
-    const target = (await tx.get(db.doc(`users/${parentUid}`))).data();
-    if (!target) throw new HttpsError("permission-denied", "사진 접근 권한이 없습니다.");
-    const match = typeof target.profile_img === "string" && /^child_photos\/([A-Za-z0-9_-]{1,128})\/representative$/.exec(target.profile_img);
+    const [targetSnap, viewerSnap] = await Promise.all([
+      tx.get(db.doc(`users/${parentUid}`)),
+      tx.get(db.doc(`users/${uid}`)),
+    ]);
+    const target = targetSnap.data();
+    const viewer = viewerSnap.data();
+    if (!target || !viewer) throw deny();
+
+    const kgId = target.kg_id;
+    // 같은 원 회원: 정상 회원(PARENT·TEACHER)이고 소속이 같을 때만
+    const viewerIsMember = viewer.role === "PARENT" || viewer.role === "TEACHER";
+    const sameKg = viewerIsMember && typeof kgId === "string" && kgId !== "" && viewer.kg_id === kgId;
+    const canView = uid === parentUid || sameKg;
+
+    const match = typeof target.profile_img === "string" &&
+      /^child_photos\/([A-Za-z0-9_-]{1,128})\/representative$/.exec(target.profile_img);
     if (target.role !== "PARENT" || !match) {
-      if (uid !== parentUid) throw new HttpsError("permission-denied", "사진 접근 권한이 없습니다.");
+      // 프로필 사진이 없으면 볼 수 있는 사람에게는 "없음"만 알려준다.
+      if (!canView) throw deny();
       return null;
     }
-    const { ref, child } = await authorize(tx, db, match[1], uid, false);
-    if (!child.guardian_ids?.includes(parentUid)) throw new HttpsError("permission-denied", "사진 접근 권한이 없습니다.");
+
+    let ref;
+    let child;
+    if (canView) {
+      ref = db.doc(`children/${match[1]}`);
+      child = (await tx.get(ref)).data();
+      if (!child) throw deny();
+      if (child.photo_deletion_pending === true) {
+        throw new HttpsError("aborted", "아이 정보 삭제가 진행 중입니다.");
+      }
+    } else {
+      ({ ref, child } = await authorize(tx, db, match[1], uid, false));
+    }
+    if (!child.guardian_ids?.includes(parentUid)) throw deny();
     return resolveChildPhoto(tx, ref, child);
   });
   return downloadVerified(await resolve(), resolve);
