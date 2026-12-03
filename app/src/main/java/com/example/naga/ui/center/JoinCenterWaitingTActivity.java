@@ -12,6 +12,7 @@ import com.example.naga.data.kindergarten.KindergartenRepository;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.ListenerRegistration;
+import com.google.firebase.firestore.MetadataChanges;
 
 public class JoinCenterWaitingTActivity extends AppCompatActivity {
 
@@ -22,12 +23,11 @@ public class JoinCenterWaitingTActivity extends AppCompatActivity {
     private static final int TEACHER_APPROVED = 1;
     private static final int TEACHER_REJECTED = 2;
 
-    TextView tvCenterName;
-    TextView tvRetryCode;
+    private TextView tvCenterName;
+    private TextView tvRetryCode;
 
-    String centerId;
-    String centerName;
-
+    private String centerId;
+    private String centerName;
     private String uid;
 
     private FirebaseFirestore db;
@@ -49,12 +49,8 @@ public class JoinCenterWaitingTActivity extends AppCompatActivity {
         centerName = getIntent().getStringExtra(EXTRA_CENTER_NAME);
 
         if (centerId == null || centerId.trim().isEmpty()) {
-            Toast.makeText(
-                    this,
-                    "원 정보를 확인할 수 없습니다.",
-                    Toast.LENGTH_SHORT
-            ).show();
-
+            Toast.makeText(this, "원 정보를 확인할 수 없습니다.",
+                    Toast.LENGTH_SHORT).show();
             finish();
             return;
         }
@@ -62,12 +58,8 @@ public class JoinCenterWaitingTActivity extends AppCompatActivity {
         FirebaseAuth auth = FirebaseAuth.getInstance();
 
         if (auth.getCurrentUser() == null) {
-            Toast.makeText(
-                    this,
-                    "로그인 정보를 확인할 수 없습니다.",
-                    Toast.LENGTH_SHORT
-            ).show();
-
+            Toast.makeText(this, "로그인 정보를 확인할 수 없습니다.",
+                    Toast.LENGTH_SHORT).show();
             finish();
             return;
         }
@@ -98,11 +90,6 @@ public class JoinCenterWaitingTActivity extends AppCompatActivity {
 
     // 신청한 원 이름 조회
     private void loadCenterInfo() {
-
-        if (centerId == null || centerId.trim().isEmpty()) {
-            tvCenterName.setText("원 정보를 찾을 수 없습니다.");
-            return;
-        }
 
         kindergartenRepository.getKindergarten(centerId)
                 .addOnSuccessListener(kindergarten -> {
@@ -141,46 +128,59 @@ public class JoinCenterWaitingTActivity extends AppCompatActivity {
                 .document(centerId)
                 .collection("teacher_requests")
                 .document(uid)
-                .addSnapshotListener((snapshot, error) -> {
+                .addSnapshotListener(
+                        MetadataChanges.INCLUDE,
+                        (snapshot, error) -> {
 
-                    if (isFinishing() || isDestroyed() || hasNavigated) {
-                        return;
-                    }
+                            if (isFinishing() || isDestroyed()
+                                    || hasNavigated) {
+                                return;
+                            }
 
-                    if (error != null) {
-                        Toast.makeText(
-                                this,
-                                "가입 승인 상태를 확인하지 못했습니다.",
-                                Toast.LENGTH_SHORT
-                        ).show();
-                        return;
-                    }
+                            if (error != null) {
+                                Toast.makeText(
+                                        this,
+                                        "가입 승인 상태를 확인하지 못했습니다.",
+                                        Toast.LENGTH_SHORT
+                                ).show();
+                                return;
+                            }
 
-                    if (snapshot == null || !snapshot.exists()) {
-                        return;
-                    }
+                            if (snapshot == null || !snapshot.exists()) {
+                                return;
+                            }
 
-                    Long statusValue = snapshot.getLong("status");
+                            // 캐시 데이터는 승인 상태 판단에 사용하지 않음
+                            if (snapshot.getMetadata().isFromCache()) {
+                                return;
+                            }
 
-                    if (statusValue == null) {
-                        return;
-                    }
+                            Long statusValue = snapshot.getLong("status");
 
-                    int status = statusValue.intValue();
+                            if (statusValue == null) {
+                                return;
+                            }
 
-                    if (lastStatus != null && lastStatus == status) {
-                        return;
-                    }
+                            int status = statusValue.intValue();
 
-                    lastStatus = status;
+                            if (lastStatus != null && lastStatus == status) {
+                                return;
+                            }
 
-                    if (status == TEACHER_APPROVED) {
-                        moveToSuccess();
+                            lastStatus = status;
 
-                    } else if (status == TEACHER_REJECTED) {
-                        moveToRejected();
-                    }
-                });
+                            if (status == TEACHER_PENDING) {
+                                // 재신청 또는 승인 대기 상태
+                                return;
+
+                            } else if (status == TEACHER_APPROVED) {
+                                moveToSuccess();
+
+                            } else if (status == TEACHER_REJECTED) {
+                                moveToRejected();
+                            }
+                        }
+                );
     }
 
     private void removeRequestStatusListener() {
@@ -229,7 +229,6 @@ public class JoinCenterWaitingTActivity extends AppCompatActivity {
                 CenterJoinRejectedActivity.class
         );
 
-        // 선생님 가입 요청임을 전달
         intent.putExtra(
                 CenterJoinRejectedActivity.EXTRA_IS_TEACHER,
                 true
