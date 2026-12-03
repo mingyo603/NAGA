@@ -33,6 +33,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TimeZone;
+import java.util.Calendar;
 
 /**
  * daily_pickups 읽기·쓰기 (파트 B).
@@ -93,23 +94,75 @@ public class PickupRepository {
      * 가입 승인된 아이만 만든다.
      */
     public Task<DailyPickup> ensureTodayPickup(String childId) {
-        Date now = new Date();
-        String pickupId = FirestorePaths.pickupId(childId, format("yyyyMMdd", now));
+        return ensurePickupForDate(childId, new Date());
+    }
+
+    // 오늘부터 하원 요청 가능 기간까지 기본 일정 생성
+    public Task<Void> ensureUpcomingPickups(String childId) {
+
+        Calendar date = Calendar.getInstance(KST);
+
+        List<Task<DailyPickup>> tasks = new ArrayList<>();
+
+        for (int i = 0;
+             i <= PickupRequestRepository.REQUEST_DAYS_AHEAD;
+             i++) {
+
+            tasks.add(
+                    ensurePickupForDate(
+                            childId,
+                            date.getTime()
+                    )
+            );
+
+            date.add(Calendar.DAY_OF_MONTH, 1);
+        }
+
+        return Tasks.whenAll(tasks);
+    }
+
+    // 특정 날짜의 하원 일정이 없으면 생성
+    private Task<DailyPickup> ensurePickupForDate(
+            String childId,
+            Date date
+    ) {
+
+        String pickupId = FirestorePaths.pickupId(
+                childId,
+                format("yyyyMMdd", date)
+        );
+
         DocumentReference ref = pickupRef(pickupId);
 
         return db.runTransaction(tx -> {
+
             DocumentSnapshot existing = tx.get(ref);
+
+            // 이미 존재하는 일정은 변경하지 않음
             if (existing.exists()) {
                 return existing.toObject(DailyPickup.class);
             }
 
             Child child = readApprovedChild(tx, childId);
-            DailyPickup p = newPickup(childId, child, now);
-            p.scheduled_time = null;    // 보호자가 캘린더·홈에서 입력
-            p.guardian_id = requirePrimaryGuardian(child, childId);
+
+            DailyPickup p = newPickup(
+                    childId,
+                    child,
+                    date
+            );
+
+            // 기본 하원 시간은 등록하지 않음
+            p.scheduled_time = null;
+
+            p.guardian_id = requirePrimaryGuardian(
+                    child,
+                    childId
+            );
 
             tx.set(ref, p);
+
             p.pickup_id = pickupId;
+
             return p;
         });
     }

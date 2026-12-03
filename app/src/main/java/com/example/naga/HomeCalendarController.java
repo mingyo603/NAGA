@@ -8,6 +8,7 @@ import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.app.TimePickerDialog;
 
 import androidx.appcompat.app.AlertDialog;
 
@@ -26,6 +27,7 @@ import com.example.naga.data.location.TmapClient;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.ListenerRegistration;
 import com.google.firebase.firestore.QueryDocumentSnapshot;
+import com.google.firebase.Timestamp;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -39,6 +41,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
+import java.text.ParseException;
 
 public class HomeCalendarController {
 
@@ -102,6 +105,13 @@ public class HomeCalendarController {
 
     // 취소 처리 중인 일정
     private final Set<String> cancelingPickups =
+            new HashSet<>();
+    // 하원 시간 중복 저장 방지
+    private final Set<String> savingPickups =
+            new HashSet<>();
+
+    // 동일한 기간의 일정 반복 생성 방지
+    private final Set<String> ensuredRanges =
             new HashSet<>();
 
     private boolean started;
@@ -283,18 +293,9 @@ public class HomeCalendarController {
                                     child
                             );
 
-                            // 승인된 자녀의 오늘 하원 문서 자동 생성
+                            // 승인된 자녀의 오늘 포함 7일간 기본 하원 일정 생성
                             if (child.status == ChildStatus.APPROVED) {
-
-                                pickupRepository.ensureTodayPickup(childId)
-                                        .addOnFailureListener(e -> {
-
-                                            Log.e(
-                                                    TAG,
-                                                    "오늘 하원 문서 생성 실패: " + childId,
-                                                    e
-                                            );
-                                        });
+                                ensureUpcomingSchedules(childId);
                             }
                         }
                     }
@@ -314,6 +315,39 @@ public class HomeCalendarController {
                     Log.e(TAG, "자녀 목록 조회 실패", e);
 
                     renderCalendar();
+                });
+    }
+
+    private void ensureUpcomingSchedules(String childId) {
+
+        String key = myUid + ":" + childId
+                + ":" + PickupRepository.today();
+
+        // 동일한 날짜에 반복 생성 요청 방지
+        if (!ensuredRanges.add(key)) return;
+
+        pickupRepository.ensureUpcomingPickups(childId)
+                .addOnFailureListener(e -> {
+
+                    // 실패하면 다음 홈 진입 시 재시도 가능
+                    ensuredRanges.remove(key);
+
+                    Log.e(
+                            TAG,
+                            "기본 하원 일정 생성 실패: " + childId,
+                            e
+                    );
+
+                    if (started
+                            && !activity.isFinishing()
+                            && !activity.isDestroyed()) {
+
+                        Toast.makeText(
+                                activity,
+                                "일부 기본 하원 일정을 만들지 못했어요. 다시 접속해 주세요.",
+                                Toast.LENGTH_LONG
+                        ).show();
+                    }
                 });
     }
 
@@ -999,15 +1033,37 @@ public class HomeCalendarController {
 
         dateText.setText(dateLabel);
 
-        String timeLabel =
-                pickup.scheduled_time == null
-                        ? "시간 미정"
-                        : formatDate(
-                        "a h:mm",
-                        pickup.scheduled_time.toDate()
-                );
+        // 하원 시간이 미등록 상태라면 시간 문구 숨김
+        if (pickup.scheduled_time == null) {
 
-        timeText.setText(timeLabel);
+            timeText.setText("");
+            timeText.setVisibility(View.GONE);
+
+        } else {
+
+            timeText.setVisibility(View.VISIBLE);
+
+            timeText.setText(
+                    formatDate(
+                            "a h:mm",
+                            pickup.scheduled_time.toDate()
+                    )
+            );
+        }
+
+// 수정 가능한 하원 일정만 카드 클릭 허용
+        boolean editable =
+                canEditPickupTime(pickup)
+                        && !savingPickups.contains(pickup.pickup_id);
+
+        card.setOnClickListener(
+                editable
+                        ? v -> showPickupTimePicker(pickup)
+                        : null
+        );
+
+        card.setClickable(editable);
+        card.setFocusable(editable);
 
         descriptionText.setText(
                 getDescription(pickup)
@@ -1045,6 +1101,221 @@ public class HomeCalendarController {
         }
 
         dailyCardsContainer.addView(card);
+    }
+
+    // 하원 시간 수정 가능 여부 확인
+    private boolean canEditPickupTime(DailyPickup pickup) {
+
+        if (pickup == null
+                || myUid == null
+                || pickup.pickup_id == null
+                || pickup.pickup_date == null
+                || pickup.pickup_date.compareTo(
+                PickupRepository.today()
+        ) < 0
+                || pickup.status != PickupStatus.WAITING) {
+
+            return false;
+        }
+
+        // 본인의 승인된 자녀인지 확인
+        Child child = myChildren.get(pickup.child_id);
+
+        if (child == null
+                || child.status != ChildStatus.APPROVED
+                || child.guardian_ids == null
+                || !child.guardian_ids.contains(myUid)) {
+
+            return false;
+        }
+
+        // 하원 요청 진행 중이거나 수락된 일정은 수정 불가
+        return pickup.request_status == null
+                || (pickup.request_status
+                != PickupStatus.REQUEST_PENDING
+                && pickup.request_status
+                != PickupStatus.REQUEST_ACCEPTED);
+    }
+
+
+    // 하원 시간 선택 팝업
+    private void showPickupTimePicker(DailyPickup pickup) {
+
+        final int token = generation;
+
+        if (!isCurrent(token)
+                || !canEditPickupTime(pickup)
+                || savingPickups.contains(pickup.pickup_id)) {
+
+            return;
+        }
+
+        // 사용자가 선택한 카드의 날짜를 기준으로 설정
+        SimpleDateFormat parser =
+                new SimpleDateFormat(
+                        "yyyy-MM-dd",
+                        Locale.KOREA
+                );
+
+        parser.setTimeZone(KST);
+        parser.setLenient(false);
+
+        Calendar selected = Calendar.getInstance(KST);
+
+        try {
+
+            selected.setTime(
+                    parser.parse(pickup.pickup_date)
+            );
+
+        } catch (ParseException e) {
+
+            Toast.makeText(
+                    activity,
+                    "하원 날짜를 확인해 주세요.",
+                    Toast.LENGTH_SHORT
+            ).show();
+
+            return;
+        }
+
+        // 시간 선택 팝업의 초기 시간 설정
+        Calendar initial = Calendar.getInstance(KST);
+
+        if (pickup.scheduled_time != null) {
+
+            initial.setTime(
+                    pickup.scheduled_time.toDate()
+            );
+
+        } else {
+
+            // 팝업에서만 오후 4시를 초기 선택값으로 사용
+            // Firestore에는 저장하지 않음
+            initial.set(Calendar.HOUR_OF_DAY, 16);
+            initial.set(Calendar.MINUTE, 0);
+        }
+
+        TimePickerDialog dialog = new TimePickerDialog(
+                activity,
+
+                (view, hour, minute) -> {
+
+                    if (!isCurrent(token)
+                            || !canEditPickupTime(pickup)) {
+
+                        return;
+                    }
+
+                    selected.set(
+                            Calendar.HOUR_OF_DAY,
+                            hour
+                    );
+
+                    selected.set(
+                            Calendar.MINUTE,
+                            minute
+                    );
+
+                    selected.set(Calendar.SECOND, 0);
+                    selected.set(Calendar.MILLISECOND, 0);
+
+                    // 이미 지난 시간은 등록 불가
+                    if (selected.getTimeInMillis()
+                            <= System.currentTimeMillis()) {
+
+                        Toast.makeText(
+                                activity,
+                                "현재보다 이후의 하원 시간을 선택해 주세요.",
+                                Toast.LENGTH_SHORT
+                        ).show();
+
+                        return;
+                    }
+
+                    savePickupTime(
+                            pickup,
+                            new Timestamp(selected.getTime()),
+                            token
+                    );
+                },
+
+                initial.get(Calendar.HOUR_OF_DAY),
+                initial.get(Calendar.MINUTE),
+                false
+        );
+
+        dialog.setTitle("하원 시간 설정");
+        dialog.show();
+    }
+
+
+    // 선택한 하원 시간을 Firestore에 저장
+    private void savePickupTime(
+            DailyPickup pickup,
+            Timestamp time,
+            int token
+    ) {
+
+        if (!isCurrent(token)
+                || !canEditPickupTime(pickup)
+                || !savingPickups.add(pickup.pickup_id)) {
+
+            return;
+        }
+
+        renderDailySchedules();
+
+        // 마지막 인자 null: 기존 하원 담당 보호자 유지
+        pickupRepository.saveSchedule(
+                pickup.child_id,
+                time,
+                null
+        ).addOnCompleteListener(task -> {
+
+            savingPickups.remove(pickup.pickup_id);
+
+            if (!started
+                    || activity.isFinishing()
+                    || activity.isDestroyed()) {
+
+                return;
+            }
+
+            if (isCurrent(token)) {
+
+                if (task.isSuccessful()) {
+
+                    Toast.makeText(
+                            activity,
+                            "하원 시간을 저장했어요.",
+                            Toast.LENGTH_SHORT
+                    ).show();
+
+                } else {
+
+                    Log.e(
+                            TAG,
+                            "하원 시간 저장 실패",
+                            task.getException()
+                    );
+
+                    String message =
+                            task.getException() == null
+                                    ? "다시 시도해 주세요."
+                                    : task.getException().getMessage();
+
+                    Toast.makeText(
+                            activity,
+                            "하원 시간 저장 실패: " + message,
+                            Toast.LENGTH_LONG
+                    ).show();
+                }
+            }
+
+            // 기존 Firestore 실시간 조회를 통해 수정된 시간 반영
+            renderDailySchedules();
+        });
     }
 
     private String getDescription(DailyPickup pickup) {
