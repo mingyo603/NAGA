@@ -7,7 +7,6 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
-import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.ImageView;
@@ -686,7 +685,8 @@ public class MainTeacherActivity extends AppCompatActivity {
                             return;
                         }
 
-                        Log.e(TAG, "하원 명단 조회 실패", e);
+                        // 개인정보 및 예외 상세 정보는 로그에 출력하지 않음
+                        android.util.Log.e(TAG, "하원 명단 조회 실패");
                         showToast("하원 명단을 불러오지 못했어요.");
                     }
                 }
@@ -777,7 +777,8 @@ public class MainTeacherActivity extends AppCompatActivity {
                                 return;
                             }
 
-                            Log.e(TAG, "원아 정보 조회 실패: " + pickup.child_id, e);
+                            // 원아 ID 및 예외 상세 정보는 로그에 출력하지 않음
+                            android.util.Log.e(TAG, "원아 정보 조회 실패");
 
                             addPickupItem(
                                     pickup,
@@ -871,21 +872,12 @@ public class MainTeacherActivity extends AppCompatActivity {
 
         String guardianId = pickup.guardian_id;
 
-        Log.d(TAG, "========== 대리 하원 보호자 조회 ==========");
-        Log.d(TAG, "pickup_id = " + pickup.pickup_id);
-        Log.d(TAG, "pickup.child_id = " + pickup.child_id);
-        Log.d(TAG, "guardian_id = [" + guardianId + "]");
-        Log.d(TAG, "kindergartenId = " + kindergartenId);
-        Log.d(TAG, "classId = " + classId);
-
         if (guardianId == null || guardianId.trim().isEmpty()) {
-            Log.w(TAG, "guardian_id가 없습니다.");
             callback.onResult("보호자 정보 없음");
             return;
         }
 
         if (kindergartenId == null || classId == null) {
-            Log.e(TAG, "유치원 또는 담당 반 정보가 없습니다.");
             callback.onResult("보호자 정보 없음");
             return;
         }
@@ -911,19 +903,12 @@ public class MainTeacherActivity extends AppCompatActivity {
                         return;
                     }
 
-                    Log.d(TAG,
-                            "같은 반 보호자 자녀 검색 결과 = "
-                                    + querySnapshot.size());
-
                     List<String> results = extractGuardianInfo(
                             querySnapshot.getDocuments(),
                             requestedGuardianId
                     );
 
                     if (results.isEmpty()) {
-                        Log.w(TAG,
-                                "같은 반에서 보호자 UID에 해당하는 자녀를 찾지 못했습니다.");
-
                         callback.onResult("보호자 정보 없음");
                         return;
                     }
@@ -931,15 +916,9 @@ public class MainTeacherActivity extends AppCompatActivity {
                     String result =
                             android.text.TextUtils.join(", ", results);
 
-                    Log.d(TAG, "최종 대리 하원 정보 = " + result);
-
                     callback.onResult(result);
                 })
                 .addOnFailureListener(e -> {
-
-                    Log.e(TAG,
-                            "같은 반 대리 하원 보호자 정보 조회 실패",
-                            e);
 
                     if (!activityActive || isFinishing()) {
                         return;
@@ -968,9 +947,6 @@ public class MainTeacherActivity extends AppCompatActivity {
             Object guardiansObject = document.get("guardians");
 
             if (!(guardiansObject instanceof Map)) {
-                Log.w(TAG,
-                        "guardians가 Map이 아닙니다: "
-                                + document.getId());
                 continue;
             }
 
@@ -979,9 +955,6 @@ public class MainTeacherActivity extends AppCompatActivity {
             Object guardianObject = guardians.get(guardianUid);
 
             if (!(guardianObject instanceof Map)) {
-                Log.w(TAG,
-                        "해당 보호자 UID를 guardians에서 찾지 못했습니다: "
-                                + guardianUid);
                 continue;
             }
 
@@ -998,9 +971,6 @@ public class MainTeacherActivity extends AppCompatActivity {
             }
 
             if (relation.isEmpty()) {
-                Log.w(TAG,
-                        "보호자 관계가 비어 있습니다: "
-                                + document.getId());
                 continue;
             }
 
@@ -1013,14 +983,6 @@ public class MainTeacherActivity extends AppCompatActivity {
             if (!guardianInfos.contains(info)) {
                 guardianInfos.add(info);
             }
-
-            Log.d(TAG,
-                    "대리 하원 정보 = "
-                            + info
-                            + ", guardianUid = "
-                            + guardianUid
-                            + ", childDocument = "
-                            + document.getId());
         }
 
         return guardianInfos;
@@ -1356,11 +1318,7 @@ public class MainTeacherActivity extends AppCompatActivity {
 
                 setupPickupList();
 
-                showToast(
-                        e.getMessage() != null
-                                ? e.getMessage()
-                                : "인계 처리에 실패했어요."
-                );
+                showToast("인계 처리에 실패했어요.");
             });
         });
 
