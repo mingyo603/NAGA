@@ -442,6 +442,9 @@ public class JoinCenterTActivity extends AppCompatActivity {
                             JoinCenterWaitingTActivity.class
                     );
 
+                    intent.putExtra(JoinCenterWaitingTActivity.EXTRA_CENTER_ID, selectedKindergarten.kg_id);
+                    intent.putExtra(JoinCenterWaitingTActivity.EXTRA_CENTER_NAME, selectedKindergarten.name);
+
                     intent.addFlags(
                             Intent.FLAG_ACTIVITY_NEW_TASK
                                     | Intent.FLAG_ACTIVITY_CLEAR_TASK

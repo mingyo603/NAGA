@@ -161,6 +161,16 @@ service cloud.firestore {
         && get(teacherRequestPath(kgId, uid)).data.status == 0;
     }
 
+        // 원 가입 대기 중인 학부모 정보 조회 (교사)
+        function canReadParentApplicant() {
+          let kgId = currentUser().get('kg_id', '');
+
+          return isSignedIn()
+            && resource.data.role == 'PARENT'
+            && hasNoKindergarten(resource.data)
+            && isTeacher(kgId);
+        }
+
     function privatePath(uid) {
       return /databases/$(database)/documents/users/$(uid)/private/info;
     }
@@ -265,9 +275,10 @@ service cloud.firestore {
     // 사용자 정보
     match /users/{uid} {
 
-      // 같은 기관 사람: 대리 하원 근처 보호자 목록·목적지(집 좌표)에 필요 (Part B)
+      // 변경
       allow get: if isOwner(uid)
         || canReadTeacherApplicant(uid)
+        || canReadParentApplicant()
         || isMember(resource.data.get('kg_id', ''));
 
       allow list: if false;
@@ -310,7 +321,9 @@ service cloud.firestore {
     // 기관 정보
     match /kindergartens/{kgId} {
 
-      allow read: if isMember(kgId);
+        // 변경
+        allow get: if isSignedIn();       // 원 ID를 아는 로그인 사용자는 문서 하나 읽기 가능
+        allow list: if isMember(kgId);    // 목록 조회는 기존처럼 멤버만
 
       // 기관 생성 및 초대코드 재발급은
       // Cloud Functions에서만 처리
@@ -319,7 +332,9 @@ service cloud.firestore {
       // 반 관리
       match /classes/{classId} {
 
-        allow read: if isMember(kgId);
+        // 변경
+        allow get: if isSignedIn();
+        allow list: if isMember(kgId);
 
         // 같은 원 교사가 반을 만들고, 담임은 같은 원 교사 중 한 명 (본인 또는 다른 교사)
         // 문서 ID는 이름으로 정해지므로 같은 이름의 반은 하나만 만들 수 있다.
