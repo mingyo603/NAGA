@@ -421,17 +421,12 @@ public class JoinRequestActivity extends AppCompatActivity {
                 });
     }
 
-    // =========================================================
     // 보호자 UID 추출
-    // Firestore 원본 문서를 먼저 확인하고 Child 객체를 보조로 사용
-    // =========================================================
-
     private String getGuardianUid(
             DocumentSnapshot document,
             Child child
     ) {
 
-        // 1. Firestore 원본 guardian_ids 확인
         Object guardianIdsValue = document.get("guardian_ids");
 
         if (guardianIdsValue instanceof List<?>) {
@@ -449,7 +444,6 @@ public class JoinRequestActivity extends AppCompatActivity {
             }
         }
 
-        // 2. Firestore 원본 guardians Map의 key 확인
         Object guardiansValue = document.get("guardians");
 
         if (guardiansValue instanceof Map<?, ?>) {
@@ -468,7 +462,6 @@ public class JoinRequestActivity extends AppCompatActivity {
             }
         }
 
-        // 3. Child 객체의 guardian_ids 확인
         if (child != null
                 && child.guardian_ids != null
                 && !child.guardian_ids.isEmpty()) {
@@ -480,7 +473,6 @@ public class JoinRequestActivity extends AppCompatActivity {
             }
         }
 
-        // 4. Child 객체의 guardians Map 확인
         if (child != null
                 && child.guardians != null
                 && !child.guardians.isEmpty()) {
@@ -545,7 +537,6 @@ public class JoinRequestActivity extends AppCompatActivity {
                     ? childName
                     : birthDate + " · " + childName;
 
-            // 수정된 보호자 UID 추출
             String guardianUid = getGuardianUid(document, child);
 
             RequestItem item = new RequestItem(
@@ -614,6 +605,7 @@ public class JoinRequestActivity extends AppCompatActivity {
         }
     }
 
+    // 수정: 보호자 항목만 갱신하고 교사 항목은 유지
     private void updateParentList(
             ArrayList<RequestItem> result,
             boolean pending,
@@ -632,7 +624,10 @@ public class JoinRequestActivity extends AppCompatActivity {
                 ? pendingRequests
                 : completedRequests;
 
-        target.clear();
+        // 보호자 요청만 제거
+        target.removeIf(item -> !item.isTeacherRequest());
+
+        // 새 보호자 요청 추가
         target.addAll(result);
 
         renderRequests();
