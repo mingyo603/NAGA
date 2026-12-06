@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>NAGA 주소 검색</title>
+
+    <!-- 카카오 우편번호 서비스 -->
+    <script src="https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        html, body {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            background-color: #FFF9EA;
+            overflow: hidden;
+        }
+
+        #wrap {
+            width: 100%;
+            height: calc(100% - 35px);
+            margin-top: 35px;
+        }
+    </style>
+</head>
+
+<body>
+
+<div id="wrap"></div>
+
+<script>
+    // 카카오 주소 검색 화면
+    new kakao.Postcode({
+
+        oncomplete: function(data) {
+
+            // 도로명 주소만 사용
+            var address = data.roadAddress;
+
+            // 도로명 주소가 없는 경우 선택 중단
+            if (!address || address.trim() === "") {
+                alert("도로명 주소를 선택해주세요.");
+                return;
+            }
+
+            // Android 앱으로 주소와 우편번호 전달
+            if (window.Android &&
+                typeof window.Android.onAddressSelected === "function") {
+
+                window.Android.onAddressSelected(
+                    data.zonecode,
+                    address
+                );
+
+            } else {
+                alert("앱과 연결되지 않았습니다.");
+            }
+        },
+
+        width: '100%',
+        height: '100%'
+
+    }).embed(document.getElementById('wrap'));
+</script>
+
+</body>
+</html>
