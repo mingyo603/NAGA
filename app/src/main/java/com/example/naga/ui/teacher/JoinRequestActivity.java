@@ -1,4 +1,3 @@
-
 package com.example.naga.ui.teacher;
 
 import android.app.AlertDialog;
@@ -35,11 +34,14 @@ import com.google.android.gms.tasks.Task;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.ListenerRegistration;
 import com.google.firebase.firestore.QuerySnapshot;
 import com.google.firebase.Timestamp;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -49,6 +51,11 @@ public class JoinRequestActivity extends AppCompatActivity {
 
     private static final String TYPE_PARENT = "PARENT";
     private static final String TYPE_TEACHER = "TEACHER";
+
+    private static final int LIST_PARENT_PENDING = 0;
+    private static final int LIST_PARENT_COMPLETED = 1;
+    private static final int LIST_TEACHER_PENDING = 2;
+    private static final int LIST_TEACHER_COMPLETED = 3;
 
     LinearLayout requestContainer;
 
@@ -83,7 +90,21 @@ public class JoinRequestActivity extends AppCompatActivity {
 
     FirebaseFirestore db;
 
-    int loadingPartsRemaining = 0;
+    private ListenerRegistration parentPendingListener;
+    private ListenerRegistration parentCompletedListener;
+    private ListenerRegistration teacherPendingListener;
+    private ListenerRegistration teacherCompletedListener;
+
+    private boolean isActivityStarted = false;
+    private boolean listenersAttached = false;
+
+    private boolean[] initialReceived = new boolean[4];
+    private int initialPartsRemaining = 0;
+
+    private int parentPendingGeneration = 0;
+    private int parentCompletedGeneration = 0;
+    private int teacherPendingGeneration = 0;
+    private int teacherCompletedGeneration = 0;
 
     static class RequestItem {
 
@@ -216,6 +237,513 @@ public class JoinRequestActivity extends AppCompatActivity {
             showPending = false;
             renderRequests();
         });
+
+        renderRequests();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+
+        isActivityStarted = true;
+        startRealtimeListenersIfReady();
+    }
+
+    @Override
+    protected void onStop() {
+        isActivityStarted = false;
+        removeRealtimeListeners();
+
+        super.onStop();
+    }
+
+    private void startRealtimeListenersIfReady() {
+
+        if (!isActivityStarted || listenersAttached) return;
+
+        if (currentKgId == null || currentKgId.trim().isEmpty()) {
+            return;
+        }
+
+        listenersAttached = true;
+
+        pendingRequests.clear();
+        completedRequests.clear();
+
+        initialReceived = new boolean[4];
+
+        initialPartsRemaining = 2;
+
+        if (classId != null && !classId.trim().isEmpty()) {
+            initialPartsRemaining += 2;
+        }
+
+        isLoading = true;
+        renderRequests();
+
+        if (classId != null && !classId.trim().isEmpty()) {
+            attachParentListeners();
+        } else {
+            initialReceived[LIST_PARENT_PENDING] = true;
+            initialReceived[LIST_PARENT_COMPLETED] = true;
+        }
+
+        attachTeacherListeners();
+    }
+
+    private void removeRealtimeListeners() {
+
+        if (parentPendingListener != null) {
+            parentPendingListener.remove();
+            parentPendingListener = null;
+        }
+
+        if (parentCompletedListener != null) {
+            parentCompletedListener.remove();
+            parentCompletedListener = null;
+        }
+
+        if (teacherPendingListener != null) {
+            teacherPendingListener.remove();
+            teacherPendingListener = null;
+        }
+
+        if (teacherCompletedListener != null) {
+            teacherCompletedListener.remove();
+            teacherCompletedListener = null;
+        }
+
+        listenersAttached = false;
+
+        parentPendingGeneration++;
+        parentCompletedGeneration++;
+        teacherPendingGeneration++;
+        teacherCompletedGeneration++;
+    }
+
+    private void markInitialReceived(int listType) {
+
+        if (initialReceived[listType]) return;
+
+        initialReceived[listType] = true;
+        initialPartsRemaining--;
+
+        if (initialPartsRemaining <= 0) {
+            initialPartsRemaining = 0;
+            isLoading = false;
+            renderRequests();
+        }
+    }
+
+    private void attachParentListeners() {
+
+        parentPendingListener = db.collection("children")
+                .whereEqualTo("kg_id", currentKgId)
+                .whereEqualTo("class_id", classId)
+                .whereEqualTo("status", 0)
+                .addSnapshotListener((snapshot, error) -> {
+
+                    if (!isActivityStarted || isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    if (error != null) {
+                        markInitialReceived(LIST_PARENT_PENDING);
+                        showError("원생 가입 요청을 실시간으로 불러오지 못했습니다.", error);
+                        return;
+                    }
+
+                    markInitialReceived(LIST_PARENT_PENDING);
+                    handleParentSnapshot(snapshot, true);
+                });
+
+        parentCompletedListener = db.collection("children")
+                .whereEqualTo("kg_id", currentKgId)
+                .whereEqualTo("class_id", classId)
+                .whereEqualTo("status", 1)
+                .addSnapshotListener((snapshot, error) -> {
+
+                    if (!isActivityStarted || isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    if (error != null) {
+                        markInitialReceived(LIST_PARENT_COMPLETED);
+                        showError("원생 처리 완료 목록을 실시간으로 불러오지 못했습니다.", error);
+                        return;
+                    }
+
+                    markInitialReceived(LIST_PARENT_COMPLETED);
+                    handleParentSnapshot(snapshot, false);
+                });
+    }
+
+    private void attachTeacherListeners() {
+
+        teacherPendingListener = db.collection("kindergartens")
+                .document(currentKgId)
+                .collection("teacher_requests")
+                .whereEqualTo("status", 0)
+                .addSnapshotListener((snapshot, error) -> {
+
+                    if (!isActivityStarted || isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    if (error != null) {
+                        markInitialReceived(LIST_TEACHER_PENDING);
+                        showError("선생님 가입 요청을 실시간으로 불러오지 못했습니다.", error);
+                        return;
+                    }
+
+                    markInitialReceived(LIST_TEACHER_PENDING);
+                    handleTeacherSnapshot(snapshot, true);
+                });
+
+        teacherCompletedListener = db.collection("kindergartens")
+                .document(currentKgId)
+                .collection("teacher_requests")
+                .whereEqualTo("status", TEACHER_APPROVED)
+                .addSnapshotListener((snapshot, error) -> {
+
+                    if (!isActivityStarted || isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    if (error != null) {
+                        markInitialReceived(LIST_TEACHER_COMPLETED);
+                        showError("선생님 처리 완료 목록을 실시간으로 불러오지 못했습니다.", error);
+                        return;
+                    }
+
+                    markInitialReceived(LIST_TEACHER_COMPLETED);
+                    handleTeacherSnapshot(snapshot, false);
+                });
+    }
+
+    // 보호자 UID 추출
+    private String getGuardianUid(
+            DocumentSnapshot document,
+            Child child
+    ) {
+
+        Object guardianIdsValue = document.get("guardian_ids");
+
+        if (guardianIdsValue instanceof List<?>) {
+
+            List<?> guardianIds = (List<?>) guardianIdsValue;
+
+            for (Object value : guardianIds) {
+                if (value instanceof String) {
+                    String uid = ((String) value).trim();
+
+                    if (!uid.isEmpty()) {
+                        return uid;
+                    }
+                }
+            }
+        }
+
+        Object guardiansValue = document.get("guardians");
+
+        if (guardiansValue instanceof Map<?, ?>) {
+
+            Map<?, ?> guardians = (Map<?, ?>) guardiansValue;
+
+            for (Object key : guardians.keySet()) {
+
+                if (key instanceof String) {
+                    String uid = ((String) key).trim();
+
+                    if (!uid.isEmpty()) {
+                        return uid;
+                    }
+                }
+            }
+        }
+
+        if (child != null
+                && child.guardian_ids != null
+                && !child.guardian_ids.isEmpty()) {
+
+            for (String uid : child.guardian_ids) {
+                if (uid != null && !uid.trim().isEmpty()) {
+                    return uid.trim();
+                }
+            }
+        }
+
+        if (child != null
+                && child.guardians != null
+                && !child.guardians.isEmpty()) {
+
+            for (String uid : child.guardians.keySet()) {
+                if (uid != null && !uid.trim().isEmpty()) {
+                    return uid.trim();
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private void handleParentSnapshot(
+            QuerySnapshot snapshot,
+            boolean pending
+    ) {
+
+        final int generation = pending
+                ? ++parentPendingGeneration
+                : ++parentCompletedGeneration;
+
+        ArrayList<RequestItem> result = new ArrayList<>();
+
+        if (snapshot == null || snapshot.isEmpty()) {
+            updateParentList(result, pending, generation);
+            return;
+        }
+
+        AtomicInteger remaining = new AtomicInteger(snapshot.size());
+
+        for (DocumentSnapshot document : snapshot.getDocuments()) {
+
+            Child child = document.toObject(Child.class);
+
+            if (child == null) {
+                finishOneItem(
+                        remaining,
+                        () -> updateParentList(result, pending, generation)
+                );
+                continue;
+            }
+
+            String childId = child.child_id;
+
+            if (childId == null || childId.trim().isEmpty()) {
+                childId = document.getId();
+            }
+
+            String childName = child.name;
+
+            if (childName == null || childName.trim().isEmpty()) {
+                childName = "이름 없음";
+            }
+
+            String birthDate = child.birth_date == null
+                    ? ""
+                    : child.birth_date.trim();
+
+            String detail = birthDate.isEmpty()
+                    ? childName
+                    : birthDate + " · " + childName;
+
+            String guardianUid = getGuardianUid(document, child);
+
+            RequestItem item = new RequestItem(
+                    childId,
+                    "이름 확인 중...",
+                    detail,
+                    TYPE_PARENT
+            );
+
+            item.status = pending ? "PENDING" : "APPROVED";
+            item.decidedAt = child.decided_at;
+
+            result.add(item);
+
+            if (guardianUid == null || guardianUid.trim().isEmpty()) {
+
+                item.name = "보호자 UID 없음";
+                item.updateInitial();
+
+                finishOneItem(
+                        remaining,
+                        () -> updateParentList(result, pending, generation)
+                );
+
+                continue;
+            }
+
+            final String finalGuardianUid = guardianUid.trim();
+
+            db.collection("users")
+                    .document(finalGuardianUid)
+                    .get()
+                    .addOnSuccessListener(userDocument -> {
+
+                        if (userDocument.exists()) {
+
+                            String parentName =
+                                    userDocument.getString("name");
+
+                            item.name = parentName == null
+                                    || parentName.trim().isEmpty()
+                                    ? "보호자 이름 없음"
+                                    : parentName.trim();
+
+                        } else {
+                            item.name = "users 문서 없음";
+                        }
+
+                        item.updateInitial();
+
+                        finishOneItem(
+                                remaining,
+                                () -> updateParentList(result, pending, generation)
+                        );
+                    })
+                    .addOnFailureListener(e -> {
+
+                        item.name = "보호자 조회 실패";
+                        item.updateInitial();
+
+                        finishOneItem(
+                                remaining,
+                                () -> updateParentList(result, pending, generation)
+                        );
+                    });
+        }
+    }
+
+    // 수정: 보호자 항목만 갱신하고 교사 항목은 유지
+    private void updateParentList(
+            ArrayList<RequestItem> result,
+            boolean pending,
+            int generation
+    ) {
+
+        if (!isActivityStarted || isFinishing() || isDestroyed()) return;
+
+        int currentGeneration = pending
+                ? parentPendingGeneration
+                : parentCompletedGeneration;
+
+        if (generation != currentGeneration) return;
+
+        ArrayList<RequestItem> target = pending
+                ? pendingRequests
+                : completedRequests;
+
+        // 보호자 요청만 제거
+        target.removeIf(item -> !item.isTeacherRequest());
+
+        // 새 보호자 요청 추가
+        target.addAll(result);
+
+        renderRequests();
+    }
+
+    private void handleTeacherSnapshot(
+            QuerySnapshot snapshot,
+            boolean pending
+    ) {
+
+        final int generation = pending
+                ? ++teacherPendingGeneration
+                : ++teacherCompletedGeneration;
+
+        ArrayList<RequestItem> result = new ArrayList<>();
+
+        if (snapshot == null || snapshot.isEmpty()) {
+            updateTeacherList(result, pending, generation);
+            return;
+        }
+
+        AtomicInteger remaining = new AtomicInteger(snapshot.size());
+
+        for (DocumentSnapshot document : snapshot.getDocuments()) {
+
+            String uid = document.getString("user_id");
+
+            if (uid == null || uid.trim().isEmpty()) {
+                uid = document.getId();
+            }
+
+            final String applicantUid = uid.trim();
+
+            if (applicantUid.isEmpty()) {
+                finishOneItem(
+                        remaining,
+                        () -> updateTeacherList(result, pending, generation)
+                );
+                continue;
+            }
+
+            RequestItem item = new RequestItem(
+                    applicantUid,
+                    "이름 확인 중...",
+                    "",
+                    TYPE_TEACHER
+            );
+
+            item.status = pending ? "PENDING" : "APPROVED";
+
+            String requestedClassName =
+                    document.getString("class_name");
+
+            item.className = requestedClassName == null
+                    ? ""
+                    : requestedClassName.trim();
+
+            result.add(item);
+
+            db.collection("users")
+                    .document(applicantUid)
+                    .get()
+                    .addOnSuccessListener(userDocument -> {
+
+                        if (userDocument.exists()) {
+                            String applicantName =
+                                    userDocument.getString("name");
+
+                            item.name = applicantName == null
+                                    || applicantName.trim().isEmpty()
+                                    ? "이름 확인 불가"
+                                    : applicantName.trim();
+                        } else {
+                            item.name = "이름 확인 불가";
+                        }
+
+                        item.updateInitial();
+
+                        finishOneItem(
+                                remaining,
+                                () -> updateTeacherList(result, pending, generation)
+                        );
+                    })
+                    .addOnFailureListener(e -> {
+
+                        item.name = "이름 확인 불가";
+                        item.updateInitial();
+
+                        finishOneItem(
+                                remaining,
+                                () -> updateTeacherList(result, pending, generation)
+                        );
+                    });
+        }
+    }
+
+    private void updateTeacherList(
+            ArrayList<RequestItem> result,
+            boolean pending,
+            int generation
+    ) {
+
+        if (!isActivityStarted || isFinishing() || isDestroyed()) return;
+
+        int currentGeneration = pending
+                ? teacherPendingGeneration
+                : teacherCompletedGeneration;
+
+        if (generation != currentGeneration) return;
+
+        ArrayList<RequestItem> target = pending
+                ? pendingRequests
+                : completedRequests;
+
+        target.removeIf(RequestItem::isTeacherRequest);
+        target.addAll(result);
 
         renderRequests();
     }
@@ -578,395 +1106,7 @@ public class JoinRequestActivity extends AppCompatActivity {
     }
 
     void loadRequests() {
-
-        if (isLoading) return;
-
-        isLoading = true;
-        loadingPartsRemaining = 2;
-
-        pendingRequests.clear();
-        completedRequests.clear();
-
-        renderRequests();
-
-        loadParentRequests();
-        loadTeacherRequests();
-    }
-
-    void loadParentRequests() {
-
-        if (classId == null || classId.trim().isEmpty()) {
-            finishLoadingPart();
-            return;
-        }
-
-        childRepository.getPendingChildrenByClass(classId)
-                .addOnSuccessListener(snapshot -> {
-
-                    if (isFinishing() || isDestroyed()) return;
-
-                    addChildrenFromSnapshot(
-                            snapshot,
-                            pendingRequests,
-                            () -> childRepository.getApprovedChildrenByClass(classId)
-                                    .addOnSuccessListener(completedSnapshot -> {
-                                        addChildrenFromSnapshot(
-                                                completedSnapshot,
-                                                completedRequests,
-                                                this::finishLoadingPart
-                                        );
-                                    })
-                                    .addOnFailureListener(e -> {
-                                        finishLoadingPart();
-                                        showError(
-                                                "학부모 처리 완료 목록을 불러오지 못했습니다.",
-                                                e
-                                        );
-                                    })
-                    );
-                })
-                .addOnFailureListener(e -> {
-                    finishLoadingPart();
-                    showError("학부모 가입 요청을 불러오지 못했습니다.", e);
-                });
-    }
-
-    void loadTeacherRequests() {
-
-        if (currentKgId == null || currentKgId.trim().isEmpty()) {
-            finishLoadingPart();
-            return;
-        }
-
-        teacherEnrollmentRepository.getTeacherRequests(currentKgId)
-                .addOnSuccessListener(requests -> {
-
-                    if (isFinishing() || isDestroyed()) return;
-
-                    if (requests == null || requests.isEmpty()) {
-                        loadCompletedTeacherRequests();
-                        return;
-                    }
-
-                    AtomicInteger remaining =
-                            new AtomicInteger(requests.size());
-
-                    for (com.example.naga.data.common.model.TeacherRequest request : requests) {
-
-                        if (request == null
-                                || request.user_id == null
-                                || request.user_id.trim().isEmpty()) {
-
-                            finishOneItem(
-                                    remaining,
-                                    this::loadCompletedTeacherRequests
-                            );
-                            continue;
-                        }
-
-                        String uid = request.user_id.trim();
-
-                        RequestItem item = new RequestItem(
-                                uid,
-                                "이름 확인 중...",
-                                "",
-                                TYPE_TEACHER
-                        );
-
-                        pendingRequests.add(item);
-
-                        AtomicInteger reads = new AtomicInteger(2);
-
-                        db.collection("users")
-                                .document(uid)
-                                .get()
-                                .addOnSuccessListener(userDocument -> {
-
-                                    if (userDocument.exists()) {
-                                        String applicantName =
-                                                userDocument.getString("name");
-
-                                        item.name = applicantName == null
-                                                || applicantName.trim().isEmpty()
-                                                ? "이름 확인 불가"
-                                                : applicantName.trim();
-                                    } else {
-                                        item.name = "이름 확인 불가";
-                                    }
-
-                                    item.updateInitial();
-
-                                    finishTeacherRequestRead(
-                                            reads,
-                                            remaining
-                                    );
-                                })
-                                .addOnFailureListener(e -> {
-                                    item.name = "이름 확인 불가";
-                                    item.updateInitial();
-
-                                    finishTeacherRequestRead(
-                                            reads,
-                                            remaining
-                                    );
-                                });
-
-                        // 신청 당시 입력한 반 이름 조회
-                        db.collection("kindergartens")
-                                .document(currentKgId)
-                                .collection("teacher_requests")
-                                .document(uid)
-                                .get()
-                                .addOnSuccessListener(requestDocument -> {
-
-                                    if (requestDocument.exists()) {
-                                        String requestedClassName =
-                                                requestDocument.getString("class_name");
-
-                                        item.className =
-                                                requestedClassName == null
-                                                        ? ""
-                                                        : requestedClassName.trim();
-                                    }
-
-                                    finishTeacherRequestRead(
-                                            reads,
-                                            remaining
-                                    );
-                                })
-                                .addOnFailureListener(e -> {
-                                    item.className = "";
-
-                                    finishTeacherRequestRead(
-                                            reads,
-                                            remaining
-                                    );
-                                });
-                    }
-                })
-                .addOnFailureListener(e -> {
-                    finishLoadingPart();
-                    showError("선생님 가입 요청을 불러오지 못했습니다.", e);
-                });
-    }
-
-    void finishTeacherRequestRead(
-            AtomicInteger itemReadsRemaining,
-            AtomicInteger requestRemaining
-    ) {
-        if (itemReadsRemaining.decrementAndGet() == 0) {
-            finishOneItem(
-                    requestRemaining,
-                    this::loadCompletedTeacherRequests
-            );
-        }
-    }
-
-    void loadCompletedTeacherRequests() {
-
-        db.collection("kindergartens")
-                .document(currentKgId)
-                .collection("teacher_requests")
-                .whereEqualTo("status", TEACHER_APPROVED)
-                .get()
-                .addOnSuccessListener(snapshot -> {
-
-                    if (isFinishing() || isDestroyed()) return;
-
-                    addTeacherRequestsFromSnapshot(
-                            snapshot,
-                            completedRequests,
-                            this::finishLoadingPart
-                    );
-                })
-                .addOnFailureListener(e -> {
-                    finishLoadingPart();
-                    showError(
-                            "선생님 처리 완료 목록을 불러오지 못했습니다.",
-                            e
-                    );
-                });
-    }
-
-    void addTeacherRequestsFromSnapshot(
-            QuerySnapshot snapshot,
-            ArrayList<RequestItem> target,
-            Runnable completion
-    ) {
-
-        if (snapshot == null || snapshot.isEmpty()) {
-            completion.run();
-            return;
-        }
-
-        AtomicInteger remaining =
-                new AtomicInteger(snapshot.size());
-
-        for (DocumentSnapshot document : snapshot.getDocuments()) {
-
-            String uid = document.getString("user_id");
-
-            if (uid == null || uid.trim().isEmpty()) {
-                uid = document.getId();
-            }
-
-            final String applicantUid = uid;
-
-            RequestItem item = new RequestItem(
-                    applicantUid,
-                    "이름 확인 중...",
-                    "",
-                    TYPE_TEACHER
-            );
-
-            // 승인 완료된 신청 문서에서도 신청 당시 반 이름 가져오기
-            String requestedClassName =
-                    document.getString("class_name");
-
-            item.className = requestedClassName == null
-                    ? ""
-                    : requestedClassName.trim();
-
-            target.add(item);
-
-            db.collection("users")
-                    .document(applicantUid)
-                    .get()
-                    .addOnSuccessListener(userDocument -> {
-
-                        if (userDocument.exists()) {
-                            String applicantName =
-                                    userDocument.getString("name");
-
-                            item.name = applicantName == null
-                                    || applicantName.trim().isEmpty()
-                                    ? "이름 확인 불가"
-                                    : applicantName.trim();
-                        } else {
-                            item.name = "이름 확인 불가";
-                        }
-
-                        item.updateInitial();
-                        finishOneItem(remaining, completion);
-                    })
-                    .addOnFailureListener(e -> {
-                        item.name = "이름 확인 불가";
-                        item.updateInitial();
-                        finishOneItem(remaining, completion);
-                    });
-        }
-    }
-
-    void addChildrenFromSnapshot(
-            QuerySnapshot snapshot,
-            ArrayList<RequestItem> target,
-            Runnable completion
-    ) {
-
-        if (snapshot == null || snapshot.isEmpty()) {
-            completion.run();
-            return;
-        }
-
-        AtomicInteger remaining =
-                new AtomicInteger(snapshot.size());
-
-        for (DocumentSnapshot document : snapshot.getDocuments()) {
-
-            Child child = document.toObject(Child.class);
-
-            if (child == null) {
-                finishOneItem(remaining, completion);
-                continue;
-            }
-
-            String childId = child.child_id;
-
-            if (childId == null || childId.trim().isEmpty()) {
-                childId = document.getId();
-            }
-
-            String childName = child.name;
-
-            if (childName == null || childName.trim().isEmpty()) {
-                childName = "이름 없음";
-            }
-
-            String birthDate = child.birth_date == null
-                    ? ""
-                    : child.birth_date.trim();
-
-            String detail = birthDate.isEmpty()
-                    ? childName
-                    : birthDate + " · " + childName;
-
-            String guardianUid = null;
-
-            if (child.guardian_ids != null
-                    && !child.guardian_ids.isEmpty()) {
-                guardianUid = child.guardian_ids.get(0);
-            }
-
-            if ((guardianUid == null || guardianUid.trim().isEmpty())
-                    && child.guardians != null
-                    && !child.guardians.isEmpty()) {
-
-                guardianUid = child.guardians.keySet()
-                        .iterator()
-                        .next();
-            }
-
-            RequestItem item = new RequestItem(
-                    childId,
-                    "이름 확인 중...",
-                    detail,
-                    TYPE_PARENT
-            );
-
-            item.status = target == pendingRequests
-                    ? "PENDING"
-                    : "APPROVED";
-
-            item.decidedAt = child.decided_at;
-
-            target.add(item);
-
-            if (guardianUid == null || guardianUid.trim().isEmpty()) {
-                item.name = "보호자 정보 없음";
-                item.updateInitial();
-
-                finishOneItem(remaining, completion);
-                continue;
-            }
-
-            final String finalGuardianUid = guardianUid.trim();
-
-            db.collection("users")
-                    .document(finalGuardianUid)
-                    .get()
-                    .addOnSuccessListener(userDocument -> {
-
-                        if (userDocument.exists()) {
-                            String parentName =
-                                    userDocument.getString("name");
-
-                            item.name = parentName == null
-                                    || parentName.trim().isEmpty()
-                                    ? "이름 확인 불가"
-                                    : parentName.trim();
-                        } else {
-                            item.name = "보호자 계정 없음";
-                        }
-
-                        item.updateInitial();
-                        finishOneItem(remaining, completion);
-                    })
-                    .addOnFailureListener(e -> {
-                        item.name = "이름 조회 실패";
-                        item.updateInitial();
-                        finishOneItem(remaining, completion);
-                    });
-        }
+        startRealtimeListenersIfReady();
     }
 
     void finishOneItem(
@@ -975,19 +1115,6 @@ public class JoinRequestActivity extends AppCompatActivity {
     ) {
         if (remaining.decrementAndGet() == 0) {
             completion.run();
-        }
-    }
-
-    void finishLoadingPart() {
-
-        if (isFinishing() || isDestroyed()) return;
-
-        loadingPartsRemaining--;
-
-        if (loadingPartsRemaining <= 0) {
-            loadingPartsRemaining = 0;
-            isLoading = false;
-            renderRequests();
         }
     }
 
@@ -1115,7 +1242,6 @@ public class JoinRequestActivity extends AppCompatActivity {
 
         infoRow.addView(avatarContainer, avatarParams);
 
-        // 승인 완료된 원생의 사진 표시
         if (!item.isTeacherRequest()
                 && "APPROVED".equals(item.status)
                 && item.childId != null
@@ -1232,7 +1358,6 @@ public class JoinRequestActivity extends AppCompatActivity {
 
         nameArea.addView(nameRow);
 
-        // 교사: 신청 당시 입력한 담당 반 표시
         if (item.isTeacherRequest()
                 && item.className != null
                 && !item.className.trim().isEmpty()) {
@@ -1263,7 +1388,6 @@ public class JoinRequestActivity extends AppCompatActivity {
             nameArea.addView(className, classParams);
         }
 
-        // 학부모: 아이 이름 및 생년월일 표시
         if (!item.isTeacherRequest()) {
 
             TextView detail = makeText(
@@ -1297,7 +1421,6 @@ public class JoinRequestActivity extends AppCompatActivity {
 
         card.addView(infoRow);
 
-        // 대기 중인 요청: 수락 / 거절
         if (showPending) {
 
             LinearLayout buttonRow = new LinearLayout(this);
@@ -1366,8 +1489,6 @@ public class JoinRequestActivity extends AppCompatActivity {
         } else if (!item.isTeacherRequest()
                 && "APPROVED".equals(item.status)) {
 
-            // 원생에게만 내보내기 버튼 표시
-            // 교사 카드에는 표시하지 않음
             TextView removeButton = makeText(
                     "원에서 내보내기",
                     12,
@@ -1444,8 +1565,6 @@ public class JoinRequestActivity extends AppCompatActivity {
                     Toast.LENGTH_SHORT
             ).show();
 
-            reloadRequests();
-
         }).addOnFailureListener(e -> {
 
             if (isFinishing() || isDestroyed()) return;
@@ -1514,8 +1633,6 @@ public class JoinRequestActivity extends AppCompatActivity {
                     Toast.LENGTH_SHORT
             ).show();
 
-            reloadRequests();
-
         }).addOnFailureListener(e -> {
 
             if (isFinishing() || isDestroyed()) return;
@@ -1532,8 +1649,12 @@ public class JoinRequestActivity extends AppCompatActivity {
     }
 
     void reloadRequests() {
-        isLoading = false;
-        loadRequests();
+
+        if (listenersAttached) {
+            renderRequests();
+        } else {
+            startRealtimeListenersIfReady();
+        }
     }
 
     void showError(String defaultMessage, Exception e) {

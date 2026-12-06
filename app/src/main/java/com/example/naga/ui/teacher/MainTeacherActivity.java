@@ -18,7 +18,6 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.example.naga.R;
 import com.example.naga.data.common.model.Child;
-import com.example.naga.data.common.model.ChildGuardian;
 import com.example.naga.data.common.model.ChildStatus;
 import com.example.naga.data.common.model.DailyPickup;
 import com.example.naga.data.common.model.KindergartenClass;
@@ -27,6 +26,7 @@ import com.example.naga.data.common.model.User;
 import com.example.naga.data.noti.FirestoreNotificationSender;
 import com.example.naga.data.pickup.PickupRepository;
 import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.ListenerRegistration;
 
@@ -44,6 +44,8 @@ import java.util.Map;
 import java.util.TimeZone;
 
 public class MainTeacherActivity extends AppCompatActivity {
+
+    private static final String TAG = "MainTeacherActivity";
 
     TextView tvTotalPickupCount;
     TextView tvCompletedCount;
@@ -65,8 +67,6 @@ public class MainTeacherActivity extends AppCompatActivity {
 
     private ListenerRegistration teacherProfileListener;
     private ListenerRegistration kindergartenListener;
-
-    // 담당 반 실시간 리스너
     private ListenerRegistration teacherClassListener;
 
     private ListenerRegistration pickupListener;
@@ -81,8 +81,6 @@ public class MainTeacherActivity extends AppCompatActivity {
     private String teacherClassName;
 
     private boolean activityActive = false;
-
-    // 담당 반 조회 완료 여부
     private boolean classCheckCompleted = false;
 
     private int pickupLoadVersion = 0;
@@ -224,7 +222,6 @@ public class MainTeacherActivity extends AppCompatActivity {
 
                     updateTeacherName(user.name);
 
-                    // 소속 기관이 없는 경우
                     if (user.kg_id == null
                             || user.kg_id.trim().isEmpty()) {
 
@@ -256,7 +253,6 @@ public class MainTeacherActivity extends AppCompatActivity {
 
                     String newKindergartenId = user.kg_id.trim();
 
-                    // 소속 원이 변경되었거나 담당 반 조회가 아직 안 된 경우
                     if (!newKindergartenId.equals(kindergartenId)
                             || !classCheckCompleted) {
 
@@ -269,6 +265,8 @@ public class MainTeacherActivity extends AppCompatActivity {
                             classId = null;
                             kindergartenName = null;
                             teacherClassName = null;
+
+                            childCache.clear();
                         }
 
                         classCheckCompleted = false;
@@ -446,7 +444,6 @@ public class MainTeacherActivity extends AppCompatActivity {
                         return;
                     }
 
-                    // 담당 반이 없는 경우
                     if (classSnapshots.isEmpty()) {
 
                         boolean hadClass = classId != null;
@@ -487,19 +484,12 @@ public class MainTeacherActivity extends AppCompatActivity {
                             classId == null
                                     || !classId.equals(newClassId);
 
-                    boolean classNameChanged =
-                            teacherClassName == null
-                                    ? newClassName != null
-                                    : !teacherClassName.equals(newClassName);
-
                     classId = newClassId;
                     teacherClassName = newClassName;
                     classCheckCompleted = true;
 
-                    // 담당 반 정보 화면 갱신
                     updateCenterClassInfo();
 
-                    // 최초 반 등록 또는 담당 반 변경 시 관련 데이터 리스너 재연결
                     if (classChanged) {
 
                         removePickupListener();
@@ -526,7 +516,6 @@ public class MainTeacherActivity extends AppCompatActivity {
         final String requestedKgId = kindergartenId;
         final String requestedClassId = classId;
 
-        // 1. 원생 가입 요청: 담당 반의 승인 대기 원생
         if (requestedClassId != null
                 && !requestedClassId.trim().isEmpty()) {
 
@@ -560,7 +549,6 @@ public class MainTeacherActivity extends AppCompatActivity {
             childJoinRequestCount = 0;
         }
 
-        // 2. 교사 가입 요청: 해당 원의 승인 대기 교사
         teacherRequestListener = db.collection("kindergartens")
                 .document(requestedKgId)
                 .collection("teacher_requests")
@@ -590,7 +578,6 @@ public class MainTeacherActivity extends AppCompatActivity {
         updateNewRequestCount();
     }
 
-    // 가입 요청 숫자 초기화
     private void resetJoinRequestCounts() {
 
         childJoinRequestCount = 0;
@@ -599,7 +586,6 @@ public class MainTeacherActivity extends AppCompatActivity {
         updateNewRequestCount();
     }
 
-    // 가입 요청 숫자 화면 갱신
     private void updateNewRequestCount() {
 
         if (tvNewRequestCount == null) {
@@ -630,7 +616,6 @@ public class MainTeacherActivity extends AppCompatActivity {
         }
     }
 
-    // 담당 반 리스너 해제
     private void removeTeacherClassListener() {
 
         if (teacherClassListener != null) {
@@ -700,6 +685,8 @@ public class MainTeacherActivity extends AppCompatActivity {
                             return;
                         }
 
+                        // 개인정보 및 예외 상세 정보는 로그에 출력하지 않음
+                        android.util.Log.e(TAG, "하원 명단 조회 실패");
                         showToast("하원 명단을 불러오지 못했어요.");
                     }
                 }
@@ -790,6 +777,9 @@ public class MainTeacherActivity extends AppCompatActivity {
                                 return;
                             }
 
+                            // 원아 ID 및 예외 상세 정보는 로그에 출력하지 않음
+                            android.util.Log.e(TAG, "원아 정보 조회 실패");
+
                             addPickupItem(
                                     pickup,
                                     null,
@@ -816,69 +806,186 @@ public class MainTeacherActivity extends AppCompatActivity {
         }
 
         String childName = "원아 정보 없음";
-        String guardianInfo = "보호자 정보 없음";
 
-        if (child != null) {
+        if (child != null
+                && child.name != null
+                && !child.name.trim().isEmpty()) {
 
-            if (child.name != null && !child.name.trim().isEmpty()) {
-                childName = child.name;
+            childName = child.name.trim();
+        }
+
+        final String finalChildName = childName;
+
+        resolveGuardianInfo(pickup, guardianInfo -> {
+
+            if (!activityActive || version != pickupLoadVersion) {
+                return;
             }
 
-            guardianInfo = getGuardianInfo(child, pickup.guardian_id);
-        }
+            String[] timeInfo = formatPickupTime(pickup);
 
-        String[] timeInfo = formatPickupTime(pickup);
+            long scheduledTime =
+                    pickup.scheduled_time == null
+                            ? Long.MAX_VALUE
+                            : pickup.scheduled_time.toDate().getTime();
 
-        long scheduledTime =
-                pickup.scheduled_time == null
-                        ? Long.MAX_VALUE
-                        : pickup.scheduled_time.toDate().getTime();
-
-        PickupItem item = new PickupItem(
-                pickup.pickup_id,
-                timeInfo[0],
-                timeInfo[1],
-                childName,
-                guardianInfo,
-                pickup.status,
-                scheduledTime
-        );
-
-        pickupList.add(item);
-
-        completedCount[0]++;
-
-        if (completedCount[0] == total) {
-
-            Collections.sort(pickupList, (a, b) ->
-                    Long.compare(a.scheduledTime, b.scheduledTime)
+            PickupItem item = new PickupItem(
+                    pickup.pickup_id,
+                    timeInfo[0],
+                    timeInfo[1],
+                    finalChildName,
+                    guardianInfo,
+                    pickup.status,
+                    scheduledTime
             );
 
-            setupPickupList();
-            updateSummary();
-        }
+            pickupList.add(item);
+
+            completedCount[0]++;
+
+            if (completedCount[0] == total) {
+
+                Collections.sort(pickupList, (a, b) ->
+                        Long.compare(a.scheduledTime, b.scheduledTime)
+                );
+
+                setupPickupList();
+                updateSummary();
+            }
+        });
     }
 
-    // 보호자 관계 표시
-    private String getGuardianInfo(Child child, String guardianId) {
+    private interface GuardianInfoCallback {
+        void onResult(String guardianInfo);
+    }
 
-        if (child.guardians == null
-                || guardianId == null
-                || guardianId.isEmpty()) {
+    // 대리 하원 보호자의 자녀 정보 조회
+    private void resolveGuardianInfo(
+            DailyPickup pickup,
+            GuardianInfoCallback callback
+    ) {
 
-            return "보호자 정보 없음";
+        if (pickup == null) {
+            callback.onResult("보호자 정보 없음");
+            return;
         }
 
-        ChildGuardian guardian = child.guardians.get(guardianId);
+        String guardianId = pickup.guardian_id;
 
-        if (guardian == null
-                || guardian.relation == null
-                || guardian.relation.trim().isEmpty()) {
-
-            return "보호자 하원";
+        if (guardianId == null || guardianId.trim().isEmpty()) {
+            callback.onResult("보호자 정보 없음");
+            return;
         }
 
-        return guardian.relation + " 하원";
+        if (kindergartenId == null || classId == null) {
+            callback.onResult("보호자 정보 없음");
+            return;
+        }
+
+        final String requestedGuardianId = guardianId.trim();
+        final String requestedKgId = kindergartenId;
+        final String requestedClassId = classId;
+
+        // 현재 담당 반의 아동만 조회
+        db.collection("children")
+                .whereEqualTo("kg_id", requestedKgId)
+                .whereEqualTo("class_id", requestedClassId)
+                .whereArrayContains("guardian_ids", requestedGuardianId)
+                .get()
+                .addOnSuccessListener(querySnapshot -> {
+
+                    if (!activityActive || isFinishing()) {
+                        return;
+                    }
+
+                    if (!requestedKgId.equals(kindergartenId)
+                            || !requestedClassId.equals(classId)) {
+                        return;
+                    }
+
+                    List<String> results = extractGuardianInfo(
+                            querySnapshot.getDocuments(),
+                            requestedGuardianId
+                    );
+
+                    if (results.isEmpty()) {
+                        callback.onResult("보호자 정보 없음");
+                        return;
+                    }
+
+                    String result =
+                            android.text.TextUtils.join(", ", results);
+
+                    callback.onResult(result);
+                })
+                .addOnFailureListener(e -> {
+
+                    if (!activityActive || isFinishing()) {
+                        return;
+                    }
+
+                    callback.onResult("보호자 정보 없음");
+                });
+    }
+
+    // 자녀 이름 + 보호자 관계 + 하원 문구 추출
+    private List<String> extractGuardianInfo(
+            List<DocumentSnapshot> documents,
+            String guardianUid
+    ) {
+
+        List<String> guardianInfos = new ArrayList<>();
+
+        if (documents == null || documents.isEmpty()) {
+            return guardianInfos;
+        }
+
+        for (DocumentSnapshot document : documents) {
+
+            String childName = document.getString("name");
+
+            Object guardiansObject = document.get("guardians");
+
+            if (!(guardiansObject instanceof Map)) {
+                continue;
+            }
+
+            Map<?, ?> guardians = (Map<?, ?>) guardiansObject;
+
+            Object guardianObject = guardians.get(guardianUid);
+
+            if (!(guardianObject instanceof Map)) {
+                continue;
+            }
+
+            Map<?, ?> guardianData = (Map<?, ?>) guardianObject;
+
+            Object relationObject = guardianData.get("relation");
+
+            String relation = relationObject == null
+                    ? ""
+                    : String.valueOf(relationObject).trim();
+
+            if (childName == null || childName.trim().isEmpty()) {
+                continue;
+            }
+
+            if (relation.isEmpty()) {
+                continue;
+            }
+
+            // 예: 장민교 엄마 하원
+            String info = childName.trim()
+                    + " "
+                    + relation
+                    + " 하원";
+
+            if (!guardianInfos.contains(info)) {
+                guardianInfos.add(info);
+            }
+        }
+
+        return guardianInfos;
     }
 
     // 하원 예정 시간 표시
@@ -922,7 +1029,6 @@ public class MainTeacherActivity extends AppCompatActivity {
         layoutPickupList.removeAllViews();
 
         if (pickupList.isEmpty()) {
-
             tvEmptyPickup.setVisibility(View.VISIBLE);
             return;
         }
@@ -938,7 +1044,6 @@ public class MainTeacherActivity extends AppCompatActivity {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(12), dp(11), dp(10), dp(11));
 
-            // 시간 영역
             LinearLayout timeLayout = new LinearLayout(this);
             timeLayout.setOrientation(LinearLayout.VERTICAL);
             timeLayout.setGravity(Gravity.CENTER);
@@ -969,7 +1074,6 @@ public class MainTeacherActivity extends AppCompatActivity {
 
             row.addView(timeLayout);
 
-            // 원아 이름 및 보호자 정보
             LinearLayout infoLayout = new LinearLayout(this);
             infoLayout.setOrientation(LinearLayout.VERTICAL);
             infoLayout.setGravity(Gravity.CENTER_VERTICAL);
@@ -1009,7 +1113,6 @@ public class MainTeacherActivity extends AppCompatActivity {
 
             row.addView(infoLayout);
 
-            // 인계 버튼
             MaterialButton btnHandover = new MaterialButton(this);
 
             boolean completed = item.isCompleted();
@@ -1069,7 +1172,6 @@ public class MainTeacherActivity extends AppCompatActivity {
 
             layoutPickupList.addView(row);
 
-            // 항목 사이 구분선
             if (i < pickupList.size() - 1) {
 
                 View divider = new View(this);
@@ -1216,11 +1318,7 @@ public class MainTeacherActivity extends AppCompatActivity {
 
                 setupPickupList();
 
-                showToast(
-                        e.getMessage() != null
-                                ? e.getMessage()
-                                : "인계 처리에 실패했어요."
-                );
+                showToast("인계 처리에 실패했어요.");
             });
         });
 

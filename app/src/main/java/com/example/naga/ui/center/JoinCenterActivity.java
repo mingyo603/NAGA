@@ -100,7 +100,7 @@ public class JoinCenterActivity extends AppCompatActivity {
         cardNotice = findViewById(R.id.card_notice);
         btnRequestJoin = findViewById(R.id.btn_request_join);
 
-        // Firestore에서 로그인한 부모의 아이 정보 조회
+        // 로그인한 부모의 아이 정보 조회
         loadChildId();
 
         hideCenterInfo();
@@ -156,14 +156,13 @@ public class JoinCenterActivity extends AppCompatActivity {
                     }
 
                     // 부모 계정에는 아이가 한 명만 등록되는 구조
-                    // Firestore 문서 ID가 child_id
+                    // Firestore 문서 ID가 childId
                     childId = snapshot.getDocuments()
                             .get(0)
                             .getId();
 
                     isChildLoaded = true;
 
-                    // 아이 조회가 완료된 후 버튼 상태 갱신
                     setRequestButtonEnabled(
                             !selectedClassId.isEmpty()
                     );
@@ -370,6 +369,10 @@ public class JoinCenterActivity extends AppCompatActivity {
                 .getKindergartenByInviteCode(enteredCode)
                 .addOnSuccessListener(kindergarten -> {
 
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
                     // 조회 중 입력한 코드가 변경된 경우
                     if (!enteredCode.equals(getCurrentInviteCode())) {
                         retryLatestInviteCode(enteredCode);
@@ -392,6 +395,10 @@ public class JoinCenterActivity extends AppCompatActivity {
                     );
                 })
                 .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
 
                     if (!enteredCode.equals(getCurrentInviteCode())) {
                         retryLatestInviteCode(enteredCode);
@@ -430,6 +437,10 @@ public class JoinCenterActivity extends AppCompatActivity {
                 .getClassesByInviteCode(enteredCode)
                 .addOnSuccessListener(classes -> {
 
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
                     if (!enteredCode.equals(getCurrentInviteCode())) {
                         retryLatestInviteCode(enteredCode);
                         return;
@@ -445,6 +456,10 @@ public class JoinCenterActivity extends AppCompatActivity {
                     showCenterInfo(kindergarten, classes);
                 })
                 .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
 
                     if (!enteredCode.equals(getCurrentInviteCode())) {
                         retryLatestInviteCode(enteredCode);
@@ -725,6 +740,7 @@ public class JoinCenterActivity extends AppCompatActivity {
         if (selectedCenterId.isEmpty()
                 || selectedClassId.isEmpty()
                 || enteredInviteCode.isEmpty()) {
+
             return;
         }
 
@@ -750,8 +766,13 @@ public class JoinCenterActivity extends AppCompatActivity {
                 enteredInviteCode
         ).addOnSuccessListener(unused -> {
 
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+
             isSubmitting = false;
 
+            // 가입 신청 성공 → 대기 화면으로 이동
             Intent intent = new Intent(
                     JoinCenterActivity.this,
                     JoinCenterWaitingActivity.class
@@ -767,7 +788,14 @@ public class JoinCenterActivity extends AppCompatActivity {
 
             startActivity(intent);
 
+            // 이전 가입 신청 화면 종료
+            finish();
+
         }).addOnFailureListener(e -> {
+
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
 
             isSubmitting = false;
             setRequestButtonEnabled(true);

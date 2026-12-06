@@ -15,6 +15,7 @@ import com.example.naga.data.common.model.ChildStatus;
 
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.ListenerRegistration;
+import com.google.firebase.firestore.MetadataChanges;
 
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
@@ -109,46 +110,56 @@ public class JoinCenterWaitingActivity extends AppCompatActivity {
 
         childStatusListener = db.collection(FirestorePaths.CHILDREN)
                 .document(childId)
-                .addSnapshotListener((snapshot, error) -> {
+                .addSnapshotListener(
+                        MetadataChanges.INCLUDE,
+                        (snapshot, error) -> {
 
-                    if (isFinishing() || isDestroyed() || hasNavigated) {
-                        return;
-                    }
+                            if (isFinishing() || isDestroyed() || hasNavigated) {
+                                return;
+                            }
 
-                    if (error != null) {
-                        Toast.makeText(
-                                this,
-                                "가입 승인 상태를 확인하지 못했습니다.",
-                                Toast.LENGTH_SHORT
-                        ).show();
-                        return;
-                    }
+                            if (error != null) {
+                                Toast.makeText(
+                                        this,
+                                        "가입 승인 상태를 확인하지 못했습니다.",
+                                        Toast.LENGTH_SHORT
+                                ).show();
+                                return;
+                            }
 
-                    if (snapshot == null || !snapshot.exists()) {
-                        return;
-                    }
+                            if (snapshot == null || !snapshot.exists()) {
+                                return;
+                            }
 
-                    Long statusValue = snapshot.getLong("status");
+                            // 서버와 동기화되지 않은 캐시 데이터는 무시
+                            if (snapshot.getMetadata().isFromCache()) {
+                                return;
+                            }
 
-                    if (statusValue == null) {
-                        return;
-                    }
+                            Long statusValue = snapshot.getLong("status");
 
-                    int status = statusValue.intValue();
+                            if (statusValue == null) {
+                                return;
+                            }
 
-                    if (lastStatus != null && lastStatus == status) {
-                        return;
-                    }
+                            int status = statusValue.intValue();
 
-                    lastStatus = status;
+                            if (lastStatus != null && lastStatus == status) {
+                                return;
+                            }
 
-                    if (status == ChildStatus.APPROVED) {
-                        moveToSuccess();
+                            lastStatus = status;
 
-                    } else if (status == ChildStatus.REJECTED) {
-                        moveToRejected();
-                    }
-                });
+                            if (status == ChildStatus.APPROVED) {
+                                moveToSuccess();
+
+                            } else if (status == ChildStatus.REJECTED) {
+                                moveToRejected();
+                            }
+
+                            // 승인 대기 상태라면 현재 화면 유지
+                        }
+                );
     }
 
     private void removeChildStatusListener() {
@@ -253,7 +264,6 @@ public class JoinCenterWaitingActivity extends AppCompatActivity {
                     }
 
                     // 원생 문서의 원 ID를 우선 사용
-                    // 값이 없으면 이전 화면에서 전달받은 값 유지
                     if (child.kg_id != null
                             && !child.kg_id.trim().isEmpty()) {
 
@@ -261,7 +271,6 @@ public class JoinCenterWaitingActivity extends AppCompatActivity {
                     }
 
                     // 원생 문서의 반 ID를 우선 사용
-                    // 값이 없으면 이전 화면에서 전달받은 값 유지
                     if (child.class_id != null
                             && !child.class_id.trim().isEmpty()) {
 
