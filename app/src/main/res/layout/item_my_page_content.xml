@@ -1,0 +1,555 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <!-- 사용자 프로필 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="82dp"
+        android:padding="12dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:background="@drawable/bg_mypage_card">
+
+        <FrameLayout
+            android:layout_width="44dp"
+            android:layout_height="44dp">
+            <TextView
+            android:id="@+id/my_profile_avatar"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:gravity="center"
+            android:background="@drawable/bg_mypage_avatar"
+            android:text="?"
+            android:textStyle="bold"
+            android:textSize="16sp"
+            android:textColor="#93674F" />
+            <ImageView
+                android:id="@+id/my_profile_photo"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/bg_mypage_avatar"
+                android:scaleType="centerCrop"
+                android:visibility="gone"
+                android:contentDescription="내 프로필 사진" />
+        </FrameLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="10dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/my_profile_name"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="불러오는 중..."
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:textColor="#252525" />
+
+            <TextView
+                android:id="@+id/my_profile_detail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="전화번호 확인 중"
+                android:textSize="10sp"
+                android:textColor="#888888" />
+
+            <TextView
+                android:id="@+id/my_profile_email"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="이메일 확인 중"
+                android:textColor="#888888"
+                android:textSize="10sp"
+                android:breakStrategy="simple" />
+
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/btn_my_profile_edit"
+            android:layout_width="48dp"
+            android:layout_height="30dp"
+            android:layout_marginStart="8dp"
+            android:gravity="center"
+            android:background="@drawable/bg_mypage_outline"
+            android:text="편집"
+            android:textSize="11sp"
+            android:textColor="#252525"
+            android:clickable="true"
+            android:focusable="true" />
+
+    </LinearLayout>
+
+    <!-- 내 하원 기록 : 클릭 동작 없음 -->
+    <LinearLayout
+        android:id="@+id/my_pickup_record"
+        android:layout_width="match_parent"
+        android:layout_height="64dp"
+        android:layout_marginTop="8dp"
+        android:padding="12dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:background="@drawable/bg_mypage_card">
+
+        <TextView
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:gravity="center"
+            android:background="@drawable/bg_mypage_avatar"
+            android:backgroundTint="#DFF5E5"
+            android:text="기록"
+            android:textSize="10sp"
+            android:textColor="#36A868" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="내 하원 기록"
+                android:textColor="#252525"
+                android:textStyle="bold"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/text_my_pickup_record"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="이번 달 도움 횟수 확인 중"
+                android:textColor="#999999"
+                android:textSize="10sp" />
+
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 우리 아이 -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:layout_marginBottom="8dp"
+        android:text="우리 아이"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:textColor="#252525" />
+
+    <!-- 자녀 정보 카드 : 클릭 동작 없음 -->
+    <LinearLayout
+        android:id="@+id/my_child_card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="62dp"
+        android:padding="12dp"
+        android:orientation="vertical"
+        android:background="@drawable/bg_mypage_card">
+
+        <TextView
+            android:id="@+id/my_child_name"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="아이 정보 확인 중"
+            android:textStyle="bold"
+            android:textSize="12sp"
+            android:textColor="#252525" />
+
+        <TextView
+            android:id="@+id/my_child_detail"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text=""
+            android:textSize="10sp"
+            android:textColor="#999999" />
+
+        <TextView
+            android:id="@+id/my_child_birth"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text=""
+            android:textSize="10sp"
+            android:textColor="#999999" />
+
+    </LinearLayout>
+
+    <!-- 알림 -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:layout_marginBottom="8dp"
+        android:text="알림"
+        android:textStyle="bold"
+        android:textSize="13sp"
+        android:textColor="#252525" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="@drawable/bg_mypage_card"
+        android:paddingHorizontal="12dp">
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/switch_my_request_alert"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:text="하원 요청 알림"
+            android:textSize="12sp"
+            android:textColor="#252525"
+            android:checked="true"
+            app:thumbTint="#FFFFFF"
+            app:trackTint="@color/mypage_switch_track" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#F0F0F0" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="인계 진행 알림"
+                    android:textSize="12sp"
+                    android:textColor="#252525" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:text="교사 확인 · 출발 · 도착 · 인계 완료"
+                    android:textSize="10sp"
+                    android:textColor="#999999" />
+
+            </LinearLayout>
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switch_my_handover_alert"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                app:thumbTint="#FFFFFF"
+                app:trackTint="@color/mypage_switch_track" />
+
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#F0F0F0" />
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/switch_my_chat_alert"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:text="채팅 알림"
+            android:textSize="12sp"
+            android:textColor="#252525"
+            android:checked="true"
+            app:thumbTint="#FFFFFF"
+            app:trackTint="@color/mypage_switch_track" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#F0F0F0" />
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/switch_my_accept_requests"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:text="하원 부탁 받기"
+            android:textSize="12sp"
+            android:textColor="#252525"
+            android:checked="false"
+            app:thumbTint="#FFFFFF"
+            app:trackTint="@color/mypage_switch_track" />
+
+    </LinearLayout>
+
+    <!-- 위치 / 주소 -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:layout_marginBottom="8dp"
+        android:text="위치 · 주소"
+        android:textStyle="bold"
+        android:textSize="13sp"
+        android:textColor="#252525" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="12dp"
+        android:background="@drawable/bg_mypage_card">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="58dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="실시간 위치 공유"
+                    android:textSize="12sp"
+                    android:textColor="#252525" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:text="하원 진행 중에만 공유해요"
+                    android:textSize="10sp"
+                    android:textColor="#999999" />
+
+            </LinearLayout>
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switch_my_live_location"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:enabled="false"
+                android:clickable="false"
+                android:focusable="false"
+                android:saveEnabled="false"
+                android:contentDescription="실시간 위치 공유 필수, 변경 불가"
+                app:thumbTint="#FFFFFF"
+                app:trackTint="#DDC58F" />
+
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#F0F0F0" />
+
+        <!-- 집 주소 항목: 클릭 시 로컬 테스트용 수정 팝업 표시 -->
+        <LinearLayout
+            android:id="@+id/row_my_home_address"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:foreground="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="집 주소"
+                android:textSize="12sp"
+                android:textColor="#252525" />
+
+            <TextView
+                android:id="@+id/text_my_home_address"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="12dp"
+                android:layout_marginEnd="7dp"
+                android:gravity="end"
+                android:text="햇살아파트 101동"
+                android:textSize="10sp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="#999999" />
+
+            <ImageView
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:src="@drawable/ic_chevr"
+                android:contentDescription="주소 관리" />
+
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 계정 -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:layout_marginBottom="8dp"
+        android:text="계정"
+        android:textStyle="bold"
+        android:textSize="13sp"
+        android:textColor="#252525" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="12dp"
+        android:background="@drawable/bg_mypage_card">
+
+
+        <!-- 개인정보 처리방침 -->
+        <LinearLayout
+            android:id="@+id/btn_my_privacy_policy"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:clickable="true"
+            android:focusable="true">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="개인정보 처리방침"
+                android:textSize="12sp"
+                android:textColor="#252525" />
+
+            <ImageView
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:src="@drawable/ic_chevr"
+                android:contentDescription="이동" />
+        </LinearLayout>
+
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#F0F0F0" />
+
+
+        <!-- 이용약관 -->
+        <LinearLayout
+            android:id="@+id/btn_my_terms"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:clickable="true"
+            android:focusable="true">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="이용약관"
+                android:textSize="12sp"
+                android:textColor="#252525" />
+
+            <ImageView
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:src="@drawable/ic_chevr"
+                android:contentDescription="이동" />
+        </LinearLayout>
+
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#F0F0F0" />
+
+
+        <!-- 로그아웃 -->
+        <LinearLayout
+            android:id="@+id/btn_my_logout"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:clickable="true"
+            android:focusable="true">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="로그아웃"
+                android:textSize="12sp"
+                android:textColor="#252525" />
+
+            <ImageView
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:src="@drawable/ic_chevr"
+                android:contentDescription="이동" />
+        </LinearLayout>
+
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#F0F0F0" />
+
+
+
+        <!-- 회원 탈퇴 -->
+        <LinearLayout
+            android:id="@+id/btn_my_delete_account"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:clickable="true"
+            android:focusable="true">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="회원 탈퇴"
+                android:textSize="12sp"
+                android:textColor="#F05B68" />
+
+            <ImageView
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:src="@drawable/ic_chevr"
+                android:contentDescription="이동" />
+        </LinearLayout>
+
+
+
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="20dp" />
+
+</LinearLayout>

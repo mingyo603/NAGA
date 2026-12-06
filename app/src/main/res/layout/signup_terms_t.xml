@@ -1,0 +1,506 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FFF9EA">
+
+    <ScrollView
+        android:id="@+id/scrollView"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:fillViewport="true"
+        android:scrollbars="none"
+        android:clipToPadding="false"
+        android:paddingBottom="24dp"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintBottom_toTopOf="@id/btn_agree_signup"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <androidx.constraintlayout.widget.ConstraintLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingHorizontal="24dp"
+            android:paddingBottom="24dp">
+
+            <!-- 뒤로가기 -->
+            <ImageView
+                android:id="@+id/ic_back"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_marginTop="50dp"
+                android:src="@drawable/ic_back"
+                app:layout_constraintTop_toTopOf="parent"
+                app:layout_constraintStart_toStartOf="parent"/>
+
+            <!-- 상단 타이틀 -->
+            <TextView
+                android:id="@+id/tv_top_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="회원가입"
+                android:textSize="16sp"
+                android:textColor="#212121"
+                android:textStyle="bold"
+                app:layout_constraintTop_toTopOf="@id/ic_back"
+                app:layout_constraintBottom_toBottomOf="@id/ic_back"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintEnd_toEndOf="parent"/>
+
+            <!-- 메인 타이틀 -->
+            <TextView
+                android:id="@+id/tv_main_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="약관과 권한에 동의해주세요"
+                android:textSize="24sp"
+                android:textStyle="bold"
+                android:textColor="#212121"
+                android:layout_marginTop="32dp"
+                app:layout_constraintTop_toBottomOf="@id/ic_back"
+                app:layout_constraintStart_toStartOf="parent"/>
+
+            <!-- 전체 동의하기 -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/card_all_agree"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="0dp"
+                app:strokeColor="#F0E3C0"
+                app:strokeWidth="1dp"
+                app:cardBackgroundColor="#FFFFFF"
+                app:layout_constraintTop_toBottomOf="@id/tv_main_title">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="12dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <CheckBox
+                            android:id="@+id/cb_all"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:layout_gravity="center_vertical"
+                            app:buttonCompat="@drawable/checkbox_unchecked"
+                            app:buttonTint="@null"
+                            android:gravity="center"
+                            android:padding="0dp"
+                            android:minWidth="0dp"
+                            android:minHeight="0dp"/>
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="전체 동의하기"
+                            android:textSize="16sp"
+                            android:textStyle="bold"
+                            android:textColor="#212121"
+                            android:gravity="center_vertical"
+                            android:layout_gravity="center_vertical"/>
+                    </LinearLayout>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- 개별 약관 리스트 -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/card_terms_list"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="0dp"
+                app:strokeColor="#F0E3C0"
+                app:strokeWidth="1dp"
+                app:cardBackgroundColor="#FFFFFF"
+                app:layout_constraintTop_toBottomOf="@id/card_all_agree">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingVertical="6dp">
+
+                    <!-- 1. 서비스 이용약관 -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
+
+                        <RelativeLayout
+                            android:id="@+id/layout_term_service_header"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:paddingHorizontal="16dp"
+                            android:paddingVertical="8dp">
+
+                            <CheckBox
+                                android:id="@+id/cb_term_service"
+                                android:layout_width="28dp"
+                                android:layout_height="28dp"
+                                android:layout_centerVertical="true"
+                                app:buttonCompat="@drawable/checkbox_unchecked"
+                                app:buttonTint="@null"
+                                android:padding="0dp"
+                                android:minWidth="0dp"
+                                android:minHeight="0dp"/>
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_centerVertical="true"
+                                android:layout_toEndOf="@id/cb_term_service"
+                                android:layout_marginStart="12dp"
+                                android:text="[필수] 서비스 이용약관"
+                                android:textSize="14sp"
+                                android:textColor="#212121"/>
+
+                            <ImageView
+                                android:id="@+id/iv_arrow_service"
+                                android:layout_width="20dp"
+                                android:layout_height="20dp"
+                                android:layout_alignParentEnd="true"
+                                android:layout_centerVertical="true"
+                                android:src="@drawable/ic_arrow_down"/>
+                        </RelativeLayout>
+
+                        <LinearLayout
+                            android:id="@+id/layout_term_service_content"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="#F8F8F8"
+                            android:padding="16dp"
+                            android:visibility="gone"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="NAGA 서비스 이용약관&#10;&#10;제1조 (목적)&#10;본 약관은 NAGA 서비스의 이용과 관련하여 서비스 운영자와 회원 간의 권리, 의무 및 책임사항을 정하는 것을 목적으로 합니다.&#10;&#10;제2조 (서비스 내용)&#10;NAGA는 유치원 및 반 관리, 자녀 정보 관리, 하원 요청 및 수락, 보호자 간 하원 인계, 하원 진행 상태 확인 등의 기능을 제공합니다.&#10;&#10;제3조 (회원가입 및 계정 관리)&#10;① 회원은 정확한 정보를 입력하여 가입해야 합니다.&#10;② 학부모 회원은 자녀 정보를 등록하고 해당 유치원 또는 반에 가입 신청할 수 있습니다.&#10;③ 교사 회원은 가입 과정에서 신청한 담당 반을 관리할 수 있습니다.&#10;④ 회원은 본인의 계정을 안전하게 관리해야 하며 타인에게 양도하거나 공유해서는 안 됩니다.&#10;&#10;제4조 (회원의 의무)&#10;① 회원은 정확한 정보를 제공해야 합니다.&#10;② 다른 회원의 개인정보를 동의 없이 수집하거나 공개해서는 안 됩니다.&#10;③ 허위 정보 등록 및 타인의 권리를 침해하는 행위를 해서는 안 됩니다.&#10;④ 회원은 하원 요청과 인계 과정에서 상대방을 확인하고 안전하게 서비스를 이용해야 합니다.&#10;&#10;제5조 (서비스 이용 및 제한)&#10;서비스 운영자는 시스템 점검, 장애, 통신 문제 등 불가피한 사유가 발생한 경우 서비스 제공을 일시적으로 제한할 수 있습니다. 회원이 약관 또는 관련 법령을 위반하는 경우 서비스 이용이 제한될 수 있습니다.&#10;&#10;제6조 (회원 탈퇴)&#10;회원은 서비스에서 정한 절차에 따라 탈퇴를 요청할 수 있습니다. 탈퇴 시 관련 법령에 따라 보관이 필요한 정보를 제외한 개인정보는 처리방침에 따라 삭제됩니다.&#10;&#10;제7조 (약관의 변경)&#10;서비스 운영자는 관련 법령을 준수하는 범위에서 약관을 변경할 수 있으며, 변경 사항은 서비스 내 공지 등을 통해 안내합니다.&#10;&#10;제8조 (서비스 이용 시 유의사항)&#10;위치정보와 알림은 기기 설정, GPS 수신 상태 및 네트워크 환경에 따라 지연되거나 정확하지 않을 수 있습니다. 따라서 실제 하원 및 인계 과정에서는 회원 간 직접 확인이 필요합니다."
+                                android:textSize="12sp"
+                                android:lineSpacingExtra="3dp"
+                                android:textColor="#666666"/>
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- 2. 개인정보 수집·이용 동의 -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
+
+                        <RelativeLayout
+                            android:id="@+id/layout_term_privacy_header"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:paddingHorizontal="16dp"
+                            android:paddingVertical="8dp">
+
+                            <CheckBox
+                                android:id="@+id/cb_term_privacy"
+                                android:layout_width="28dp"
+                                android:layout_height="28dp"
+                                android:layout_centerVertical="true"
+                                app:buttonCompat="@drawable/checkbox_unchecked"
+                                app:buttonTint="@null"
+                                android:padding="0dp"
+                                android:minWidth="0dp"
+                                android:minHeight="0dp"/>
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_centerVertical="true"
+                                android:layout_toEndOf="@id/cb_term_privacy"
+                                android:layout_marginStart="12dp"
+                                android:text="[필수] 개인정보 수집·이용 동의"
+                                android:textSize="14sp"
+                                android:textColor="#212121"/>
+
+                            <ImageView
+                                android:id="@+id/iv_arrow_privacy"
+                                android:layout_width="20dp"
+                                android:layout_height="20dp"
+                                android:layout_alignParentEnd="true"
+                                android:layout_centerVertical="true"
+                                android:src="@drawable/ic_arrow_down"/>
+                        </RelativeLayout>
+
+                        <LinearLayout
+                            android:id="@+id/layout_term_privacy_content"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="#F8F8F8"
+                            android:padding="16dp"
+                            android:visibility="gone"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="개인정보 수집 및 이용 동의&#10;&#10;서비스 운영자는 회원가입과 서비스 제공을 위해 필요한 개인정보를 수집·이용합니다.&#10;&#10;1. 수집 항목&#10;① 회원 정보: 이름, 휴대전화번호, 이메일 주소, 회원 유형&#10;② 주소 정보: 주소, 상세 주소 및 입력한 주소의 위치 좌표&#10;③ 자녀 정보: 자녀 이름, 소속 유치원 및 반 정보&#10;④ 서비스 이용 정보: 가입 신청 및 승인 상태, 하원 요청·수락·인계 기록&#10;⑤ 보호자 정보: 보호자 이름, 연락처 및 자녀와의 관계 정보&#10;&#10;2. 수집 및 이용 목적&#10;① 회원 식별 및 본인 확인&#10;② 유치원 및 반 가입 신청과 회원 관리&#10;③ 자녀 및 보호자 정보 관리&#10;④ 하원 요청, 수락, 인계 및 진행 상태 안내&#10;⑤ 서비스 관련 공지 및 문의 대응&#10;⑥ 서비스 운영 및 오류 확인&#10;&#10;3. 보유 및 이용 기간&#10;개인정보는 회원 탈퇴 시까지 보유 및 이용하는 것을 원칙으로 합니다. 다만 관계 법령에 따라 일정 기간 보관해야 하는 정보는 해당 법령에서 정한 기간 동안 보관합니다.&#10;&#10;4. 동의 거부 권리 및 불이익&#10;회원은 개인정보 수집 및 이용에 대한 동의를 거부할 권리가 있습니다. 다만 필수 항목에 동의하지 않을 경우 회원가입 및 관련 서비스 이용이 제한될 수 있습니다."
+                                android:textSize="12sp"
+                                android:lineSpacingExtra="3dp"
+                                android:textColor="#666666"/>
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- 3. 위치기반서비스 이용약관 -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
+
+                        <RelativeLayout
+                            android:id="@+id/layout_term_location_header"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:paddingHorizontal="16dp"
+                            android:paddingVertical="8dp">
+
+                            <CheckBox
+                                android:id="@+id/cb_term_location"
+                                android:layout_width="28dp"
+                                android:layout_height="28dp"
+                                android:layout_centerVertical="true"
+                                app:buttonCompat="@drawable/checkbox_unchecked"
+                                app:buttonTint="@null"
+                                android:padding="0dp"
+                                android:minWidth="0dp"
+                                android:minHeight="0dp"/>
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_centerVertical="true"
+                                android:layout_toEndOf="@id/cb_term_location"
+                                android:layout_marginStart="12dp"
+                                android:text="[필수] 위치기반서비스 이용약관"
+                                android:textSize="14sp"
+                                android:textColor="#212121"/>
+
+                            <ImageView
+                                android:id="@+id/iv_arrow_location"
+                                android:layout_width="20dp"
+                                android:layout_height="20dp"
+                                android:layout_alignParentEnd="true"
+                                android:layout_centerVertical="true"
+                                android:src="@drawable/ic_arrow_down"/>
+                        </RelativeLayout>
+
+                        <LinearLayout
+                            android:id="@+id/layout_term_location_content"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="#F8F8F8"
+                            android:padding="16dp"
+                            android:visibility="gone"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="위치기반서비스 이용약관&#10;&#10;제1조 (목적)&#10;본 약관은 NAGA 서비스에서 제공하는 위치기반 기능의 이용과 관련한 사항을 정하는 것을 목적으로 합니다.&#10;&#10;제2조 (위치정보 이용 목적)&#10;① 보호자의 하원 이동 중 현재 위치를 확인하고 공유하기 위해 이용합니다.&#10;② 하원 과정에서 보호자의 이동 상태와 인계 진행 상황을 확인하기 위해 이용합니다.&#10;③ 하원과 관련된 위치 확인 및 경로 안내 기능을 제공하기 위해 이용합니다.&#10;&#10;제3조 (위치정보의 수집 및 이용)&#10;① 위치정보는 이용자가 기기에서 위치 접근 권한을 허용한 경우에 수집·이용됩니다.&#10;② 위치정보는 하원 관련 기능 등 서비스 제공에 필요한 범위에서 이용합니다.&#10;③ 위치정보의 정확도와 전송 시점은 기기 설정, GPS 수신 상태 및 네트워크 환경에 따라 달라질 수 있습니다.&#10;&#10;제4조 (위치정보의 공유)&#10;위치정보는 하원 업무 수행에 필요한 범위에서 관련 보호자 및 담당 교사 등 서비스 이용 관계자에게 표시될 수 있습니다.&#10;&#10;제5조 (보유 및 이용 기간)&#10;위치정보는 이용 목적에 필요한 기간 동안 이용하며, 목적 달성 후에는 관련 법령 및 내부 정책에 따라 보관 또는 삭제합니다.&#10;&#10;제6조 (이용자의 권리)&#10;① 이용자는 기기 설정에서 위치정보 접근 권한을 변경하거나 철회할 수 있습니다.&#10;② 위치정보 이용에 동의하지 않거나 권한을 철회하는 경우 위치 기반 기능의 일부 이용이 제한될 수 있습니다."
+                                android:textSize="12sp"
+                                android:lineSpacingExtra="3dp"
+                                android:textColor="#666666"/>
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- 4. 만 14세 이상 확인 -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
+
+                        <RelativeLayout
+                            android:id="@+id/layout_term_age_header"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:paddingHorizontal="16dp"
+                            android:paddingVertical="8dp">
+
+                            <CheckBox
+                                android:id="@+id/cb_term_age"
+                                android:layout_width="28dp"
+                                android:layout_height="28dp"
+                                android:layout_centerVertical="true"
+                                app:buttonCompat="@drawable/checkbox_unchecked"
+                                app:buttonTint="@null"
+                                android:padding="0dp"
+                                android:minWidth="0dp"
+                                android:minHeight="0dp"/>
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_centerVertical="true"
+                                android:layout_toEndOf="@id/cb_term_age"
+                                android:layout_marginStart="12dp"
+                                android:text="[필수] 만 14세 이상입니다"
+                                android:textSize="14sp"
+                                android:textColor="#212121"/>
+
+                            <ImageView
+                                android:id="@+id/iv_arrow_age"
+                                android:layout_width="20dp"
+                                android:layout_height="20dp"
+                                android:layout_alignParentEnd="true"
+                                android:layout_centerVertical="true"
+                                android:src="@drawable/ic_arrow_down"/>
+                        </RelativeLayout>
+
+                        <LinearLayout
+                            android:id="@+id/layout_term_age_content"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="#F8F8F8"
+                            android:padding="16dp"
+                            android:visibility="gone"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="연령 확인 안내&#10;&#10;본인은 회원가입 신청일을 기준으로 만 14세 이상임을 확인합니다.&#10;&#10;만 14세 미만 아동의 개인정보를 수집·이용하려면 관련 법령에 따라 법정대리인의 동의 및 확인 절차가 필요합니다."
+                                android:textSize="12sp"
+                                android:lineSpacingExtra="3dp"
+                                android:textColor="#666666"/>
+                        </LinearLayout>
+                    </LinearLayout>
+
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- 앱 접근 권한 타이틀 -->
+            <TextView
+                android:id="@+id/tv_permission_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="앱 접근 권한"
+                android:textSize="16sp"
+                android:textStyle="bold"
+                android:textColor="#212121"
+                android:layout_marginTop="24dp"
+                app:layout_constraintTop_toBottomOf="@id/card_terms_list"
+                app:layout_constraintStart_toStartOf="parent"/>
+
+            <!-- 앱 접근 권한 -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/card_permission_list"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="0dp"
+                app:strokeColor="#F0E3C0"
+                app:strokeWidth="1dp"
+                app:cardBackgroundColor="#FFFFFF"
+                app:layout_constraintTop_toBottomOf="@id/tv_permission_title">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <!-- 알림 권한 -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingVertical="6dp">
+
+                        <ImageView
+                            android:layout_width="40dp"
+                            android:layout_height="40dp"
+                            android:src="@drawable/ic_bell"/>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:layout_marginStart="12dp"
+                            android:orientation="vertical">
+
+                            <LinearLayout
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="알림"
+                                    android:textSize="14sp"
+                                    android:textStyle="bold"
+                                    android:textColor="#212121"/>
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="6dp"
+                                    android:text="필수"
+                                    android:textSize="12sp"
+                                    android:textColor="#757575"/>
+                            </LinearLayout>
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="하원 요청·수락 및 인계 완료 소식을 알려드려요."
+                                android:textSize="11sp"
+                                android:textColor="#757575"/>
+                        </LinearLayout>
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/switch_notification"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            style="@style/CustomSwitch"/>
+                    </LinearLayout>
+
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+        </androidx.constraintlayout.widget.ConstraintLayout>
+    </ScrollView>
+
+    <!-- 하단 가입 버튼 -->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btn_agree_signup"
+        style="@style/NextButton"
+        android:layout_width="0dp"
+        android:layout_height="56dp"
+        android:layout_marginHorizontal="24dp"
+        android:layout_marginBottom="60dp"
+        android:enabled="false"
+        android:text="동의하고 가입하기"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"/>
+
+</androidx.constraintlayout.widget.ConstraintLayout>

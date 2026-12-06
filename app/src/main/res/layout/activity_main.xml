@@ -1,19 +1,214 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.constraintlayout.widget.ConstraintLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/main"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="#FFF6DC"
     tools:context=".MainActivity">
 
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="Hello!"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
+    <!-- 홈 화면 스크롤 영역 -->
+    <ScrollView
+        android:id="@+id/scroll_home"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:fillViewport="true"
+        android:overScrollMode="ifContentScrolls"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintBottom_toTopOf="@id/bottomTab"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <LinearLayout
+            android:id="@+id/home_content"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="20dp">
+
+
+            <!-- 홈 상단 로고 및 알림 영역 -->
+            <LinearLayout
+                android:id="@+id/home_header"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <!-- 오른쪽 상단 알림 아이콘 -->
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp">
+
+                    <ImageView
+                        android:id="@+id/btn_home_bell"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:layout_gravity="end|center_vertical"
+                        android:padding="8dp"
+                        android:src="@drawable/ic_bell"
+                        android:contentDescription="알림창 열기"
+                        android:clickable="true"
+                        android:focusable="true" />
+
+                </FrameLayout>
+
+                <!-- 메인 로고 -->
+                <ImageView
+                    android:id="@+id/img_home_logo"
+                    android:layout_width="160dp"
+                    android:layout_height="60dp"
+                    android:src="@drawable/logo_1"
+                    android:scaleType="fitCenter"
+                    android:contentDescription="나도가요 로고" />
+
+                <!-- 서브 로고 -->
+                <ImageView
+                    android:id="@+id/img_home_sublogo"
+                    android:layout_width="120dp"
+                    android:layout_height="46dp"
+                    android:layout_gravity="end"
+                    android:src="@drawable/logo_2"
+                    android:scaleType="fitCenter"
+                    android:contentDescription="나도가요 슬로건" />
+
+            </LinearLayout>
+
+            <!-- 새 요청 / 하원 진행 상황 카드 영역 -->
+            <LinearLayout
+                android:id="@+id/home_notice_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <!-- 새 하원 요청 카드 -->
+                <include
+                    android:id="@+id/home_new_request"
+                    layout="@layout/item_home_new_request" />
+
+            </LinearLayout>
+
+
+            <!-- Hall_of_teaser : 명예의 전당 이동 카드 -->
+            <LinearLayout
+                android:id="@+id/hall_of_teaser"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:minHeight="66dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:padding="10dp"
+                android:background="@drawable/bg_hof_teaser"
+                android:clickable="true"
+                android:focusable="true"
+                android:contentDescription="명예의 전당으로 이동">
+
+                <!-- 트로피 아이콘 -->
+                <FrameLayout
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="@drawable/bg_hof_trophy_circle">
+
+                    <ImageView
+                        android:layout_width="26dp"
+                        android:layout_height="26dp"
+                        android:layout_gravity="center"
+                        android:src="@drawable/ic_trophy"
+                        android:contentDescription="명예의 전당 트로피" />
+
+                </FrameLayout>
+
+                <!-- 순위 정보 -->
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="10dp"
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="명예의 전당"
+                            android:textSize="14sp"
+                            android:textStyle="bold"
+                            android:textColor="#252525" />
+
+                        <!-- 사용자 순위 -->
+                        <TextView
+                            android:id="@+id/text_home_hof_rank"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:paddingHorizontal="7dp"
+                            android:paddingVertical="3dp"
+                            android:background="@drawable/bg_hof_rank_badge"
+                            android:text="나 5위"
+                            android:textSize="10sp"
+                            android:textColor="#E59A00" />
+
+                    </LinearLayout>
+
+                    <!-- 다음 순위까지 남은 도움 횟수 -->
+                    <TextView
+                        android:id="@+id/text_home_hof_remaining"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="다음 순위까지 하원 도움 5회 남았어요!"
+                        android:textSize="10sp"
+                        android:textColor="#9A855F" />
+
+                </LinearLayout>
+
+                <!-- 명예의 전당 화면 이동 아이콘 -->
+                <ImageView
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:src="@drawable/ic_chevr"
+                    android:contentDescription="이동 화살표" />
+
+            </LinearLayout>
+
+
+            <!-- 홈 캘린더 및 일별 하원 일정 -->
+            <LinearLayout
+                android:id="@+id/home_schedule_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="vertical">
+
+                <!-- 월별 캘린더 + 선택 날짜의 하원 일정 -->
+                <include
+                    layout="@layout/item_home_calendar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content" />
+
+            </LinearLayout>
+
+
+
+        </LinearLayout>
+
+    </ScrollView>
+
+    <!-- 화면 아래 고정되는 공통 TabBar -->
+    <include
+        android:id="@+id/bottomTab"
+        layout="@layout/layout_bottom_tab"
+        android:layout_width="0dp"
+        android:layout_height="100dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

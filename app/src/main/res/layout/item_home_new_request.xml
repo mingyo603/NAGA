@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/card_home_new_request"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="12dp"
+    android:minHeight="76dp"
+    android:paddingHorizontal="12dp"
+    android:paddingVertical="12dp"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:background="@drawable/bg_home_new_request"
+    android:clickable="true"
+    android:focusable="true"
+    android:contentDescription="받은 하원 요청 화면으로 이동">
+
+    <!-- 왼쪽 분홍색 아이콘 영역 -->
+    <FrameLayout
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:background="@drawable/bg_hof_trophy_circle"
+        android:backgroundTint="#FFE9EE">
+
+        <!-- Figma에서 다운로드한 ic_inbox -->
+        <ImageView
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:layout_gravity="center"
+            android:src="@drawable/ic_inbox"
+            android:contentDescription="새 하원 요청" />
+
+    </FrameLayout>
+
+    <!-- 가운데 요청 정보 -->
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:layout_marginStart="12dp"
+        android:orientation="vertical"
+        android:gravity="center_vertical">
+
+        <!-- 제목 -->
+        <TextView
+            android:id="@+id/text_home_new_request_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="새 하원 요청이 왔어요"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:textColor="#252525"
+            android:maxLines="1"
+            android:ellipsize="end" />
+
+        <!-- 요청자 / 시간 정보 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <!-- 분홍색 시계 아이콘 -->
+            <ImageView
+                android:layout_width="13dp"
+                android:layout_height="13dp"
+                android:layout_marginEnd="4dp"
+                android:src="@drawable/ic_clock"
+                android:tint="#F35679"
+                android:contentDescription="요청 시간" />
+
+            <!-- 요청자 이름 -->
+            <TextView
+                android:id="@+id/text_home_new_request_message"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="지우 엄마 · "
+                android:textSize="10sp"
+                android:textColor="#888888"
+                android:maxLines="1" />
+
+            <!-- 하원 시간 / 만료 시간 -->
+            <TextView
+                android:id="@+id/text_home_new_request_datetime"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="오후 4:00 · 오후 8:00 만료"
+                android:textSize="10sp"
+                android:textColor="#888888"
+                android:maxLines="1"
+                android:ellipsize="end" />
+
+        </LinearLayout>
+
+    </LinearLayout>
+
+    <!-- 오른쪽 확인 버튼 -->
+    <TextView
+        android:id="@+id/btn_home_new_request_accept"
+        android:layout_width="62dp"
+        android:layout_height="44dp"
+        android:layout_marginStart="8dp"
+        android:gravity="center"
+        android:text="확인"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:textColor="#FFFFFF"
+        android:background="@drawable/bg_home_request_accept"
+        android:clickable="true"
+        android:focusable="true"
+        android:contentDescription="하원 요청 수락" />
+
+</LinearLayout>
