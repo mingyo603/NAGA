@@ -3,14 +3,19 @@
     xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/notification_card"
     android:layout_width="match_parent"
-    android:layout_height="68dp"
+    android:layout_height="wrap_content"
+    android:minHeight="68dp"
+    android:paddingVertical="10dp"
+    android:clickable="true"
+    android:focusable="true"
+    android:foreground="?attr/selectableItemBackground"
     android:layout_marginBottom="8dp"
     android:orientation="horizontal"
     android:gravity="center_vertical"
     android:paddingHorizontal="14dp"
     android:background="@drawable/bg_notification_card">
 
-    <!-- 수락: 노란색 / 취소: 빨간색 -->
+    <!-- 안 읽음: 노란색 / 취소: 빨간색 / 읽음: 회색 -->
     <View
         android:id="@+id/notification_status_line"
         android:layout_width="3dp"
@@ -28,17 +33,27 @@
             android:id="@+id/text_notification_date"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="2026. 11. 22. 일"
+            android:text=""
+            android:textSize="11sp"
+            android:textColor="#777777" />
+
+        <TextView
+            android:id="@+id/text_notification_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
             android:textSize="14sp"
             android:textStyle="bold"
-            android:textColor="#252525" />
+            android:textColor="#252525"
+            android:maxLines="2"
+            android:ellipsize="end" />
 
         <TextView
             android:id="@+id/text_notification_message"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="하원 요청을 수락했어요."
+            android:text=""
             android:textSize="12sp"
             android:textColor="#999999"
             android:maxLines="2"

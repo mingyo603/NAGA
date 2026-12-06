@@ -2,7 +2,8 @@ const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { getFirestore, FieldValue, Timestamp } = require("firebase-admin/firestore");
 const {
   createNotificationInTx,
-  childJoinRequestNotification
+  childJoinRequestNotification,
+  childJoinResultNotification
 } = require("./enrollmentNotifications");
 
 const PENDING = 0;
@@ -252,6 +253,19 @@ function validateParent(user, kgId) {
   }
 }
 
+// 두 등록 API가 같은 보호자 잠금 문서를 사용한다. 기존 아이도 조회하여
+// 미가입·대기·승인·거절 상태 모두 한 명 제한에 포함한다.
+async function reserveChildSlot(tx, db, uid, childRef) {
+  const slot = db.doc(`child_registration_slots/${uid}`);
+  await tx.get(slot);
+  const existing = await tx.get(db.collection("children")
+    .where("guardian_ids", "array-contains", uid).limit(2));
+  if (!existing.empty) {
+    throw new HttpsError("already-exists", "아이를 한 명만 등록할 수 있습니다. 기존 아이를 이용해주세요.");
+  }
+  tx.set(slot, { child_id: childRef.id });
+}
+
 // [예전 흐름] 보호자의 원생 가입 신청 (아이 생성 + 가입 신청을 한 번에)
 // 새 흐름은 registerChild → requestEnrollment. 기존 앱·테스트 호환을 위해 남겨 둔다.
 exports.requestChildEnrollment = onCall(
@@ -352,6 +366,7 @@ exports.requestChildEnrollment = onCall(
         );
       }
 
+      await reserveChildSlot(tx, db, uid, childRef);
       tx.create(childRef, {
         kg_id: data.kg_id,
         class_id: data.class_id,
@@ -390,7 +405,7 @@ exports.requestChildEnrollment = onCall(
   }
 );
 
-// 보호자의 아이 등록 (회원가입 때 1명, 가입 후 마이페이지에서 추가)
+// 보호자의 아이 등록 (계정당 최대 1명)
 // 원 미가입(3) 상태로 만든다. 원 가입은 requestEnrollment로 아이별로 따로 신청한다.
 // 아이 문서 ID를 `{uid}_{request_id}`로 고정해서, 같은 요청을 재시도해도 아이가 중복으로 생기지 않는다.
 exports.registerChild = onCall(
@@ -423,9 +438,13 @@ exports.registerChild = onCall(
 
       // 같은 요청의 재시도: 이미 만든 아이를 그대로 돌려준다
       if (childSnapshot.exists) {
+        if (!childSnapshot.data().guardian_ids?.includes(uid)) {
+          throw new HttpsError("permission-denied", "해당 아이의 보호자가 아닙니다.");
+        }
         return childSnapshot.get("status");
       }
 
+      await reserveChildSlot(tx, db, uid, childRef);
       tx.create(childRef, {
         kg_id: null,
         class_id: null,
@@ -639,6 +658,48 @@ exports.requestEnrollment = onCall(
   }
 );
 
+// 보호자가 승인 대기 중인 아이의 가입 신청만 취소한다.
+exports.cancelChildEnrollment = onCall(async (request) => {
+  const uid = requireAuth(request);
+  const childId = request.data?.child_id;
+
+  if (!validId(childId)) {
+    throw new HttpsError("invalid-argument", "아이 ID가 올바르지 않습니다.");
+  }
+
+  const db = getFirestore();
+  const childRef = db.doc(`children/${childId}`);
+  const userRef = db.doc(`users/${uid}`);
+
+  await db.runTransaction(async (tx) => {
+    const user = (await tx.get(userRef)).data();
+    const child = (await tx.get(childRef)).data();
+
+    if (!user || user.role !== "PARENT") {
+      throw new HttpsError("permission-denied", "보호자 계정만 신청을 취소할 수 있습니다.");
+    }
+    if (!child) {
+      throw new HttpsError("not-found", "아이 정보를 찾을 수 없습니다.");
+    }
+    if (!Array.isArray(child.guardian_ids) || !child.guardian_ids.includes(uid)) {
+      throw new HttpsError("permission-denied", "해당 아이의 보호자만 신청을 취소할 수 있습니다.");
+    }
+    if (child.status !== PENDING) {
+      throw new HttpsError("failed-precondition", "승인 대기 중인 신청만 취소할 수 있습니다.");
+    }
+
+    tx.update(childRef, {
+      kg_id: null,
+      class_id: null,
+      status: NOT_ENROLLED,
+      decided_at: null,
+      decided_by: null
+    });
+  });
+
+  return { child_id: childId, status: NOT_ENROLLED };
+});
+
 // 담당 교사의 원생 가입 승인 및 거절
 exports.decideChildEnrollment = onCall(
   async (request) => {
@@ -768,6 +829,23 @@ exports.decideChildEnrollment = onCall(
         guardianRefs.push(guardianRef);
       }
 
+      // 결과 알림 받을 보호자: guardian_ids 중 사용자 문서가 실제로 있고 역할이 PARENT인 계정만
+      // (알림에 아이 이름이 들어가므로 수신 자격을 확인한다. 트랜잭션은 읽기를 쓰기보다 먼저 끝내야 한다)
+      const guardianIds = Array.isArray(child.guardian_ids)
+        ? [...new Set(child.guardian_ids.filter(validId))]
+        : [];
+
+      const guardianSnapshots = guardianIds.length > 0
+        ? await tx.getAll(
+          ...guardianIds.map((id) => db.doc(`users/${id}`))
+        )
+        : [];
+
+      const recipients = guardianSnapshots
+        .filter((snapshot) =>
+          snapshot.exists && snapshot.get("role") === "PARENT")
+        .map((snapshot) => snapshot.id);
+
       tx.update(childRef, {
         status: status,
         decided_at: FieldValue.serverTimestamp(),
@@ -779,6 +857,21 @@ exports.decideChildEnrollment = onCall(
           kg_id: child.kg_id
         });
       }
+
+      // 보호자에게 가입 결과 알림 (결정과 같은 트랜잭션)
+      // → 결정이 저장될 때만 정확히 한 번 생기고, 이미 처리된 신청은 위에서 거부되어 다시 가지 않는다.
+      for (const guardianUid of recipients) {
+        createNotificationInTx(
+          tx,
+          db,
+          guardianUid,
+          childJoinResultNotification(
+            child.name,
+            childId,
+            status === APPROVED
+          )
+        );
+      }
     });
 
     return {
@@ -787,3 +880,104 @@ exports.decideChildEnrollment = onCall(
     };
   }
 );
+
+// 담당 교사의 원생 소속 해제. 아이와 보호자 관계 및 과거 하원 기록은 보존한다.
+exports.removeChildEnrollment = onCall(async (request) => {
+  const uid = requireAuth(request);
+  const data = request.data || {};
+  const childId = data.child_id;
+  const seconds = data.expected_decided_seconds;
+  const nanos = data.expected_decided_nanos;
+
+  if (!validId(childId) || !Number.isSafeInteger(seconds) ||
+      seconds < 0 || seconds > 253402300799 ||
+      !Number.isInteger(nanos) || nanos < 0 || nanos >= 1000000000) {
+    throw new HttpsError("invalid-argument", "아이 ID와 승인 시각을 확인해주세요.");
+  }
+
+  const db = getFirestore();
+  const childRef = db.doc(`children/${childId}`);
+  await db.runTransaction(async (tx) => {
+    const teacher = (await tx.get(db.doc(`users/${uid}`))).data();
+    const child = (await tx.get(childRef)).data();
+    if (!teacher || teacher.role !== "TEACHER" || !validId(teacher.kg_id)) {
+      throw new HttpsError("permission-denied", "소속 교사만 처리할 수 있습니다.");
+    }
+    if (!child || child.kg_id !== teacher.kg_id || !validId(child.class_id)) {
+      throw new HttpsError("permission-denied", "해당 원의 원생만 처리할 수 있습니다.");
+    }
+    const classSnapshot = await tx.get(db.doc(
+      `kindergartens/${child.kg_id}/classes/${child.class_id}`
+    ));
+    if (!classSnapshot.exists || classSnapshot.get("teacher_id") !== uid) {
+      throw new HttpsError("permission-denied", "담당 반 교사만 내보낼 수 있습니다.");
+    }
+    if (child.status !== APPROVED || !(child.decided_at instanceof Timestamp) ||
+        child.decided_at.seconds !== seconds || child.decided_at.nanoseconds !== nanos) {
+      throw new HttpsError("failed-precondition", "가입 상태가 변경되었습니다. 목록을 새로고침해주세요.");
+    }
+
+    // 현재 승인 로직과 동일하게 주 보호자 1명인 데이터만 처리한다.
+    if (!Array.isArray(child.guardian_ids) || child.guardian_ids.length !== 1 ||
+        !validId(child.guardian_ids[0]) ||
+        child.guardians?.[child.guardian_ids[0]]?.is_primary !== true) {
+      throw new HttpsError("failed-precondition", "보호자 정보를 확인해주세요.");
+    }
+    const guardianUid = child.guardian_ids[0];
+    const guardianRef = db.doc(`users/${guardianUid}`);
+    const guardian = (await tx.get(guardianRef)).data();
+    if (!guardian || guardian.role !== "PARENT" || guardian.kg_id !== child.kg_id) {
+      throw new HttpsError("failed-precondition", "보호자 소속 정보를 확인해주세요.");
+    }
+
+    // B 파트 정책: 오늘(KST) 이후 미완료 대리 하원만 소속 해제를 제한한다.
+    const today = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const isCurrentPickup = pickup => typeof pickup.pickup_date === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(pickup.pickup_date) && pickup.pickup_date >= today;
+    const isActiveRequest = pickup => [10, 20].includes(pickup.request_status) &&
+      ![40, 90].includes(pickup.status) && isCurrentPickup(pickup);
+    const pickups = await tx.get(db.collection("daily_pickups").where("child_id", "==", childId));
+    if (pickups.docs.some(doc => isActiveRequest(doc.data()))) {
+      throw new HttpsError("failed-precondition", "미완료 하원 일정이 있어 내보낼 수 없습니다.");
+    }
+    const siblings = await tx.get(db.collection("children").where("guardian_ids", "array-contains", guardianUid));
+    const hasOtherApproved = siblings.docs.some(doc => doc.id !== childId &&
+      doc.get("kg_id") === child.kg_id && doc.get("status") === APPROVED);
+
+    if (!hasOtherApproved) {
+      // 마지막 소속 원생이면 보호자의 미완료 대리 하원 및 수락 가능 요청도 확인한다.
+      const assigned = await tx.get(db.collection("daily_pickups").where("guardian_id", "==", guardianUid));
+      if (assigned.docs.some(doc => isActiveRequest(doc.data()))) {
+        throw new HttpsError("failed-precondition", "보호자의 미완료 하원 일정이 있습니다.");
+      }
+      const targets = await tx.get(db.collectionGroup("targets").where("user_id", "==", guardianUid));
+      for (const target of targets.docs) {
+        if (target.get("response") !== 0) continue;
+        const pickupRef = target.ref.parent.parent;
+        if (!pickupRef || pickupRef.parent.id !== "daily_pickups") continue;
+        const pickup = (await tx.get(pickupRef)).data();
+        if (pickup && pickup.request_status === 10 && isActiveRequest(pickup)) {
+          throw new HttpsError("failed-precondition", "보호자에게 응답 대기 중인 하원 요청이 있습니다.");
+        }
+      }
+    }
+
+    // 요청 없는 오늘 이후 기본 문서는 새 소속에서 다시 생성할 수 있도록 정리한다.
+    for (const pickup of pickups.docs) {
+      const record = pickup.data();
+      if (isCurrentPickup(record) && record.request_status == null && record.status === 10) {
+        tx.delete(pickup.ref);
+      }
+    }
+
+    tx.update(childRef, {
+      kg_id: null,
+      class_id: null,
+      status: NOT_ENROLLED,
+      decided_at: null,
+      decided_by: null
+    });
+    if (!hasOtherApproved) tx.update(guardianRef, { kg_id: null });
+  });
+  return { child_id: childId, status: NOT_ENROLLED };
+});

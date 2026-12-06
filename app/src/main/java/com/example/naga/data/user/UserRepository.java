@@ -11,13 +11,13 @@ import com.google.firebase.auth.AuthCredential;
 import com.google.firebase.auth.EmailAuthProvider;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
-import com.google.firebase.firestore.CollectionReference;
 import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.GeoPoint;
 import com.google.firebase.firestore.FieldValue;
 import com.google.firebase.firestore.WriteBatch;
+import com.google.firebase.functions.FirebaseFunctions;
 
 import java.util.HashMap;
 import java.util.UUID;
@@ -25,10 +25,9 @@ import java.util.Map;
 
 public class UserRepository {
 
-    private static final int DELETE_BATCH_SIZE = 100;
-
     private final FirebaseAuth firebaseAuth;
     private final FirebaseFirestore db;
+    private final FirebaseFunctions functions;
 
     public UserRepository() {
         this(FirebaseAuth.getInstance(), FirebaseFirestore.getInstance());
@@ -36,8 +35,14 @@ public class UserRepository {
 
     // Allows integration tests to supply isolated local Firebase instances.
     public UserRepository(FirebaseAuth firebaseAuth, FirebaseFirestore db) {
+        this(firebaseAuth, db, FirebaseFunctions.getInstance("asia-northeast3"));
+    }
+
+    public UserRepository(FirebaseAuth firebaseAuth, FirebaseFirestore db,
+                          FirebaseFunctions functions) {
         this.firebaseAuth = firebaseAuth;
         this.db = db;
+        this.functions = functions;
     }
 
     // 현재 로그인한 사용자 UID 확인
@@ -175,30 +180,11 @@ public class UserRepository {
                 .update("name", name.trim());
     }
 
-    // 회원 프로필 이미지 경로 수정
-    public Task<Void> updateProfileImage(
-            String uid,
-            String profileImage) {
-
-        if (isInvalidUid(uid)) {
-            return invalidUidTask();
-        }
-
-        if (!isCurrentUser(uid)) {
-            return accessDeniedTask();
-        }
-
-        if (profileImage == null) {
-            return Tasks.forException(
-                    new IllegalArgumentException(
-                            "프로필 이미지 정보가 필요합니다."
-                    )
-            );
-        }
-
-        return db.collection(FirestorePaths.USERS)
-                .document(uid)
-                .update("profile_img", profileImage);
+    // 임의 이미지 참조값은 저장하지 않는다. 원생 사진 API를 사용한다.
+    @Deprecated
+    public Task<Void> updateProfileImage(String uid, String profileImage) {
+        return Tasks.forException(new IllegalArgumentException(
+                "원생 사진 프로필 연동 API를 사용해주세요."));
     }
 
     // 주소 목록은 users/{uid}/private/info 의 addresses Map에 저장한다.
@@ -534,11 +520,17 @@ public class UserRepository {
     }
 
     // 내 정보 수정
-    // 이름, 프로필 사진, 인증된 전화번호 일괄 수정
+    // 이름, 인증된 전화번호 일괄 수정 (사진은 원생 사진 API 전용)
+    // 기존 호출 호환: 이미지 참조값은 저장하지 않는다.
+    @Deprecated
     public Task<Void> updateMyInfo(
             String name,
             String profileImage,
             String phoneNumber) {
+        return updateMyInfo(name, phoneNumber);
+    }
+
+    public Task<Void> updateMyInfo(String name, String phoneNumber) {
 
         FirebaseUser currentUser = firebaseAuth.getCurrentUser();
 
@@ -550,14 +542,6 @@ public class UserRepository {
             return Tasks.forException(
                     new IllegalArgumentException(
                             "이름을 입력해주세요."
-                    )
-            );
-        }
-
-        if (profileImage == null) {
-            return Tasks.forException(
-                    new IllegalArgumentException(
-                            "프로필 이미지 정보가 필요합니다."
                     )
             );
         }
@@ -608,7 +592,6 @@ public class UserRepository {
 
         Map<String, Object> userUpdates = new HashMap<>();
         userUpdates.put("name", name.trim());
-        userUpdates.put("profile_img", profileImage.trim());
 
         Map<String, Object> privateUpdates = new HashMap<>();
         privateUpdates.put("phone", normalizedPhone);
@@ -699,7 +682,6 @@ public class UserRepository {
         for (String field : fields.keySet()) {
 
             if (!"name".equals(field)
-                    && !"profile_img".equals(field)
                     && !"accepts_requests".equals(field)) {
 
                 return Tasks.forException(
@@ -716,9 +698,10 @@ public class UserRepository {
     }
 
     // 회원 탈퇴
-    // 현재 비밀번호 재인증 후 하위 문서와 Auth 계정 삭제
-    // 주의: 삭제 중 실패 시 일부 데이터만 삭제될 수 있음
-    // 실제 서비스에 연결하기 전에 별도 검증 필요
+    // 비밀번호 재인증 → 서버 deleteAccount 호출 → 로그아웃
+    // 서버가 Firestore 정리 후 Auth 계정까지 지우므로 같은 전화번호로 재가입할 수 있다.
+    // 도우미로 수락한 대리하원이 진행 중이면 서버가 탈퇴를 거부한다.
+    // 중간에 실패하면 다시 호출하면 된다. (서버가 남은 것부터 지운다)
     public Task<Void> deleteCurrentAccount(
             String currentPassword) {
 
@@ -754,63 +737,15 @@ public class UserRepository {
                         currentPassword
                 );
 
-        String uid = currentUser.getUid();
-
-        DocumentReference userRef =
-                db.collection(FirestorePaths.USERS)
-                        .document(uid);
-
-        CollectionReference privateCollection =
-                userRef.collection(FirestorePaths.PRIVATE);
-
-        CollectionReference notificationCollection =
-                userRef.collection(FirestorePaths.NOTIFICATIONS);
-
         return currentUser.reauthenticate(credential)
-                .onSuccessTask(unused ->
-                        deleteCollectionDocuments(
-                                privateCollection
-                        )
-                )
-                .onSuccessTask(unused ->
-                        deleteCollectionDocuments(
-                                notificationCollection
-                        )
-                )
-                .onSuccessTask(unused ->
-                        userRef.delete()
-                )
-                .onSuccessTask(unused ->
-                        currentUser.delete()
-                );
-    }
-
-    // 하위 컬렉션 문서 나누어 삭제
-    private Task<Void> deleteCollectionDocuments(
-            CollectionReference collection) {
-
-        return collection.limit(DELETE_BATCH_SIZE)
-                .get()
-                .onSuccessTask(querySnapshot -> {
-
-                    if (querySnapshot.isEmpty()) {
-                        return Tasks.forResult(null);
-                    }
-
-                    WriteBatch batch = db.batch();
-
-                    for (DocumentSnapshot snapshot
-                            : querySnapshot.getDocuments()) {
-
-                        batch.delete(snapshot.getReference());
-                    }
-
-                    return batch.commit()
-                            .onSuccessTask(unused ->
-                                    deleteCollectionDocuments(
-                                            collection
-                                    )
-                            );
+                // 서버가 재인증 시각(auth_time)을 확인하므로 새 토큰을 받는다.
+                .onSuccessTask(unused -> currentUser.getIdToken(true))
+                .onSuccessTask(unused -> functions
+                        .getHttpsCallable("deleteAccount")
+                        .call())
+                .onSuccessTask(unused -> {
+                    firebaseAuth.signOut();
+                    return Tasks.<Void>forResult(null);
                 });
     }
 

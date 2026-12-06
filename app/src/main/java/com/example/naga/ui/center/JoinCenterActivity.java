@@ -1,7 +1,6 @@
 package com.example.naga.ui.center;
 
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -29,6 +28,8 @@ import com.example.naga.data.common.model.Kindergarten;
 import com.example.naga.data.common.model.KindergartenClass;
 import com.example.naga.data.kindergarten.KindergartenRepository;
 import com.google.android.material.card.MaterialCardView;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -61,6 +62,9 @@ public class JoinCenterActivity extends AppCompatActivity {
     boolean isUpdatingCode = false;
     boolean isLookingUp = false;
     boolean isSubmitting = false;
+
+    // Firestore에서 아이 정보를 가져왔는지 확인
+    boolean isChildLoaded = false;
 
     List<KindergartenClass> currentClasses = new ArrayList<>();
 
@@ -96,19 +100,8 @@ public class JoinCenterActivity extends AppCompatActivity {
         cardNotice = findViewById(R.id.card_notice);
         btnRequestJoin = findViewById(R.id.btn_request_join);
 
-        // 실제 아이 ID 전달값 또는 저장된 값 사용
-        childId = getIntent().getStringExtra("childId");
-
-        if (childId == null || childId.trim().isEmpty()) {
-            SharedPreferences preferences =
-                    getSharedPreferences("child_info", MODE_PRIVATE);
-
-            childId = preferences.getString("childId", "");
-        }
-
-        if (childId != null) {
-            childId = childId.trim();
-        }
+        // 로그인한 부모의 아이 정보 조회
+        loadChildId();
 
         hideCenterInfo();
         setRequestButtonEnabled(false);
@@ -120,6 +113,81 @@ public class JoinCenterActivity extends AppCompatActivity {
         btnRequestJoin.setOnClickListener(v -> submitEnrollment());
     }
 
+    // 로그인한 부모의 UID로 등록된 아이 ID 조회
+    void loadChildId() {
+
+        FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
+
+        if (user == null) {
+            Toast.makeText(
+                    this,
+                    "로그인이 필요합니다.",
+                    Toast.LENGTH_SHORT
+            ).show();
+            return;
+        }
+
+        isChildLoaded = false;
+        childId = "";
+
+        childRepository.getChildrenByGuardian(user.getUid())
+                .addOnSuccessListener(snapshot -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    if (snapshot == null || snapshot.isEmpty()) {
+
+                        childId = "";
+                        isChildLoaded = false;
+
+                        setRequestButtonEnabled(
+                                !selectedClassId.isEmpty()
+                        );
+
+                        Toast.makeText(
+                                this,
+                                "등록된 아이 정보를 찾을 수 없습니다.",
+                                Toast.LENGTH_LONG
+                        ).show();
+
+                        return;
+                    }
+
+                    // 부모 계정에는 아이가 한 명만 등록되는 구조
+                    // Firestore 문서 ID가 childId
+                    childId = snapshot.getDocuments()
+                            .get(0)
+                            .getId();
+
+                    isChildLoaded = true;
+
+                    setRequestButtonEnabled(
+                            !selectedClassId.isEmpty()
+                    );
+                })
+                .addOnFailureListener(e -> {
+
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    childId = "";
+                    isChildLoaded = false;
+
+                    setRequestButtonEnabled(
+                            !selectedClassId.isEmpty()
+                    );
+
+                    Toast.makeText(
+                            this,
+                            "아이 정보를 불러오지 못했습니다.",
+                            Toast.LENGTH_LONG
+                    ).show();
+                });
+    }
+
     // 코드 입력창 설정
     void setupCodeInputs() {
 
@@ -127,8 +195,6 @@ public class JoinCenterActivity extends AppCompatActivity {
 
             final int position = i;
 
-            // 영문 대문자와 숫자만 입력 허용
-            // 소문자는 자동으로 대문자로 변환
             codeInputs[i].setFilters(new InputFilter[]{
                     (source, start, end, dest, dstart, dend) -> {
 
@@ -231,7 +297,6 @@ public class JoinCenterActivity extends AppCompatActivity {
     // 붙여넣은 코드 분배
     void distributePastedCode(String input, int startPosition) {
 
-        // 영문 대문자와 숫자만 추출
         String code = input
                 .toUpperCase(Locale.ROOT)
                 .replaceAll("[^A-Z0-9]", "");
@@ -266,15 +331,7 @@ public class JoinCenterActivity extends AppCompatActivity {
     // 현재 입력된 초대코드 확인
     void refreshCenterCode() {
 
-        StringBuilder inputCode = new StringBuilder();
-
-        for (EditText editText : codeInputs) {
-            inputCode.append(
-                    editText.getText().toString().trim()
-            );
-        }
-
-        String enteredCode = inputCode.toString();
+        String enteredCode = getCurrentInviteCode();
 
         if (enteredCode.length() != 6) {
             enteredInviteCode = "";
@@ -282,7 +339,6 @@ public class JoinCenterActivity extends AppCompatActivity {
             return;
         }
 
-        // 영문 대문자 + 숫자 6자리 검사
         if (!enteredCode.matches("[A-Z0-9]{6}")) {
             enteredInviteCode = "";
             hideCenterInfo();
@@ -298,8 +354,12 @@ public class JoinCenterActivity extends AppCompatActivity {
         checkCenterCode(enteredCode);
     }
 
-    // 실제 서버에서 초대코드로 원 조회
+    // 초대코드로 유치원 정보 조회
     void checkCenterCode(String enteredCode) {
+
+        if (isLookingUp) {
+            return;
+        }
 
         isLookingUp = true;
 
@@ -309,7 +369,13 @@ public class JoinCenterActivity extends AppCompatActivity {
                 .getKindergartenByInviteCode(enteredCode)
                 .addOnSuccessListener(kindergarten -> {
 
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
+                    // 조회 중 입력한 코드가 변경된 경우
                     if (!enteredCode.equals(getCurrentInviteCode())) {
+                        retryLatestInviteCode(enteredCode);
                         return;
                     }
 
@@ -317,10 +383,12 @@ public class JoinCenterActivity extends AppCompatActivity {
                             || kindergarten.kg_id == null
                             || kindergarten.kg_id.trim().isEmpty()) {
 
+                        isLookingUp = false;
                         showLookupError("일치하는 원이 없습니다.");
                         return;
                     }
 
+                    // 원 정보 조회 성공 후 반 목록 조회
                     loadCenterClasses(
                             enteredCode,
                             kindergarten
@@ -328,15 +396,39 @@ public class JoinCenterActivity extends AppCompatActivity {
                 })
                 .addOnFailureListener(e -> {
 
-                    if (!enteredCode.equals(getCurrentInviteCode())) {
+                    if (isFinishing() || isDestroyed()) {
                         return;
                     }
+
+                    if (!enteredCode.equals(getCurrentInviteCode())) {
+                        retryLatestInviteCode(enteredCode);
+                        return;
+                    }
+
+                    isLookingUp = false;
 
                     showLookupError("초대코드를 확인할 수 없습니다.");
                 });
     }
 
-    // 실제 서버에서 해당 원의 반 목록 조회
+    // 현재 입력된 최신 코드로 다시 조회
+    void retryLatestInviteCode(String previousCode) {
+
+        isLookingUp = false;
+
+        String latestCode = getCurrentInviteCode();
+
+        if (latestCode.length() == 6
+                && latestCode.matches("[A-Z0-9]{6}")
+                && !latestCode.equals(previousCode)) {
+
+            enteredInviteCode = latestCode;
+
+            checkCenterCode(latestCode);
+        }
+    }
+
+    // 해당 유치원의 반 목록 조회
     void loadCenterClasses(
             String enteredCode,
             Kindergarten kindergarten) {
@@ -345,7 +437,12 @@ public class JoinCenterActivity extends AppCompatActivity {
                 .getClassesByInviteCode(enteredCode)
                 .addOnSuccessListener(classes -> {
 
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+
                     if (!enteredCode.equals(getCurrentInviteCode())) {
+                        retryLatestInviteCode(enteredCode);
                         return;
                     }
 
@@ -360,9 +457,16 @@ public class JoinCenterActivity extends AppCompatActivity {
                 })
                 .addOnFailureListener(e -> {
 
-                    if (!enteredCode.equals(getCurrentInviteCode())) {
+                    if (isFinishing() || isDestroyed()) {
                         return;
                     }
+
+                    if (!enteredCode.equals(getCurrentInviteCode())) {
+                        retryLatestInviteCode(enteredCode);
+                        return;
+                    }
+
+                    isLookingUp = false;
 
                     showLookupError("반 정보를 불러오지 못했습니다.");
                 });
@@ -398,7 +502,7 @@ public class JoinCenterActivity extends AppCompatActivity {
         ).show();
     }
 
-    // 원 정보 표시
+    // 원 정보 및 반 목록 표시
     void showCenterInfo(
             Kindergarten kindergarten,
             List<KindergartenClass> classes) {
@@ -619,10 +723,14 @@ public class JoinCenterActivity extends AppCompatActivity {
             return;
         }
 
-        if (childId == null || childId.trim().isEmpty()) {
+        // Firestore 아이 조회가 완료되었는지 확인
+        if (!isChildLoaded
+                || childId == null
+                || childId.trim().isEmpty()) {
+
             Toast.makeText(
                     this,
-                    "등록된 아이 정보를 찾을 수 없습니다.",
+                    "등록된 아이 정보를 불러오는 중이거나 찾을 수 없습니다.",
                     Toast.LENGTH_LONG
             ).show();
 
@@ -632,11 +740,24 @@ public class JoinCenterActivity extends AppCompatActivity {
         if (selectedCenterId.isEmpty()
                 || selectedClassId.isEmpty()
                 || enteredInviteCode.isEmpty()) {
+
+            return;
+        }
+
+        // 현재 입력 코드와 조회된 코드가 같은지 확인
+        if (!enteredInviteCode.equals(getCurrentInviteCode())) {
+
+            Toast.makeText(
+                    this,
+                    "초대코드를 다시 확인해주세요.",
+                    Toast.LENGTH_SHORT
+            ).show();
+
             return;
         }
 
         isSubmitting = true;
-        setRequestButtonEnabled(false);
+        setRequestButtonEnabled(true);
 
         childRepository.requestEnrollment(
                 childId,
@@ -645,8 +766,13 @@ public class JoinCenterActivity extends AppCompatActivity {
                 enteredInviteCode
         ).addOnSuccessListener(unused -> {
 
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+
             isSubmitting = false;
 
+            // 가입 신청 성공 → 대기 화면으로 이동
             Intent intent = new Intent(
                     JoinCenterActivity.this,
                     JoinCenterWaitingActivity.class
@@ -662,7 +788,14 @@ public class JoinCenterActivity extends AppCompatActivity {
 
             startActivity(intent);
 
+            // 이전 가입 신청 화면 종료
+            finish();
+
         }).addOnFailureListener(e -> {
+
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
 
             isSubmitting = false;
             setRequestButtonEnabled(true);
@@ -684,11 +817,18 @@ public class JoinCenterActivity extends AppCompatActivity {
     // 가입 요청 버튼 활성화 / 비활성화
     void setRequestButtonEnabled(boolean enabled) {
 
-        btnRequestJoin.setEnabled(enabled && !isSubmitting);
+        // 아이 조회 완료 + 반 선택 + 신청 중이 아닐 때만 활성화
+        boolean canSubmit = enabled
+                && isChildLoaded
+                && childId != null
+                && !childId.trim().isEmpty()
+                && !isSubmitting;
+
+        btnRequestJoin.setEnabled(canSubmit);
 
         ViewCompat.setBackgroundTintList(
                 btnRequestJoin,
-                ColorStateList.valueOf(enabled ? orange : gray)
+                ColorStateList.valueOf(canSubmit ? orange : gray)
         );
     }
 

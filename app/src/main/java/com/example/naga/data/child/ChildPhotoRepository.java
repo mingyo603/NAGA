@@ -1,17 +1,16 @@
 package com.example.naga.data.child;
 
 import com.example.naga.data.common.FirestorePaths;
-import com.example.naga.data.common.model.Child;
 import com.example.naga.data.common.model.ChildPhoto;
+
+import android.util.Base64;
+import com.google.firebase.functions.FirebaseFunctions;
 
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
 import com.google.firebase.auth.FirebaseAuth;
-import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.firestore.CollectionReference;
 import com.google.firebase.firestore.DocumentReference;
-import com.google.firebase.firestore.DocumentSnapshot;
-import com.google.firebase.firestore.FieldValue;
 import com.google.firebase.firestore.FirebaseFirestore;
 
 import java.util.List;
@@ -23,6 +22,7 @@ public class ChildPhotoRepository {
     private final FirebaseAuth firebaseAuth;
     private final FirebaseFirestore db;
     private final ChildRepository childRepository;
+    private final FirebaseFunctions functions;
 
     public ChildPhotoRepository() {
         this(FirebaseAuth.getInstance(), FirebaseFirestore.getInstance(),
@@ -32,6 +32,12 @@ public class ChildPhotoRepository {
     // 별도 FirebaseApp에 연결한 테스트 인스턴스를 주입할 수 있다.
     public ChildPhotoRepository(FirebaseAuth firebaseAuth, FirebaseFirestore db,
                                 ChildRepository childRepository) {
+        this(firebaseAuth, db, childRepository, childRepository.photoFunctions());
+    }
+
+    public ChildPhotoRepository(FirebaseAuth firebaseAuth, FirebaseFirestore db,
+                                ChildRepository childRepository, FirebaseFunctions functions) {
+        this.functions = functions;
         this.firebaseAuth = firebaseAuth;
         this.db = db;
         this.childRepository = childRepository;
@@ -62,97 +68,91 @@ public class ChildPhotoRepository {
                                 snapshot.toObjects(ChildPhoto.class))));
     }
 
-    // 아이당 사진은 단 한 장. 등록과 대표 사진 설정을 같은 트랜잭션에서 수행한다.
-    // 모든 앱의 사진 추가는 반드시 이 API를 거쳐야 한다.
+    // 참조값만 저장하던 기존 API는 더 이상 허용하지 않는다.
+    @Deprecated
     public Task<String> addChildPhoto(String childId, String imageRef) {
-        FirebaseUser current = firebaseAuth.getCurrentUser();
-        if (current == null) {
-            return error("로그인이 필요합니다.");
-        }
-        if (isBlank(childId)) {
-            return error("아이 ID가 필요합니다.");
-        }
-        if (isBlank(imageRef)) {
-            return error("사진 참조 정보가 필요합니다.");
-        }
-
-        final String uid = current.getUid();
-        final DocumentReference child = childRef(childId);
-        final DocumentReference photo = photosCollection(childId).document();
-        final String photoId = photo.getId();
-        final String trimmedImageRef = imageRef.trim();
-
-        // 이전 데이터 중 대표 사진 ID만 누락된 사진 문서가 있으면 추가 등록을 막는다.
-        // 동시 등록 경쟁은 아래 child 문서 트랜잭션이 방지한다.
-        return photosCollection(childId).limit(1).get().onSuccessTask(existing -> {
-            if (!existing.isEmpty()) {
-                return error("아이 사진은 1장만 등록할 수 있습니다. 기존 사진을 삭제해주세요.");
-            }
-            return db.runTransaction(transaction -> {
-                DocumentSnapshot snapshot = transaction.get(child);
-                Child childData = snapshot.toObject(Child.class);
-                if (childData == null) {
-                    throw new IllegalStateException("아이 정보를 찾을 수 없습니다.");
-                }
-                if (childData.guardian_ids == null
-                        || !childData.guardian_ids.contains(uid)) {
-                    throw new IllegalStateException("해당 아이의 보호자만 사진을 등록할 수 있습니다.");
-                }
-                if (!isBlank(childData.main_photo_id)) {
-                    throw new IllegalStateException("아이 사진은 1장만 등록할 수 있습니다. 기존 사진을 삭제해주세요.");
-                }
-
-                // 같은 아이의 동시 등록은 child 문서 업데이트 충돌로 재시도되므로
-                // 한 요청만 성공하고 나머지는 사진 1장 제한 검사에서 거부된다.
-                Map<String, Object> photoData = new HashMap<>();
-                photoData.put("image_ref", trimmedImageRef);
-                photoData.put("registered_at", FieldValue.serverTimestamp());
-                transaction.set(photo, photoData);
-                transaction.update(child, "main_photo_id", photoId);
-                return photoId;
-            });
-        });
+        return error("saveStoredChildPhoto를 사용해주세요.");
     }
 
-    // 대표 사진 삭제 시 main_photo_id를 함께 비운다.
+    @Deprecated
     public Task<Void> deleteChildPhoto(String childId, String photoId) {
-        FirebaseUser current = firebaseAuth.getCurrentUser();
-        if (current == null) {
-            return error("로그인이 필요합니다.");
+        return error("deleteStoredChildPhoto를 사용해주세요.");
+    }
+
+    // 실제 이미지 등록 및 교체: 원생별 고정 경로에 한 장만 저장한다.
+    public Task<Void> saveStoredChildPhoto(String childId, byte[] imageBytes) {
+        return saveStoredChildPhotoInternal(childId, imageBytes, null);
+    }
+
+    public Task<Void> saveStoredChildPhoto(String childId, byte[] imageBytes, boolean useAsProfile) {
+        return saveStoredChildPhotoInternal(childId, imageBytes, useAsProfile);
+    }
+
+    private Task<Void> saveStoredChildPhotoInternal(String childId, byte[] imageBytes, Boolean useAsProfile) {
+        if (firebaseAuth.getCurrentUser() == null || isBlank(childId)) {
+            return error("로그인 및 아이 ID가 필요합니다.");
         }
-        if (isBlank(childId)) {
-            return error("아이 ID가 필요합니다.");
+        if (imageBytes == null || imageBytes.length == 0 || imageBytes.length > 2 * 1024 * 1024) {
+            return error("사진은 2MB 이하로 선택해주세요.");
         }
-        if (isBlank(photoId)) {
-            return error("사진 ID가 필요합니다.");
+        Map<String, Object> data = new HashMap<>();
+        data.put("childId", childId);
+        data.put("imageBase64", Base64.encodeToString(imageBytes, Base64.NO_WRAP));
+        if (useAsProfile != null) data.put("useAsProfile", useAsProfile);
+        return photoFunctions().getHttpsCallable("saveChildPhoto").call(data)
+                .onSuccessTask(result -> Tasks.<Void>forResult(null));
+    }
+
+    // 공개 다운로드 URL 대신 인증된 서버 함수에서 이미지 바이트를 받는다.
+    public Task<byte[]> readStoredChildPhoto(String childId) {
+        if (firebaseAuth.getCurrentUser() == null || isBlank(childId)) {
+            return error("로그인 및 아이 ID가 필요합니다.");
         }
+        Map<String, Object> data = new HashMap<>();
+        data.put("childId", childId);
+        return photoFunctions().getHttpsCallable("readChildPhoto").call(data)
+                .onSuccessTask(result -> {
+                    Object value = ((Map<?, ?>) result.getData()).get("imageBase64");
+                    return Tasks.forResult(value == null ? null : Base64.decode((String) value, Base64.DEFAULT));
+                });
+    }
 
-        final String uid = current.getUid();
-        final DocumentReference child = childRef(childId);
-        final DocumentReference photo = photosCollection(childId).document(photoId);
+    public Task<Void> deleteStoredChildPhoto(String childId) {
+        if (firebaseAuth.getCurrentUser() == null || isBlank(childId)) {
+            return error("로그인 및 아이 ID가 필요합니다.");
+        }
+        Map<String, Object> data = new HashMap<>();
+        data.put("childId", childId);
+        return photoFunctions().getHttpsCallable("removeStoredChildPhoto").call(data)
+                .onSuccessTask(result -> Tasks.<Void>forResult(null));
+    }
 
-        return db.<Void>runTransaction(transaction -> {
-            DocumentSnapshot childSnapshot = transaction.get(child);
-            DocumentSnapshot photoSnapshot = transaction.get(photo);
-            Child childData = childSnapshot.toObject(Child.class);
+    public Task<Void> setStoredChildPhotoAsProfile(String childId, boolean enabled) {
+        if (firebaseAuth.getCurrentUser() == null || isBlank(childId)) {
+            return error("로그인 및 아이 ID가 필요합니다.");
+        }
+        Map<String, Object> data = new HashMap<>();
+        data.put("childId", childId);
+        data.put("enabled", enabled);
+        return photoFunctions().getHttpsCallable("setChildPhotoProfile").call(data)
+                .onSuccessTask(result -> Tasks.<Void>forResult(null));
+    }
 
-            if (childData == null) {
-                throw new IllegalStateException("아이 정보를 찾을 수 없습니다.");
-            }
-            if (childData.guardian_ids == null
-                    || !childData.guardian_ids.contains(uid)) {
-                throw new IllegalStateException("해당 아이의 보호자만 사진을 삭제할 수 있습니다.");
-            }
-            if (!photoSnapshot.exists()) {
-                throw new IllegalStateException("삭제할 사진을 찾을 수 없습니다.");
-            }
+    public Task<byte[]> readParentProfilePhoto(String parentUid) {
+        if (firebaseAuth.getCurrentUser() == null || isBlank(parentUid)) {
+            return error("로그인 및 회원 ID가 필요합니다.");
+        }
+        Map<String, Object> data = new HashMap<>();
+        data.put("parentUid", parentUid);
+        return photoFunctions().getHttpsCallable("readParentProfilePhoto").call(data)
+                .onSuccessTask(result -> {
+                    Object value = ((Map<?, ?>) result.getData()).get("imageBase64");
+                    return Tasks.forResult(value == null ? null : Base64.decode((String) value, Base64.DEFAULT));
+                });
+    }
 
-            if (photoId.equals(childData.main_photo_id)) {
-                transaction.update(child, "main_photo_id", null);
-            }
-            transaction.delete(photo);
-            return null;
-        });
+    private FirebaseFunctions photoFunctions() {
+        return functions;
     }
 
     private boolean isBlank(String value) {

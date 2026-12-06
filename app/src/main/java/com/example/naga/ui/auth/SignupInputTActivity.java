@@ -139,14 +139,14 @@ public class SignupInputTActivity extends AppCompatActivity {
         tvPasswordConfirmError = findViewById(R.id.tv_password_confirm_error);
         tvTimer = findViewById(R.id.tv_timer);
 
+        // 이름은 최대 5글자
         etName.setFilters(new InputFilter[]{
                 new InputFilter.LengthFilter(5)
         });
 
-        etPhone.setFilters(new InputFilter[]{
-                new InputFilter.LengthFilter(11)
-        });
+        // 전화번호는 국가번호와 구분 기호를 입력할 수 있도록 길이 제한 없음
 
+        // 인증번호는 6자리
         etCode.setFilters(new InputFilter[]{
                 new InputFilter.LengthFilter(6)
         });
@@ -219,6 +219,7 @@ public class SignupInputTActivity extends AppCompatActivity {
         });
     }
 
+    // 부모 회원가입 화면과 동일한 전화번호 입력 처리
     void setupPhoneInput() {
 
         etPhone.addTextChangedListener(new TextWatcher() {
@@ -237,51 +238,12 @@ public class SignupInputTActivity extends AppCompatActivity {
 
                 resetVerification();
 
-                if (phone.isEmpty()) {
+                hideMessage(tvPhoneError);
 
-                    hideMessage(tvPhoneError);
-                    setButtonEnabled(btnResend, false);
-
-                } else if (!phone.startsWith("010")) {
-
-                    showMessage(
-                            tvPhoneError,
-                            "010으로 시작하는 전화번호를 입력해주세요.",
-                            RED
-                    );
-
-                    setButtonEnabled(btnResend, false);
-
-                } else if (phone.length() < 11) {
-
-                    showMessage(
-                            tvPhoneError,
-                            "전화번호 11자리를 입력해주세요.",
-                            RED
-                    );
-
-                    setButtonEnabled(btnResend, false);
-
-                } else if (isValidPhone(phone)) {
-
-                    showMessage(
-                            tvPhoneError,
-                            "전화번호 형식이 올바릅니다.",
-                            GREEN
-                    );
-
-                    setButtonEnabled(btnResend, true);
-
-                } else {
-
-                    showMessage(
-                            tvPhoneError,
-                            "올바른 전화번호를 입력해주세요.",
-                            RED
-                    );
-
-                    setButtonEnabled(btnResend, false);
-                }
+                setButtonEnabled(
+                        btnResend,
+                        !phone.isEmpty() && isValidPhone(phone)
+                );
 
                 updateNextButton();
             }
@@ -291,8 +253,17 @@ public class SignupInputTActivity extends AppCompatActivity {
         });
     }
 
+    // AuthRepository의 전화번호 정규화 기준으로 유효성 검사
     boolean isValidPhone(String phone) {
-        return phone != null && phone.matches("^010[0-9]{8}$");
+
+        try {
+            return phone != null
+                    && !phone.trim().isEmpty()
+                    && AuthRepository.normalizePhoneForStorage(phone) != null;
+
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     void setupCodeInput() {
@@ -351,13 +322,14 @@ public class SignupInputTActivity extends AppCompatActivity {
 
     void sendCode() {
 
+        // 부모 회원가입 화면과 동일하게 앞뒤 공백만 제거
         String phone = etPhone.getText().toString().trim();
 
         if (!isValidPhone(phone)) {
 
             showMessage(
                     tvPhoneError,
-                    "010으로 시작하는 전화번호 11자리를 입력해주세요.",
+                    "올바른 전화번호를 입력해주세요. 국가번호를 포함해 입력할 수 있습니다.",
                     RED
             );
 
@@ -964,10 +936,26 @@ public class SignupInputTActivity extends AppCompatActivity {
                 SignupTermsTActivity.class
         );
 
-        intent.putExtra("name", etName.getText().toString().trim());
-        intent.putExtra("phone", etPhone.getText().toString().trim());
-        intent.putExtra("email", etEmail.getText().toString().trim());
-        intent.putExtra("password", etPassword.getText().toString());
+        intent.putExtra(
+                "name",
+                etName.getText().toString().trim()
+        );
+
+        // 부모 회원가입 화면과 동일하게 앞뒤 공백만 제거하여 전달
+        intent.putExtra(
+                "phone",
+                etPhone.getText().toString().trim()
+        );
+
+        intent.putExtra(
+                "email",
+                etEmail.getText().toString().trim()
+        );
+
+        intent.putExtra(
+                "password",
+                etPassword.getText().toString()
+        );
 
         intent.putExtra("phoneCredential", phoneCredential);
 

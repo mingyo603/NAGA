@@ -24,12 +24,51 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import com.google.firebase.firestore.DocumentSnapshot;
+import com.google.firebase.firestore.QuerySnapshot;
+import java.util.regex.Pattern;
 
 public class KindergartenRepository {
 
     private final FirebaseAuth firebaseAuth;
     private final FirebaseFirestore db;
     private final FirebaseFunctions functions;
+
+    /** 반 이름 최대 길이 (서버 MAX_CLASS_NAME_LENGTH, 보안 규칙과 같음) */
+    public static final int MAX_CLASS_NAME_LENGTH = 30;
+
+    // JS 정규식 \s 와 같은 범위: ASCII 공백 + 유니코드 Z 분류(전각 공백 등) + U+FEFF
+    private static final Pattern CLASS_NAME_SPACES =
+            Pattern.compile("[\\s\\p{Z}\\uFEFF]+");
+
+    /** 반 이름 정규화: 연속 공백 → 한 칸, 앞뒤 공백 제거. 비면 null (서버 normalizeClassName과 같은 규칙) */
+    static String normalizeClassName(String value) {
+        if (value == null) {
+            return null;
+        }
+        String name = CLASS_NAME_SPACES.matcher(value).replaceAll(" ").trim();
+        return name.isEmpty() ? null : name;
+    }
+
+    /** 중복 비교용 키: 정규화 + 소문자 */
+    static String classNameKey(String value) {
+        String name = normalizeClassName(value);
+        return name == null ? null : name.toLowerCase(Locale.ROOT);
+    }
+
+    /** 반 목록에 같은 이름이 있는지 (대소문자·공백 차이 무시, 자동 ID로 만든 예전 반 포함) */
+    static boolean containsClassName(QuerySnapshot classes, String name) {
+        String key = classNameKey(name);
+        if (key == null) {
+            return false;
+        }
+        for (DocumentSnapshot c : classes.getDocuments()) {
+            if (key.equals(classNameKey(c.getString("name")))) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     public KindergartenRepository() {
         this(FirebaseAuth.getInstance(), FirebaseFirestore.getInstance(), FirebaseFunctions.getInstance("asia-northeast3"));
@@ -283,8 +322,27 @@ public class KindergartenRepository {
                 });
     }
 
-    // 반 만들기
+    // 반 만들기 (담임 = 본인)
+    // 기존 화면 호환용. 담임을 지정하는 아래 함수를 본인 UID로 호출한다.
     public Task<String> createClass(String kgId, String className) {
+
+        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
+
+        if (currentUser == null) {
+            return error("로그인이 필요합니다.");
+        }
+
+        return createClass(kgId, className, currentUser.getUid());
+    }
+
+    // 반 만들기 (담임 지정)
+    // 같은 원 교사가 반을 만들고, 담임은 같은 원 교사 중 한 명(본인 또는 다른 교사)으로 지정한다.
+    // 담임 후보 목록은 getTeachers(kgId)로 받는다.
+    // 보안 규칙에서도 같은 조건(isKgTeacherUid)을 검사한다.
+    public Task<String> createClass(
+            String kgId,
+            String className,
+            String teacherUid) {
 
         FirebaseUser currentUser = firebaseAuth.getCurrentUser();
 
@@ -296,16 +354,31 @@ public class KindergartenRepository {
             return error("기관 ID가 필요합니다.");
         }
 
-        if (isBlank(className)) {
+        // 기존: if (isBlank(className)) { ... }  → 교체
+        String trimmedName = normalizeClassName(className);
+
+        if (trimmedName == null) {
             return error("반 이름을 입력해주세요.");
+        }
+
+        if (trimmedName.length() > MAX_CLASS_NAME_LENGTH) {
+            return error("반 이름은 " + MAX_CLASS_NAME_LENGTH + "자 이내로 입력해주세요.");
+        }
+
+        if (!isValidDocumentId(teacherUid)) {
+            return error("담임 교사를 선택해주세요.");
         }
 
         String uid = currentUser.getUid();
         String trimmedKgId = kgId.trim();
-        String trimmedName = className.trim();
+        String trimmedTeacherUid = teacherUid.trim();
+        boolean assignsOtherTeacher = !uid.equals(trimmedTeacherUid);
 
         DocumentReference userRef =
                 db.collection(FirestorePaths.USERS).document(uid);
+
+        DocumentReference teacherRef =
+                db.collection(FirestorePaths.USERS).document(trimmedTeacherUid);
 
         DocumentReference kgRef =
                 kindergartensCollection().document(trimmedKgId);
@@ -316,17 +389,16 @@ public class KindergartenRepository {
                 classesCollection(trimmedKgId).document(classDocumentId);
 
         return classesCollection(trimmedKgId)
-                .whereEqualTo("name", trimmedName)
-                .limit(1)
                 .get()
                 .onSuccessTask(existing -> {
 
-                    if (!existing.isEmpty()) {
+                    if (containsClassName(existing, trimmedName)) {
                         return error("같은 이름의 반이 이미 존재합니다.");
                     }
 
                     return db.runTransaction(transaction -> {
 
+                        // 1. 만드는 사람: 이 원의 교사
                         User user =
                                 transaction.get(userRef).toObject(User.class);
 
@@ -351,6 +423,35 @@ public class KindergartenRepository {
                             );
                         }
 
+                        // 2. 담임: 다른 교사를 지정하면 같은 원 교사인지 확인
+                        // 다른 원 사용자·없는 사용자는 보안 규칙상 읽기 자체가 거부되므로 같은 안내로 처리한다.
+                        if (assignsOtherTeacher) {
+
+                            User teacher;
+
+                            try {
+                                teacher = transaction.get(teacherRef)
+                                        .toObject(User.class);
+                            } catch (FirebaseFirestoreException e) {
+                                if (e.getCode()
+                                        != FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                                    throw e;
+                                }
+                                teacher = null;
+                            }
+
+                            if (teacher == null
+                                    || !UserRole.TEACHER.name().equals(teacher.role)
+                                    || !trimmedKgId.equals(teacher.kg_id)) {
+
+                                throw new FirebaseFirestoreException(
+                                        "같은 원에 소속된 교사만 담임으로 지정할 수 있습니다.",
+                                        FirebaseFirestoreException.Code.PERMISSION_DENIED
+                                );
+                            }
+                        }
+
+                        // 3. 유치원·반 이름 중복 확인
                         if (!transaction.get(kgRef).exists()) {
                             throw new FirebaseFirestoreException(
                                     "유치원 정보를 찾을 수 없습니다.",
@@ -369,7 +470,7 @@ public class KindergartenRepository {
                                 new KindergartenClass();
 
                         kindergartenClass.name = trimmedName;
-                        kindergartenClass.teacher_id = uid;
+                        kindergartenClass.teacher_id = trimmedTeacherUid;
 
                         transaction.set(classRef, kindergartenClass);
 
@@ -379,7 +480,7 @@ public class KindergartenRepository {
     }
 
     // 반 이름을 기반으로 결정적인 문서 ID 생성
-    private static String classIdForName(String name) {
+    static String classIdForName(String name) {
 
         try {
 
@@ -483,6 +584,20 @@ public class KindergartenRepository {
 
     private boolean isBlank(String value) {
         return value == null || value.trim().isEmpty();
+    }
+
+    // 문서 ID로 쓸 수 있는 값인지 (빈 값, 경로 구분자 등 제외)
+    private boolean isValidDocumentId(String value) {
+        if (isBlank(value)) {
+            return false;
+        }
+
+        String trimmed = value.trim();
+
+        return !trimmed.contains("/")
+                && !".".equals(trimmed)
+                && !"..".equals(trimmed)
+                && trimmed.length() <= 128;
     }
 
     private <T> Task<T> error(String message) {

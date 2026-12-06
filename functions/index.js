@@ -15,7 +15,7 @@ const logger = require("firebase-functions/logger");
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore, FieldValue, Timestamp } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
-const { randomInt } = require("node:crypto");
+const { randomInt, createHash } = require("node:crypto");
 
 // 신규 초대코드는 영문 대문자와 숫자를 모두 포함한 6자리로 생성한다.
 function generateMixedInviteCode() {
@@ -258,6 +258,7 @@ const TEACHER_PENDING = 0;
 const TEACHER_APPROVED = 1;
 const TEACHER_REJECTED = 2;
 const MAX_CODE_ATTEMPTS = 20;
+const MAX_CLASS_NAME_LENGTH = 30;
 
 // 로그인 여부 확인
 function requireAuthenticated(request) {
@@ -296,6 +297,54 @@ function validateInviteCode(value) {
   }
 
   return code;
+}
+
+// 교사 가입 신청 시 맡을 반 이름 확인 (선택)
+// 없거나 빈 문자열이면 null → 승인해도 반을 만들지 않는다.
+function validateClassName(value) {
+  if (value === undefined || value === null) {
+    return null;
+  }
+
+  if (typeof value !== "string") {
+    throw new HttpsError(
+      "invalid-argument",
+      "반 이름을 확인해주세요."
+    );
+  }
+
+    const name = normalizeClassName(value);
+
+  if (name.length === 0) {
+    return null;
+  }
+
+  if (name.length > MAX_CLASS_NAME_LENGTH) {
+    throw new HttpsError(
+      "invalid-argument",
+      `반 이름은 ${MAX_CLASS_NAME_LENGTH}자 이내로 입력해주세요.`
+    );
+  }
+
+  return name;
+}
+
+// 반 이름 정규화: 연속 공백 → 한 칸, 앞뒤 공백 제거 (앱 KindergartenRepository.normalizeClassName과 같은 규칙)
+function normalizeClassName(value) {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+// 중복 비교용 키: 정규화 + 소문자
+function classNameKey(value) {
+  return typeof value === "string" ? normalizeClassName(value).toLowerCase() : "";
+}
+
+// 반 문서 ID (앱 KindergartenRepository.classIdForName과 같은 규칙)
+function classIdForName(name) {
+  return "class_name_" +
+    createHash("sha256")
+      .update(name.toLowerCase(), "utf8")
+      .digest("hex");
 }
 
 // 초대코드 일치 및 만료 여부 확인
@@ -423,12 +472,18 @@ exports.verifyKindergartenInviteCode = onCall(
 );
 
 // 교사의 원 가입 신청
+// class_name(선택): 승인되면 이 이름으로 반을 만들고 신청한 교사를 담임으로 지정한다. (앱 decideTeacherRequest)
 exports.requestTeacherEnrollment = onCall(
   async (request) => {
     const uid = requireAuthenticated(request);
 
     const code = validateInviteCode(
       request.data?.invite_code
+    );
+
+    // 입력값 오류는 조회 횟수에 포함하지 않도록 먼저 확인한다.
+    const className = validateClassName(
+      request.data?.class_name
     );
 
     const db = getFirestore();
@@ -447,6 +502,8 @@ exports.requestTeacherEnrollment = onCall(
       .collection("teacher_requests")
       .doc(uid);
 
+    const classesRef = kgRef.collection("classes");
+
     await db.runTransaction(async (tx) => {
       const userSnap = await tx.get(userRef);
       const kgSnap = await tx.get(kgRef);
@@ -458,6 +515,15 @@ exports.requestTeacherEnrollment = onCall(
           .where("kg_id", "==", kgId)
           .where("role", "==", "TEACHER")
       );
+
+      // 같은 이름의 반이 이미 있는지 (대소문자·공백 차이 무시, 자동 ID로 만든 예전 반 포함)
+      let classNameTaken = false;
+
+      if (className !== null) {
+        const key = classNameKey(className);
+        const classesSnap = await tx.get(classesRef);
+        classNameTaken = classesSnap.docs.some((c) => classNameKey(c.get("name")) === key);
+      }
 
       const user = userSnap.data();
       const kg = kgSnap.data();
@@ -508,9 +574,17 @@ exports.requestTeacherEnrollment = onCall(
         }
       }
 
+      if (classNameTaken) {
+        throw new HttpsError(
+          "already-exists",
+          "같은 이름의 반이 이미 있습니다. 다른 반 이름을 입력해주세요."
+        );
+      }
+
       tx.set(requestRef, {
         user_id: uid,
         status: TEACHER_PENDING,
+        class_name: className,
         requested_at: FieldValue.serverTimestamp(),
         decided_at: null,
         decided_by: null,
@@ -530,9 +604,47 @@ exports.requestTeacherEnrollment = onCall(
     return {
       kg_id: kgId,
       status: TEACHER_PENDING,
+      class_name: className,
     };
   }
 );
+
+// 신청 교사 본인이 승인 대기 중인 원 가입 신청을 취소한다.
+exports.cancelTeacherEnrollment = onCall(async (request) => {
+  const uid = requireAuthenticated(request);
+  const kgId = request.data?.kg_id;
+
+  if (isBlank(kgId) || kgId.includes("/") ||
+      kgId === "." || kgId === ".." || kgId.length > 150) {
+    throw new HttpsError("invalid-argument", "기관 ID가 올바르지 않습니다.");
+  }
+
+  const db = getFirestore();
+  const userRef = db.doc(`users/${uid}`);
+  const requestRef = db.doc(`kindergartens/${kgId}/teacher_requests/${uid}`);
+
+  await db.runTransaction(async (tx) => {
+    const user = (await tx.get(userRef)).data();
+    const enrollment = (await tx.get(requestRef)).data();
+
+    if (!user || user.role !== "TEACHER") {
+      throw new HttpsError("permission-denied", "교사 계정만 신청을 취소할 수 있습니다.");
+    }
+    if (!enrollment) {
+      throw new HttpsError("not-found", "가입 신청 정보가 없습니다.");
+    }
+    if (enrollment.user_id !== uid) {
+      throw new HttpsError("permission-denied", "본인의 가입 신청만 취소할 수 있습니다.");
+    }
+    if (!isBlank(user.kg_id) || enrollment.status !== TEACHER_PENDING) {
+      throw new HttpsError("failed-precondition", "승인 대기 중인 미소속 교사의 신청만 취소할 수 있습니다.");
+    }
+
+    tx.delete(requestRef);
+  });
+
+  return { kg_id: kgId, canceled: true };
+});
 
 // 사용 가능한 초대코드 후보 생성
 exports.generateKindergartenInviteCode = onCall(
@@ -572,12 +684,16 @@ exports.generateKindergartenInviteCode = onCall(
   }
 );
 Object.assign(exports, require("./childEnrollment"));
+Object.assign(exports, require("./childPhotoStorage"));
 
 
 Object.assign(exports, require("./kindergartenManagement"));
 
 
 Object.assign(exports, require("./teacherDirectory"));
+
+// 회원 탈퇴: Firestore 정리 후 Auth 계정 삭제 (같은 번호로 재가입 가능)
+Object.assign(exports, require("./accountDeletion"));
 
 // Recovery can leave a phone-only account if the app terminates before cleanup.
 const { getAuth } = require("firebase-admin/auth");
