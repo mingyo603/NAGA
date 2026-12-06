@@ -6,7 +6,6 @@
     android:layout_height="match_parent"
     android:background="#FFF9EA">
 
-    <!-- 스크롤 영역 -->
     <ScrollView
         android:id="@+id/scrollView"
         android:layout_width="match_parent"
@@ -26,7 +25,6 @@
             android:paddingHorizontal="24dp"
             android:paddingBottom="24dp">
 
-            <!-- 뒤로가기 -->
             <ImageView
                 android:id="@+id/ic_back"
                 android:layout_width="24dp"
@@ -36,7 +34,6 @@
                 app:layout_constraintTop_toTopOf="parent"
                 app:layout_constraintStart_toStartOf="parent" />
 
-            <!-- 타이틀 -->
             <TextView
                 android:id="@+id/tv_top_title"
                 android:layout_width="wrap_content"
@@ -50,7 +47,6 @@
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintEnd_toEndOf="parent" />
 
-            <!-- 메인 타이틀 -->
             <TextView
                 android:id="@+id/tv_main_title"
                 android:layout_width="wrap_content"
@@ -63,7 +59,7 @@
                 app:layout_constraintTop_toBottomOf="@id/ic_back"
                 app:layout_constraintStart_toStartOf="parent" />
 
-            <!-- 전체 동의하기 -->
+            <!-- 전체 동의 -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/card_all_agree"
                 android:layout_width="match_parent"
@@ -117,7 +113,7 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- 개별 약관 리스트 -->
+            <!-- 개별 약관 -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/card_terms_list"
                 android:layout_width="match_parent"
@@ -193,13 +189,14 @@
                             <TextView
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:text="제 1조 (목적)\n이 약관은 회사가 제공하는 서비스의 이용조건 및 절차에 관한 사항을 규정합니다.\n\n(이용약관 상세 내용 어쩌구 저쩌구...)"
+                                android:text="NAGA 서비스 이용약관&#10;&#10;제1조 (목적)&#10;본 약관은 NAGA(이하 '서비스')의 이용과 관련하여 서비스 운영자와 회원 간의 권리, 의무 및 책임사항을 정하는 것을 목적으로 합니다.&#10;&#10;제2조 (서비스의 내용)&#10;서비스는 유치원 및 반 관리, 자녀 정보 관리, 하원 요청 및 수락, 보호자 간 하원 인계, 하원 진행 상태 확인 등의 기능을 제공합니다. 제공되는 기능은 서비스 운영 상황에 따라 변경될 수 있습니다.&#10;&#10;제3조 (회원가입 및 계정 관리)&#10;① 회원은 정확한 정보를 입력하여 가입해야 합니다.&#10;② 학부모 회원은 자녀 정보를 등록하고 해당 유치원 또는 반의 가입 절차를 진행할 수 있습니다.&#10;③ 교사 회원은 가입 과정에서 신청한 담당 반을 중심으로 해당 반의 정보를 관리합니다.&#10;④ 회원은 본인의 계정을 안전하게 관리해야 하며, 계정을 타인에게 양도하거나 공유해서는 안 됩니다.&#10;&#10;제4조 (회원의 의무)&#10;① 회원은 다른 회원의 개인정보를 동의 없이 수집하거나 공개해서는 안 됩니다.&#10;② 회원은 허위 정보를 등록하거나 타인의 권리를 침해하는 행위를 해서는 안 됩니다.&#10;③ 회원은 하원 요청 및 인계 과정에서 정확한 정보를 확인하고 안전하게 서비스를 이용해야 합니다.&#10;&#10;제5조 (서비스 이용 및 제한)&#10;서비스 운영자는 시스템 점검, 장애, 통신 문제 등 불가피한 사유로 서비스 제공을 일시적으로 제한할 수 있습니다. 회원이 약관 또는 관련 법령을 위반하는 경우 서비스 이용이 제한될 수 있습니다.&#10;&#10;제6조 (회원 탈퇴 및 이용 종료)&#10;회원은 서비스에서 정한 절차에 따라 탈퇴를 요청할 수 있습니다. 탈퇴 시 관련 법령 및 개인정보 처리방침에 따라 보관이 필요한 정보를 제외한 개인정보는 삭제됩니다.&#10;&#10;제7조 (약관의 변경)&#10;서비스 운영자는 관련 법령을 준수하는 범위에서 약관을 변경할 수 있으며, 변경 사항은 서비스 내 공지 등을 통해 안내합니다.&#10;&#10;제8조 (책임의 한계)&#10;서비스는 회원이 입력한 정보와 기기·네트워크 환경에 따라 제공됩니다. 위치정보 및 알림은 기기 설정, 통신 상태 등에 따라 지연되거나 정확하지 않을 수 있으므로 실제 하원 및 인계 시에는 회원 간 직접 확인이 필요합니다."
                                 android:textSize="12sp"
+                                android:lineSpacingExtra="3dp"
                                 android:textColor="#666666" />
                         </LinearLayout>
                     </LinearLayout>
 
-                    <!-- 2. 개인정보 수집·이용 동의 -->
+                    <!-- 2. 개인정보 수집 및 이용 -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -256,8 +253,9 @@
                             <TextView
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:text="개인정보 수집 및 이용에 관한 안내입니다.\n\n1. 수집 항목\n이름, 연락처 등 서비스 이용에 필요한 개인정보\n\n2. 수집 목적\n회원 식별 및 서비스 제공\n\n3. 보유 및 이용 기간\n회원 탈퇴 시까지"
+                                android:text="개인정보 수집 및 이용 동의&#10;&#10;서비스 운영자는 회원가입과 서비스 제공을 위해 아래와 같이 개인정보를 수집·이용합니다.&#10;&#10;1. 수집 항목&#10;① 회원 정보: 이름, 휴대전화번호, 이메일 주소, 회원 유형&#10;② 주소 정보: 주소, 상세 주소 및 주소 위치 좌표(입력한 경우)&#10;③ 자녀 정보: 자녀 이름, 소속 유치원 및 반 정보&#10;④ 서비스 이용 정보: 가입 신청 및 승인 상태, 하원 요청·수락·인계 기록&#10;⑤ 보호자 관계 정보: 자녀와 보호자의 관계 및 서비스 이용을 위해 등록한 보호자 정보&#10;&#10;2. 수집 및 이용 목적&#10;① 회원 식별 및 본인 확인&#10;② 유치원·반 가입 신청 및 회원 관리&#10;③ 자녀 및 보호자 정보 관리&#10;④ 하원 요청, 수락, 인계 및 진행 상태 안내&#10;⑤ 서비스 관련 공지 및 문의 대응&#10;⑥ 서비스 운영 및 오류 확인&#10;&#10;3. 보유 및 이용 기간&#10;개인정보는 회원 탈퇴 시까지 보유·이용하는 것을 원칙으로 합니다. 다만 관계 법령에 따라 일정 기간 보관해야 하는 정보는 해당 법령에서 정한 기간 동안 보관합니다.&#10;&#10;4. 동의 거부 권리 및 불이익&#10;회원은 개인정보 수집 및 이용에 대한 동의를 거부할 권리가 있습니다. 다만 필수 항목에 동의하지 않을 경우 회원가입 및 관련 서비스 이용이 제한될 수 있습니다.&#10;&#10;※ 실제 수집 항목과 보유 기간은 서비스 운영 및 관련 법령에 따라 적용됩니다."
                                 android:textSize="12sp"
+                                android:lineSpacingExtra="3dp"
                                 android:textColor="#666666" />
                         </LinearLayout>
                     </LinearLayout>
@@ -319,13 +317,14 @@
                             <TextView
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:text="위치기반서비스 이용에 관한 안내입니다.\n\n1. 위치정보 수집 항목\n기기의 위치정보\n\n2. 이용 목적\n하원 이동 중 실시간 위치 공유 및 주변 보호자 찾기\n\n3. 위치정보 보유 기간\n서비스 이용 목적 달성 시까지"
+                                android:text="위치기반서비스 이용약관&#10;&#10;제1조 (목적)&#10;본 약관은 NAGA 서비스에서 제공하는 위치기반 기능의 이용과 관련한 사항을 정하는 것을 목적으로 합니다.&#10;&#10;제2조 (위치정보의 이용 목적)&#10;① 보호자의 하원 이동 중 현재 위치를 확인하고 공유하기 위해 이용합니다.&#10;② 하원 과정에서 보호자의 이동 상태와 인계 진행 상황을 확인하기 위해 이용합니다.&#10;③ 주변 보호자 또는 하원 관련 위치 정보를 확인하는 기능을 제공하기 위해 이용합니다.&#10;&#10;제3조 (위치정보의 수집 및 이용)&#10;① 위치정보는 이용자가 기기에서 위치 권한을 허용한 경우에 한해 수집·이용됩니다.&#10;② 위치정보는 하원 관련 기능 등 이용 목적에 필요한 범위에서 사용합니다.&#10;③ 위치정보의 정확도와 전송 시점은 기기 설정, GPS 수신 상태 및 네트워크 환경에 따라 달라질 수 있습니다.&#10;&#10;제4조 (위치정보의 제공 및 공유)&#10;위치정보는 하원 업무 수행에 필요한 범위에서 관련 보호자 및 담당 교사 등 서비스 이용 관계자에게 표시될 수 있습니다. 서비스 목적과 관계없는 제3자에게 임의로 제공하지 않습니다.&#10;&#10;제5조 (보유 및 이용 기간)&#10;위치정보는 하원 이동 확인 등 이용 목적에 필요한 기간 동안 이용하며, 목적 달성 후에는 관련 법령과 내부 정책에 따라 보관 또는 삭제합니다.&#10;&#10;제6조 (이용자의 권리)&#10;① 이용자는 기기의 설정에서 위치정보 접근 권한을 변경하거나 철회할 수 있습니다.&#10;② 위치정보 이용에 동의하지 않거나 권한을 철회하는 경우 위치 기반 기능의 일부 이용이 제한될 수 있습니다.&#10;③ 이용자는 서비스 내 문의 절차를 통해 위치정보 이용과 관련한 문의를 할 수 있습니다."
                                 android:textSize="12sp"
+                                android:lineSpacingExtra="3dp"
                                 android:textColor="#666666" />
                         </LinearLayout>
                     </LinearLayout>
 
-                    <!-- 4. 만 14세 이상입니다 -->
+                    <!-- 4. 만 14세 이상 -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -382,8 +381,9 @@
                             <TextView
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:text="본인은 만 14세 이상임을 확인합니다.\n\n만 14세 미만인 경우 법정대리인의 동의가 필요합니다."
+                                android:text="연령 확인 안내&#10;&#10;본인은 회원가입 신청일을 기준으로 만 14세 이상임을 확인합니다.&#10;&#10;만 14세 미만 아동의 개인정보를 수집·이용하려면 관련 법령에 따라 법정대리인의 동의 및 확인 절차가 필요합니다.&#10;&#10;연령 정보를 허위로 입력하여 발생하는 문제에 대해서는 관련 법령과 서비스 정책에 따라 처리될 수 있습니다."
                                 android:textSize="12sp"
+                                android:lineSpacingExtra="3dp"
                                 android:textColor="#666666" />
                         </LinearLayout>
                     </LinearLayout>
@@ -391,7 +391,7 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- 앱 접근 권한 섹션 타이틀 -->
+            <!-- 앱 접근 권한 -->
             <TextView
                 android:id="@+id/tv_permission_title"
                 android:layout_width="wrap_content"
@@ -404,7 +404,6 @@
                 app:layout_constraintTop_toBottomOf="@id/card_terms_list"
                 app:layout_constraintStart_toStartOf="parent" />
 
-            <!-- 앱 접근 권한 박스 -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/card_permission_list"
                 android:layout_width="match_parent"
@@ -423,7 +422,7 @@
                     android:orientation="vertical"
                     android:padding="12dp">
 
-                    <!-- 1. 알림 권한 -->
+                    <!-- 알림 -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -468,7 +467,7 @@
                             <TextView
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="하원 요청·수락, 인계 완료 소식을 바로 알려드려요"
+                                android:text="하원 요청, 수락 및 인계 상태 변경 소식을 알려드려요."
                                 android:textSize="11sp"
                                 android:textColor="#757575" />
                         </LinearLayout>
@@ -480,7 +479,7 @@
                             style="@style/CustomSwitch" />
                     </LinearLayout>
 
-                    <!-- 2. 위치 정보 권한 -->
+                    <!-- 위치 정보 -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -525,7 +524,7 @@
                             <TextView
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="하원 이동 중 실시간 위치 공유와 근처 보호자 찾기에 사용해요"
+                                android:text="하원 이동 중 위치 공유 및 주변 보호자 확인에 사용해요."
                                 android:textSize="11sp"
                                 android:textColor="#757575" />
                         </LinearLayout>
@@ -543,7 +542,7 @@
         </androidx.constraintlayout.widget.ConstraintLayout>
     </ScrollView>
 
-    <!-- 하단 고정 동의하고 가입하기 버튼 -->
+    <!-- 하단 가입 버튼 -->
     <com.google.android.material.button.MaterialButton
         android:id="@+id/btn_agree_signup"
         style="@style/NextButton"
