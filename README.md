@@ -1,4 +1,6 @@
 
+https://github.com/user-attachments/assets/dd0a7b09-aac5-4f79-8fb0-d2d95c63bdea
+
 <img width="6000" height="3375" alt="기말발표 우리 아이 하원, 같이 나가요! 나도 가요_page-0001" src="https://github.com/user-attachments/assets/2a2b4e99-6e3f-4caa-ade3-1de42623caba" />
 <img width="6000" height="3375" alt="기말발표 우리 아이 하원, 같이 나가요! 나도 가요_page-0002" src="https://github.com/user-attachments/assets/0b3a7cdc-66f4-44a3-b1ab-f62f921fa4ef" />
 <img width="6000" height="3375" alt="기말발표 우리 아이 하원, 같이 나가요! 나도 가요_page-0003" src="https://github.com/user-attachments/assets/04ab3ab7-1876-4870-b002-36eccae75a54" />
