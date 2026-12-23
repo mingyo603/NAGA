@@ -1,5 +1,5 @@
 # NAGA
-2026 MADE IN SUNGSHIN 공모전 (PBL 부문) 참가작
+2026 MADE IN SUNGSHIN 공모전 (PBL 부문) 출품작
 
 ## 성과물
 ### 1. 실행 파일
