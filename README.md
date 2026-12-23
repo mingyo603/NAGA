@@ -1,10 +1,11 @@
 # NAGA
 2026 MADE IN SUNGSHIN 공모전 (PBL 부문) 참가작
 
-## 1. 실행 파일
-https://github.com/mingyo603/NAGA/releases/download/v1.0.0/NAGA.apk
+## 성과물
+### 1. 실행 파일
+  - [NAGA.apk](https://github.com/mingyo603/NAGA/releases/download/v1.0.0/NAGA.apk)
 
-## 2. 테스트 계정
+### 2. 테스트 계정
 2.1. 테스트 부모계정 1번
   - ID: 0101@sungshin.ac.kr
   - PW: Naga0101!
@@ -17,10 +18,12 @@ https://github.com/mingyo603/NAGA/releases/download/v1.0.0/NAGA.apk
   - ID: 0104@sungshin.ac.kr
   - PW: Naga0104!
 
-## 3. 시연 영상
+### 3. 시연 영상
 https://github.com/user-attachments/assets/dd0a7b09-aac5-4f79-8fb0-d2d95c63bdea
 
-## 4. 발표 자료
+### 4. 발표 자료
+[[기말발표]우리 아이 하원, 같이 나가요! 나도 가요.pdf](https://github.com/user-attachments/files/36752098/default.pdf)
+
 <img width="6000" height="3375" alt="기말발표 우리 아이 하원, 같이 나가요! 나도 가요_page-0001" src="https://github.com/user-attachments/assets/2a2b4e99-6e3f-4caa-ade3-1de42623caba" />
 <img width="6000" height="3375" alt="기말발표 우리 아이 하원, 같이 나가요! 나도 가요_page-0002" src="https://github.com/user-attachments/assets/0b3a7cdc-66f4-44a3-b1ab-f62f921fa4ef" />
 <img width="6000" height="3375" alt="기말발표 우리 아이 하원, 같이 나가요! 나도 가요_page-0003" src="https://github.com/user-attachments/assets/04ab3ab7-1876-4870-b002-36eccae75a54" />
@@ -44,5 +47,3 @@ https://github.com/user-attachments/assets/dd0a7b09-aac5-4f79-8fb0-d2d95c63bdea
 <img width="6000" height="3375" alt="기말발표 우리 아이 하원, 같이 나가요! 나도 가요_page-0021" src="https://github.com/user-attachments/assets/dc804f7b-5dc7-46ae-8a33-8c810b63b972" />
 <img width="6000" height="3375" alt="기말발표 우리 아이 하원, 같이 나가요! 나도 가요_page-0022" src="https://github.com/user-attachments/assets/8bedb062-8e69-41a9-b1af-e0201524b0f9" />
 <img width="6000" height="3375" alt="기말발표 우리 아이 하원, 같이 나가요! 나도 가요_page-0023" src="https://github.com/user-attachments/assets/78579748-e1dc-48e1-860f-746004540045" />
-
-[[기말발표]우리 아이 하원, 같이 나가요! 나도 가요.pdf](https://github.com/user-attachments/files/36752098/default.pdf)
