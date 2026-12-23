@@ -6,15 +6,15 @@
   - [NAGA.apk](https://github.com/mingyo603/NAGA/releases/download/v1.0.0/NAGA.apk)
 
 ### 2. 테스트 계정
-2.1. 테스트 부모 계정 1번
+2.1. 부모 계정 1번
   - ID: 0101@sungshin.ac.kr
   - PW: Naga0101!
 
-2.2. 테스트 부모 계정 2번
+2.2. 부모 계정 2번
   - ID: 0102@sungshin.ac.kr
   - PW: Naga0102!
 
-2.3. 테스트 교사 계정
+2.3. 교사 계정
   - ID: 0104@sungshin.ac.kr
   - PW: Naga0104!
 
